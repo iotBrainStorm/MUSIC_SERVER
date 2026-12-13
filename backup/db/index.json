@@ -1,93 +1,33 @@
 {
-    "schema":  2,
-    "nextId":  25,
-    "updated":  1797150289,
-    "folders":  [
-                    {
-                        "id":  "90s",
-                        "name":  "90S",
-                        "count":  11,
-                        "v":  1797150289
-                    },
-                    {
-                        "id":  "90s_hit",
-                        "name":  "90S Hit",
-                        "count":  1,
-                        "v":  1797150289
-                    },
-                    {
-                        "id":  "90s_new",
-                        "name":  "90S New",
-                        "count":  1,
-                        "v":  1797150289
-                    },
-                    {
-                        "id":  "90s_updated",
-                        "name":  "90S Updated",
-                        "count":  2,
-                        "v":  1797150289
-                    },
-                    {
-                        "id":  "bollywood",
-                        "name":  "Bollywood",
-                        "count":  9,
-                        "v":  1797150289
-                    },
-                    {
-                        "id":  "romantic2",
-                        "name":  "Romantic2",
-                        "count":  0,
-                        "v":  1797150289
-                    },
-                    {
-                        "id":  "romantic4",
-                        "name":  "Romantic4",
-                        "count":  0,
-                        "v":  1797150289
-                    }
-                ],
-    "playlists":  [
-                      {
-                          "id":  "pl_90s_hits",
-                          "name":  "90S Hits",
-                          "type":  "cat",
-                          "count":  1,
-                          "v":  1797150289
-                      },
-                      {
-                          "id":  "pl_dj_remix",
-                          "name":  "Dj Remix",
-                          "type":  "cat",
-                          "count":  1,
-                          "v":  1797150289
-                      },
-                      {
-                          "id":  "pl_dj53",
-                          "name":  "Dj53",
-                          "type":  "cat",
-                          "count":  0,
-                          "v":  1797150289
-                      },
-                      {
-                          "id":  "pl_dj6",
-                          "name":  "Dj6",
-                          "type":  "cat",
-                          "count":  0,
-                          "v":  1797150289
-                      },
-                      {
-                          "id":  "pl_favorites",
-                          "name":  "Favorites",
-                          "type":  "cat",
-                          "count":  1,
-                          "v":  1797150289
-                      },
-                      {
-                          "id":  "pl_romantic4",
-                          "name":  "Romantic4",
-                          "type":  "cat",
-                          "count":  1,
-                          "v":  1797150289
-                      }
-                  ]
+  "schema": 2,
+  "nextId": 26,
+  "updated": 1797152716,
+  "folders": [
+    {
+      "id": "90s_hit",
+      "name": "90S HIT",
+      "count": 11,
+      "v": 1797152455
+    },
+    {
+      "id": "bollywood",
+      "name": "Bollywood",
+      "count": 10,
+      "v": 1797152716
+    }
+  ],
+  "playlists": [
+    {
+      "id": "pl_favorites",
+      "name": "Favorites",
+      "count": 2,
+      "v": 1797152455
+    },
+    {
+      "id": "pl_romantic4",
+      "name": "Romantic4",
+      "count": 3,
+      "v": 1797152716
+    }
+  ]
 }

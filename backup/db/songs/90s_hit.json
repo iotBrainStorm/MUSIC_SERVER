@@ -1,9 +1,79 @@
 {
-    "12":  [
-               "songs/90s_hit/Kisi_Din_Banungi_Main_Raja_Ki_Rani.mp3",
-               "Kisi Din Banungi Main Raja Ki Rani",
-               "Unknown",
-               "90s_hit",
-               0
-           ]
+  "1": [
+    "songs/90s_hit/Hum_To_Di_Se_Haare.mp3",
+    "Hum To Di Se Haare",
+    "Unknown",
+    "90s_hit",
+    0
+  ],
+  "2": [
+    "songs/90s_hit/Kasam_Khake_Kaho.mp3",
+    "Kasam Khake Kaho",
+    "Unknown",
+    "90s_hit",
+    0
+  ],
+  "3": [
+    "songs/90s_hit/Kisi_Din_Banungi_Main_Raja_Ki_Rani.mp3",
+    "Kisi Din Banungi Main Raja Ki Rani",
+    "Unknown",
+    "90s_hit",
+    0
+  ],
+  "4": [
+    "songs/90s_hit/Kuch_To_Bata.mp3",
+    "Kuch To Bata",
+    "Unknown",
+    "90s_hit",
+    0
+  ],
+  "5": [
+    "songs/90s_hit/Main_Yahaan_Hoon.mp3",
+    "Main Yahaan Hoon",
+    "Unknown",
+    "90s_hit",
+    0
+  ],
+  "6": [
+    "songs/90s_hit/Mohabbat_Ki_Nahi_Jati.mp3",
+    "Mohabbat Ki Nahi Jati",
+    "Unknown",
+    "90s_hit",
+    0
+  ],
+  "7": [
+    "songs/90s_hit/Phir_Bhi_Dil_Hai_Hindustani.mp3",
+    "Phir Bhi Dil Hai Hindustani",
+    "Unknown",
+    "90s_hit",
+    0
+  ],
+  "8": [
+    "songs/90s_hit/Shukriya_Shukriya.mp3",
+    "Shukriya Shukriya",
+    "Unknown",
+    "90s_hit",
+    0
+  ],
+  "9": [
+    "songs/90s_hit/Shukriya_Shukriya_Mere_Piya.mp3",
+    "Shukriya Shukriya Mere Piya",
+    "Unknown",
+    "90s_hit",
+    0
+  ],
+  "10": [
+    "songs/90s_hit/Too_Shayar_Hai_Main_Teri_Shayari.mp3",
+    "Too Shayar Hai Main Teri Shayari",
+    "Unknown",
+    "90s_hit",
+    0
+  ],
+  "11": [
+    "songs/90s_hit/Yeh_Dil_Kya_Kare.mp3",
+    "Yeh Dil Kya Kare",
+    "Unknown",
+    "90s_hit",
+    0
+  ]
 }

@@ -7,8 +7,9 @@
   </head>
   <body>
     <nav>
-      <a href="config.html">← Config</a> |
-      <strong>Upload</strong>
+      <a href="config.html">← Config</a> | <strong>Upload</strong> |
+      <button id="btnLinkRoot" type="button">Link Root / SD Folder</button>
+      <small id="rootState">(Not linked)</small>
     </nav>
     <hr />
 
@@ -20,6 +21,10 @@
             >MP3 <input id="mp3File" type="file" accept=".mp3,audio/mpeg"
           /></label>
         </p>
+        <div>
+          <img id="art" width="110" height="110" alt="Cover" hidden />
+          <small id="id3Info"></small>
+        </div>
         <p>
           <label>Title <input id="songTitle" type="text" /></label>
         </p>
@@ -34,19 +39,19 @@
       </fieldset>
 
       <fieldset>
-        <legend>Folder</legend>
+        <legend>Target Folder</legend>
         <select id="targetFolder"></select>
         <div><code id="genPath">-</code></div>
       </fieldset>
 
       <fieldset>
-        <legend>Playlists</legend>
+        <legend>Link Playlists</legend>
         <div id="plChecks"></div>
       </fieldset>
 
       <p>
         <button type="button" id="btnBuild">Build JSON</button>
-        <button type="submit">Upload</button>
+        <button type="submit" id="btnUpload">Upload</button>
       </p>
       <progress id="bar" value="0" max="100"></progress>
       <span id="status"></span>
@@ -54,19 +59,24 @@
 
     <hr />
     <div>
-      <div><strong>Song Shard</strong></div>
-      <textarea id="editShard" rows="6" cols="75"></textarea>
+      <div><strong>Song Shard</strong> (<code id="lblShard">-</code>)</div>
+      <textarea id="editShard" rows="7" cols="75"></textarea>
 
       <div><strong>Playlists</strong></div>
       <textarea id="editPl" rows="6" cols="75"></textarea>
 
-      <div><strong>Index</strong></div>
+      <div><strong>Index</strong> (<code>db/index.json</code>)</div>
       <textarea id="editIdx" rows="10" cols="75"></textarea>
     </div>
 
     <script>
-      let indexData = null;
       const $ = (id) => document.getElementById(id);
+      const nowSec = () => Math.floor(Date.now() / 1000);
+      const log = (m) => ($("status").textContent = m);
+      const pinHdr = () => {
+        const pin = localStorage.getItem("esp_pin");
+        return pin ? { "X-Pin": pin } : {};
+      };
 
       function formatName(raw) {
         const s = raw
@@ -85,67 +95,404 @@
           .join("_");
       }
 
-      async function init() {
-        indexData = await (
-          await fetch("db/index.json", { cache: "no-store" })
-        ).json();
+      let indexData = null;
+      let rootDirHandle = null;
+      let selectedFile = null;
+      let artUrl = null;
+      let planSeq = 0;
+
+      // --- Native Local ID3v2 Reader (Zero External Libraries) ---
+      function decodeText(bytes) {
+        if (!bytes.length) return "";
+        const type = bytes[0];
+        const data = bytes.subarray(1);
+        let str = "";
+        if (type === 0) str = new TextDecoder("latin1").decode(data);
+        else if (type === 3) str = new TextDecoder("utf-8").decode(data);
+        else if (type === 2) str = new TextDecoder("utf-16be").decode(data);
+        else if (type === 1) {
+          const be = data[0] === 0xfe && data[1] === 0xff;
+          const bom = be || (data[0] === 0xff && data[1] === 0xfe);
+          str = new TextDecoder(be ? "utf-16be" : "utf-16le").decode(
+            bom ? data.subarray(2) : data,
+          );
+        }
+        return str.replace(/\0+$/g, "").replace(/\0/g, ", ").trim();
+      }
+
+      function parseApic(d) {
+        if (d.length < 5) return null;
+        const type = d[0];
+        let p = 1;
+        const mimeEnd = d.indexOf(0, p);
+        if (mimeEnd < 0) return null;
+        let mime =
+          new TextDecoder("latin1").decode(d.subarray(p, mimeEnd)).trim() ||
+          "image/jpeg";
+        if (!mime.includes("/")) mime = "image/" + mime.toLowerCase();
+        p = mimeEnd + 2;
+        if (type === 1 || type === 2) {
+          while (p + 1 < d.length && !(d[p] === 0 && d[p + 1] === 0)) p += 2;
+          p += 2;
+        } else {
+          const descEnd = d.indexOf(0, p);
+          p = descEnd >= 0 ? descEnd + 1 : d.length;
+        }
+        return p < d.length ? new Blob([d.subarray(p)], { type: mime }) : null;
+      }
+
+      async function readLocalId3(file) {
+        const h = new Uint8Array(await file.slice(0, 10).arrayBuffer());
+        if (h.length < 10 || h[0] !== 0x49 || h[1] !== 0x44 || h[2] !== 0x33)
+          return null;
+
+        const ver = h[3],
+          flags = h[5];
+        if (ver < 3 || ver > 4) return null;
+
+        const tagSize =
+          ((h[6] & 0x7f) << 21) |
+          ((h[7] & 0x7f) << 14) |
+          ((h[8] & 0x7f) << 7) |
+          (h[9] & 0x7f);
+
+        const body = new Uint8Array(
+          await file.slice(10, 10 + tagSize).arrayBuffer(),
+        );
+
+        let pos = 0;
+        if (flags & 0x40) {
+          const ext =
+            ver === 4
+              ? ((body[0] & 0x7f) << 21) |
+                ((body[1] & 0x7f) << 14) |
+                ((body[2] & 0x7f) << 7) |
+                (body[3] & 0x7f)
+              : ((body[0] << 24) | (body[1] << 16) | (body[2] << 8) | body[3]) +
+                4;
+          pos += ext;
+        }
+
+        const meta = {
+          title: "",
+          artist: "",
+          album: "",
+          year: "",
+          genre: "",
+          artBlob: null,
+        };
+
+        while (pos + 10 <= body.length) {
+          if (body[pos] === 0) break;
+          const id = String.fromCharCode(
+            body[pos],
+            body[pos + 1],
+            body[pos + 2],
+            body[pos + 3],
+          );
+          const isSync =
+            ver === 4 &&
+            body[pos + 4] < 0x80 &&
+            body[pos + 5] < 0x80 &&
+            body[pos + 6] < 0x80 &&
+            body[pos + 7] < 0x80;
+          const size = isSync
+            ? ((body[pos + 4] & 0x7f) << 21) |
+              ((body[pos + 5] & 0x7f) << 14) |
+              ((body[pos + 6] & 0x7f) << 7) |
+              (body[pos + 7] & 0x7f)
+            : (body[pos + 4] << 24) |
+              (body[pos + 5] << 16) |
+              (body[pos + 6] << 8) |
+              body[pos + 7];
+
+          pos += 10;
+          if (size <= 0 || pos + size > body.length) break;
+          const data = body.subarray(pos, pos + size);
+          pos += size;
+
+          if (id === "TIT2") meta.title = decodeText(data);
+          else if (id === "TPE1") meta.artist = decodeText(data);
+          else if (id === "TALB") meta.album = decodeText(data);
+          else if (id === "TYER" || id === "TDRC")
+            meta.year = decodeText(data).slice(0, 4);
+          else if (id === "TCON") {
+            const g = decodeText(data);
+            meta.genre = g.replace(/^\(\d+\)\s*/, "") || g;
+          } else if (id === "APIC" && !meta.artBlob)
+            meta.artBlob = parseApic(data);
+        }
+        return meta;
+      }
+
+      // --- Local Disk Helpers (Chrome/Edge File System Access API) ---
+      $("btnLinkRoot").onclick = async () => {
+        if (!window.showDirectoryPicker) {
+          return log("Use Chrome or Edge to link a local/SD folder.");
+        }
+        try {
+          rootDirHandle = await window.showDirectoryPicker({
+            mode: "readwrite",
+          });
+        } catch {
+          return log("Folder link canceled.");
+        }
+
+        try {
+          $("rootState").textContent = `Linked: ${rootDirHandle.name}/`;
+          await loadIndex();
+          if (selectedFile) await buildPlan();
+          log(`Linked "${rootDirHandle.name}/" for direct MP3 + JSON saves.`);
+        } catch (err) {
+          log(`Link/load error: ${err.message}`);
+        }
+      };
+
+      async function getLocalDir(root, relPath, create = false) {
+        let dir = root;
+        for (const part of relPath.split("/").filter(Boolean)) {
+          dir = await dir.getDirectoryHandle(part, { create });
+        }
+        return dir;
+      }
+
+      async function readLocalText(root, relPath) {
+        const parts = relPath.split("/").filter(Boolean);
+        const name = parts.pop();
+        const dir = await getLocalDir(root, parts.join("/"), false);
+        const fh = await dir.getFileHandle(name, { create: false });
+        return await (await fh.getFile()).text();
+      }
+
+      async function writeLocalText(root, relPath, content) {
+        const parts = relPath.split("/").filter(Boolean);
+        const name = parts.pop();
+        const dir = await getLocalDir(root, parts.join("/"), true);
+        const fh = await dir.getFileHandle(name, { create: true });
+        const w = await fh.createWritable();
+        await w.write(content);
+        await w.close();
+      }
+
+      async function writeLocalBinary(root, relPath, file, onProgress) {
+        const parts = relPath.split("/").filter(Boolean);
+        const name = parts.pop();
+        const dir = await getLocalDir(root, parts.join("/"), true);
+        const fh = await dir.getFileHandle(name, { create: true });
+        const w = await fh.createWritable();
+        const chunkSize = 262144; // 256 KB chunks for smooth progress bar
+        for (let offset = 0; offset < file.size; offset += chunkSize) {
+          const slice = file.slice(offset, offset + chunkSize);
+          await w.write(await slice.arrayBuffer());
+          if (onProgress)
+            onProgress(Math.min(1, (offset + slice.size) / file.size));
+        }
+        await w.close();
+      }
+
+      async function listLocalFolderFiles(root, folderId) {
+        const set = new Set();
+        try {
+          const dir = await getLocalDir(root, `songs/${folderId}`, false);
+          for await (const [name, h] of dir.entries()) {
+            if (h.kind === "file") set.add(name.toLowerCase());
+          }
+        } catch {}
+        return set;
+      }
+
+      // --- Unified Read (Disk when linked, else HTTP) & ESP32 Upload ---
+      async function readJson(relPath, fallback = null) {
+        try {
+          if (rootDirHandle) {
+            return JSON.parse(await readLocalText(rootDirHandle, relPath));
+          }
+          const res = await fetch(`${relPath}?t=${Date.now()}`, {
+            cache: "no-store",
+          });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          return await res.json();
+        } catch {
+          return fallback;
+        }
+      }
+
+      // Unified raw-body POST /api/upload?path=... (works for both MP3 and JSON on ESP32)
+      function xhrUpload(relPath, body, contentType, onProgress = null) {
+        return new Promise((resolve) => {
+          const xhr = new XMLHttpRequest();
+          xhr.open("POST", `/api/upload?path=${encodeURIComponent(relPath)}`);
+          const pin = localStorage.getItem("esp_pin");
+          if (pin) xhr.setRequestHeader("X-Pin", pin);
+          if (contentType) xhr.setRequestHeader("Content-Type", contentType);
+          if (onProgress && xhr.upload) {
+            xhr.upload.onprogress = (e) => {
+              if (e.lengthComputable) onProgress(e.loaded / e.total);
+            };
+          }
+          xhr.onload = () => resolve(xhr.status >= 200 && xhr.status < 300);
+          xhr.onerror = () => resolve(false);
+          xhr.send(body);
+        });
+      }
+
+      // --- Load DB Index ---
+      async function loadIndex() {
+        const prevFolder = $("targetFolder").value;
+        const prevChecked = new Set(
+          [...document.querySelectorAll('input[name="pl"]:checked')].map(
+            (c) => c.value,
+          ),
+        );
+
+        indexData = await readJson("db/index.json");
+        if (!indexData || !indexData.folders.length) {
+          $("targetFolder").innerHTML = "";
+          $("plChecks").innerHTML = "";
+          log(
+            "No folders found in db/index.json — open SD Card to create or scan folders.",
+          );
+          return;
+        }
+
         $("targetFolder").innerHTML = indexData.folders
-          .map((f) => `<option value="${f.id}">${f.name}</option>`)
+          .map((f) => `<option value="${f.id}">${f.name} (${f.count})</option>`)
           .join("");
+        if (indexData.folders.some((f) => f.id === prevFolder)) {
+          $("targetFolder").value = prevFolder;
+        }
+
         $("plChecks").innerHTML = indexData.playlists
           .map(
             (p) =>
-              `<label><input type="checkbox" name="pl" value="${p.id}"> ${p.name}</label> `,
+              `<label><input type="checkbox" name="pl" value="${p.id}"${prevChecked.has(p.id) ? " checked" : ""}> ${p.name}</label> `,
           )
           .join("");
       }
 
-      $("mp3File").onchange = (e) => {
-        const f = e.target.files[0];
-        if (!f) return;
-        $("songTitle").value = formatName(
-          f.name.replace(/\.mp3$/i, ""),
+      function clearArt() {
+        if (artUrl) {
+          URL.revokeObjectURL(artUrl);
+          artUrl = null;
+        }
+        $("art").removeAttribute("src");
+        $("art").hidden = true;
+        $("id3Info").textContent = "";
+      }
+
+      // --- Pick MP3 -> Auto-Fill ID3v2 + Duration + Build JSON Plan ---
+      $("mp3File").onchange = async (e) => {
+        const file = e.target.files[0];
+        selectedFile = file || null;
+        clearArt();
+        if (!file) return;
+
+        const fallbackTitle = formatName(
+          file.name.replace(/\.mp3$/i, ""),
         ).replace(/_/g, " ");
-        const a = document.createElement("audio");
-        a.src = URL.createObjectURL(f);
-        a.onloadedmetadata = () => {
-          $("songDur").value = Math.round(a.duration || 0);
-          URL.revokeObjectURL(a.src);
-          buildPlan();
-        };
+        $("songTitle").value = fallbackTitle;
+        $("songArtist").value = "Unknown";
+        $("songDur").value = 0;
+
+        // 1. Read embedded ID3v2 tags directly from local file bytes
+        try {
+          const meta = await readLocalId3(file);
+          if (meta) {
+            if (meta.title) $("songTitle").value = meta.title;
+            if (meta.artist) $("songArtist").value = meta.artist;
+            if (meta.artBlob) {
+              artUrl = URL.createObjectURL(meta.artBlob);
+              $("art").src = artUrl;
+              $("art").hidden = false;
+            }
+            const info = [meta.album, meta.year, meta.genre].filter(Boolean);
+            $("id3Info").textContent = info.length
+              ? `ID3v2: ${info.join(" | ")}`
+              : "ID3v2 OK";
+          } else {
+            $("id3Info").textContent = "No ID3v2 tags";
+          }
+        } catch {
+          $("id3Info").textContent = "ID3 read skipped";
+        }
+
+        // 2. Read audio duration locally
+        const durPromise = new Promise((resolve) => {
+          const a = document.createElement("audio");
+          const objUrl = URL.createObjectURL(file);
+          a.preload = "metadata";
+          a.onloadedmetadata = () => {
+            const d = Math.round(a.duration || 0);
+            URL.revokeObjectURL(objUrl);
+            resolve(d);
+          };
+          a.onerror = () => {
+            URL.revokeObjectURL(objUrl);
+            resolve(0);
+          };
+          a.src = objUrl;
+        });
+
+        $("songDur").value = await durPromise;
+        await buildPlan();
       };
 
+      // --- Build Editable JSON Plan ---
       async function buildPlan() {
+        if (!indexData || !indexData.folders.length) return;
+        const seq = ++planSeq;
+
         const id = indexData.nextId;
         const folder = $("targetFolder").value;
         const title = $("songTitle").value.trim() || "Untitled";
         const artist = $("songArtist").value.trim() || "Unknown";
         const dur = Number($("songDur").value) || 0;
-        const now = Math.floor(Date.now() / 1000);
-        const path = `songs/${folder}/${formatName(title)}.mp3`;
+        const now = nowSec();
 
-        $("genPath").textContent = path;
+        const folderJson =
+          (await readJson(`db/songs/${folder}.json`, {})) || {};
 
-        const folderJson = await (
-          await fetch(`db/songs/${folder}.json`, { cache: "no-store" })
-        ).json();
-        $("editShard").value = JSON.stringify(
-          { ...folderJson, [String(id)]: [path, title, artist, folder, dur] },
-          null,
-          2,
+        // Avoid filename collisions against both folder JSON and disk
+        const taken = new Set(
+          Object.values(folderJson)
+            .map((e) => (e[0] ? e[0].split("/").pop().toLowerCase() : ""))
+            .filter(Boolean),
         );
+        if (rootDirHandle) {
+          const diskFiles = await listLocalFolderFiles(rootDirHandle, folder);
+          diskFiles.forEach((n) => taken.add(n));
+        }
 
+        const base = formatName(title);
+        let fileName = `${base}.mp3`;
+        let n = 2;
+        while (taken.has(fileName.toLowerCase())) {
+          fileName = `${base}_${n}.mp3`;
+          n++;
+        }
+
+        const path = `songs/${folder}/${fileName}`;
         const checked = [
           ...document.querySelectorAll('input[name="pl"]:checked'),
         ].map((c) => c.value);
+
         const plPatches = {};
         for (const pid of checked) {
-          const list = await (
-            await fetch(`db/playlists/${pid}.json`, { cache: "no-store" })
-          ).json();
-          if (!list.includes(id)) list.push(id);
+          const list = (await readJson(`db/playlists/${pid}.json`, [])) || [];
+          if (!list.some((x) => String(x) === String(id))) list.push(id);
           plPatches[`db/playlists/${pid}.json`] = list;
         }
+
+        if (seq !== planSeq) return; // Discard stale async build
+
+        $("genPath").textContent = path;
+        $("lblShard").textContent = `db/songs/${folder}.json`;
+
+        const updatedFolderJson = {
+          ...folderJson,
+          [String(id)]: [path, title, artist, folder, dur],
+        };
+        $("editShard").value = JSON.stringify(updatedFolderJson, null, 2);
         $("editPl").value = JSON.stringify(plPatches, null, 2);
 
         const nextIdx = JSON.parse(JSON.stringify(indexData));
@@ -153,13 +500,13 @@
         nextIdx.updated = now;
         const fObj = nextIdx.folders.find((f) => f.id === folder);
         if (fObj) {
-          fObj.count += 1;
+          fObj.count = Object.keys(updatedFolderJson).length;
           fObj.v = now;
         }
         checked.forEach((pid) => {
           const pObj = nextIdx.playlists.find((p) => p.id === pid);
           if (pObj) {
-            pObj.count += 1;
+            pObj.count = plPatches[`db/playlists/${pid}.json`].length;
             pObj.v = now;
           }
         });
@@ -168,20 +515,149 @@
 
       $("btnBuild").onclick = buildPlan;
       $("targetFolder").onchange = buildPlan;
-      $("upForm").onsubmit = (e) => {
+      $("plChecks").onchange = buildPlan;
+      $("songTitle").onchange = buildPlan;
+      $("songArtist").onchange = buildPlan;
+      $("songDur").onchange = buildPlan;
+
+      // --- Commit Upload: MP3 -> Folder JSON -> Playlist JSONs -> index.json ---
+      $("upForm").onsubmit = async (e) => {
         e.preventDefault();
+        if (!selectedFile) return log("Select an MP3 file first.");
+        if (!$("editShard").value.trim() || !$("editIdx").value.trim()) {
+          await buildPlan();
+        }
+
+        const folder = $("targetFolder").value;
+        const songPath = $("genPath").textContent;
+        const shardPath = `db/songs/${folder}.json`;
+
+        let shardObj, plPatches, idxObj;
         try {
-          JSON.parse($("editShard").value);
-          JSON.parse($("editPl").value);
-          JSON.parse($("editIdx").value);
-          $("status").textContent =
-            `Ready -> ${$("genPath").textContent} + db/songs/${$("targetFolder").value}.json`;
+          shardObj = JSON.parse($("editShard").value);
+          plPatches = JSON.parse($("editPl").value || "{}");
+          idxObj = JSON.parse($("editIdx").value);
         } catch (err) {
-          $("status").textContent = `JSON error: ${err.message}`;
+          return log(`Invalid JSON: ${err.message}`);
+        }
+
+        $("btnUpload").disabled = true;
+        $("bar").value = 0;
+        log(`Uploading ${songPath}...`);
+
+        try {
+          if (rootDirHandle) {
+            // Mode 1: Direct write to linked backup/ or SD folder
+            await writeLocalBinary(
+              rootDirHandle,
+              songPath,
+              selectedFile,
+              (p) => {
+                $("bar").value = Math.round(p * 85);
+              },
+            );
+            await writeLocalText(
+              rootDirHandle,
+              shardPath,
+              JSON.stringify(shardObj, null, 2),
+            );
+            $("bar").value = 90;
+
+            for (const [plPath, arr] of Object.entries(plPatches)) {
+              await writeLocalText(
+                rootDirHandle,
+                plPath,
+                JSON.stringify(arr, null, 2),
+              );
+            }
+            $("bar").value = 95;
+
+            await writeLocalText(
+              rootDirHandle,
+              "db/index.json",
+              JSON.stringify(idxObj, null, 2),
+            );
+            $("bar").value = 100;
+
+            await loadIndex();
+            resetAfterUpload();
+            log(
+              `Uploaded to "${rootDirHandle.name}/${songPath}" and updated DB.`,
+            );
+          } else {
+            // Mode 2: Live ESP32-S3 sequential commit
+            const okMp3 = await xhrUpload(
+              songPath,
+              selectedFile,
+              "audio/mpeg",
+              (p) => {
+                $("bar").value = Math.round(p * 85);
+              },
+            );
+            if (!okMp3) {
+              $("bar").value = 0;
+              return log(
+                'Live Server is read-only — click "Link Root / SD Folder" above, then Upload.',
+              );
+            }
+
+            let ok = await xhrUpload(
+              shardPath,
+              JSON.stringify(shardObj, null, 2),
+              "application/json",
+            );
+            $("bar").value = 90;
+
+            for (const [plPath, arr] of Object.entries(plPatches)) {
+              ok =
+                ok &&
+                (await xhrUpload(
+                  plPath,
+                  JSON.stringify(arr, null, 2),
+                  "application/json",
+                ));
+            }
+            $("bar").value = 95;
+
+            ok =
+              ok &&
+              (await xhrUpload(
+                "db/index.json",
+                JSON.stringify(idxObj, null, 2),
+                "application/json",
+              ));
+            $("bar").value = 100;
+
+            if (ok) {
+              await loadIndex();
+              resetAfterUpload();
+              log(`Uploaded ${songPath} to ESP32 SD card.`);
+            } else {
+              log("MP3 uploaded, but one or more JSON updates failed.");
+            }
+          }
+        } catch (err) {
+          log(`Upload error: ${err.message}`);
+        } finally {
+          $("btnUpload").disabled = false;
         }
       };
 
-      init();
+      function resetAfterUpload() {
+        selectedFile = null;
+        $("mp3File").value = "";
+        $("songTitle").value = "";
+        $("songArtist").value = "";
+        $("songDur").value = 0;
+        $("genPath").textContent = "-";
+        $("lblShard").textContent = "-";
+        $("editShard").value = "";
+        $("editPl").value = "";
+        $("editIdx").value = "";
+        clearArt();
+      }
+
+      loadIndex();
     </script>
   </body>
 </html>

@@ -8,10 +8,18 @@
   <body>
     <nav>
       <a href="config.html">← Config</a> | <strong>SD Card</strong> |
-      <button id="btnLinkRoot" type="button">Link backup/ Folder</button>
+      <button id="btnLinkRoot" type="button">Link Root / SD Folder</button>
       <small id="rootState">(Not linked)</small>
     </nav>
     <hr />
+
+    <fieldset>
+      <legend>Auto Tools (No Scripts Needed)</legend>
+      <button id="btnScanDb" type="button">Scan &amp; Build DB</button>
+      |
+      <select id="fmtTarget"></select>
+      <button id="btnFmtNames" type="button">Format MP3 Names</button>
+    </fieldset>
 
     <fieldset>
       <legend>Folders</legend>
@@ -67,17 +75,52 @@
     <div id="status"></div>
 
     <script>
-      // Committed state (mirrors actual disk/SD card — drives Songs & JSON sections)
-      let savedIndex = null;
+      const $ = (id) => document.getElementById(id);
+      const clone = (o) => JSON.parse(JSON.stringify(o));
+      const enc = (p) => p.split("/").map(encodeURIComponent).join("/");
+      const nowSec = () => Math.floor(Date.now() / 1000);
+      const log = (m) => ($("status").textContent = m);
+      const slug = (s) =>
+        s
+          .toLowerCase()
+          .trim()
+          .replace(/[^a-z0-9]+/g, "_")
+          .replace(/^_|_$/g, "");
+      const titleCase = (s) =>
+        s
+          .replace(/_/g, " ")
+          .replace(/\s+/g, " ")
+          .trim()
+          .replace(/\b\w/g, (c) => c.toUpperCase());
+
+      const EMPTY_INDEX = () => ({
+        schema: 2,
+        nextId: 1,
+        updated: nowSec(),
+        folders: [],
+        playlists: [],
+      });
+
+      const DEFAULT_SETTINGS = {
+        deviceName: "MusicBox",
+        mdns: "music.local",
+        wifiMode: "STA_AP_FALLBACK",
+        requirePin: false,
+        defaultRepeat: "all",
+        spectrumEnabled: true,
+        spectrumFftSize: 256,
+      };
+
+      // Committed state (mirrors actual disk/SD card)
+      let savedIndex = EMPTY_INDEX();
       let savedFolderSongs = {};
       let savedPlaylistData = {};
 
       // Draft state (staged edits before "Save All")
-      let draftIndex = null;
+      let draftIndex = EMPTY_INDEX();
       let draftFolderSongs = {};
       let draftPlaylistData = {};
 
-      // UI & staged change tracking
       let selectedFolders = new Set();
       let selectedJsonTypes = new Set(["songs", "playlists"]);
       let playingId = null;
@@ -87,19 +130,26 @@
       let deletedJson = new Set();
       let indexDirty = false;
       let jsonEditorDirty = false;
-      let pendingSongTags = {}; // { songId: "Renamed -> X" | "Deleted" }
+      let pendingSongTags = {};
 
-      const $ = (id) => document.getElementById(id);
-      const clone = (o) => JSON.parse(JSON.stringify(o));
-      const enc = (p) => p.split("/").map(encodeURIComponent).join("/");
-      const slug = (s) =>
-        s
-          .toLowerCase()
-          .trim()
-          .replace(/[^a-z0-9]+/g, "_")
+      // Same normalization rule as rename.ps1 -> Title_Case_With_Underscores
+      function formatMp3Base(raw) {
+        const s = raw
+          .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+          .replace(/([A-Z]+)([A-Z][a-z])/g, "$1_$2")
+          .replace(/[^A-Za-z0-9]+/g, "_")
           .replace(/^_|_$/g, "");
-      const nowSec = () => Math.floor(Date.now() / 1000);
-      const log = (m) => ($("status").textContent = m);
+        if (!s) return "Track";
+        return s
+          .split("_")
+          .map((w) =>
+            /^[A-Z]{2,4}$/.test(w)
+              ? w
+              : w[0].toUpperCase() + w.slice(1).toLowerCase(),
+          )
+          .join("_");
+      }
+
       const pinHdr = () => {
         const pin = localStorage.getItem("esp_pin");
         return pin ? { "X-Pin": pin } : {};
@@ -164,28 +214,33 @@
         updatePendingUI();
       }
 
-      // --- Local Disk Helpers (Chrome/Edge File System Access API) ---
+      // --- Local Disk Helpers (File System Access API — Zero Scripts) ---
       $("btnLinkRoot").onclick = async () => {
         if (!window.showDirectoryPicker) {
-          return log("Use Chrome or Edge for direct backup/ folder writes.");
+          return log("Use Chrome or Edge to link a local/SD folder.");
         }
         try {
-          const handle = await window.showDirectoryPicker({
+          rootDirHandle = await window.showDirectoryPicker({
             mode: "readwrite",
           });
-          try {
-            await handle.getDirectoryHandle("db");
-          } catch {
-            return log(
-              `Selected "${handle.name}/" does not contain a "db/" folder. Please pick the "backup" folder.`,
-            );
-          }
-          rootDirHandle = handle;
-          $("rootState").textContent = `Linked: ${rootDirHandle.name}/`;
-          await loadFromRoot(true);
-          log(`Linked "${rootDirHandle.name}/" and synced live from disk.`);
         } catch {
-          log("Folder link canceled.");
+          return log("Folder link canceled.");
+        }
+
+        try {
+          $("rootState").textContent = `Linked: ${rootDirHandle.name}/`;
+          const hasDb = await localFileExists(rootDirHandle, "db/index.json");
+          if (!hasDb) {
+            log(
+              `Linked "${rootDirHandle.name}/" (no db/index.json yet) — building DB automatically...`,
+            );
+            await scanAndBuildDb();
+          } else {
+            await loadFromRoot(true);
+            log(`Linked "${rootDirHandle.name}/" and synced live.`);
+          }
+        } catch (err) {
+          log(`Link/load error: ${err.message}`);
         }
       };
 
@@ -195,6 +250,18 @@
           dir = await dir.getDirectoryHandle(part, { create });
         }
         return dir;
+      }
+
+      async function localFileExists(root, relPath) {
+        const parts = relPath.split("/").filter(Boolean);
+        const name = parts.pop();
+        try {
+          const dir = await getLocalDir(root, parts.join("/"), false);
+          await dir.getFileHandle(name, { create: false });
+          return true;
+        } catch {
+          return false;
+        }
       }
 
       async function readLocalText(root, relPath) {
@@ -226,7 +293,31 @@
         }
       }
 
-      // Instant file-level move (no slow MP3 byte-copying when Chrome/Edge supports move())
+      async function moveFileInDir(dirHandle, oldName, newName) {
+        if (oldName === newName) return;
+        const fh = await dirHandle.getFileHandle(oldName, { create: false });
+        const isCaseOnly = oldName.toLowerCase() === newName.toLowerCase();
+
+        if (typeof fh.move === "function") {
+          if (isCaseOnly) {
+            const tmp = `__tmp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.mp3`;
+            await fh.move(dirHandle, tmp);
+            const tmpFh = await dirHandle.getFileHandle(tmp, { create: false });
+            await tmpFh.move(dirHandle, newName);
+          } else {
+            await fh.move(dirHandle, newName);
+          }
+        } else {
+          const buf = await (await fh.getFile()).arrayBuffer();
+          if (isCaseOnly) await dirHandle.removeEntry(oldName);
+          const dst = await dirHandle.getFileHandle(newName, { create: true });
+          const w = await dst.createWritable();
+          await w.write(buf);
+          await w.close();
+          if (!isCaseOnly) await dirHandle.removeEntry(oldName);
+        }
+      }
+
       async function moveDirContents(srcDir, dstDir) {
         const entries = [];
         for await (const entry of srcDir.entries()) entries.push(entry);
@@ -282,7 +373,305 @@
         );
       }
 
-      // --- Real-Time Fetch From Disk (when linked) OR HTTP (ESP32 / Live Server) ---
+      async function writeJsonTarget(relPath, obj) {
+        if (rootDirHandle) {
+          await writeLocalFile(
+            rootDirHandle,
+            relPath,
+            JSON.stringify(obj, null, 2),
+          );
+          return true;
+        }
+        return await uploadJsonApi(relPath, obj);
+      }
+
+      async function deleteFileTarget(relPath) {
+        if (rootDirHandle) {
+          await removeLocalEntry(rootDirHandle, relPath, false);
+          return true;
+        }
+        return await apiCall(
+          "DELETE",
+          `/api/file?path=${encodeURIComponent(relPath)}`,
+        );
+      }
+
+      // --- AUTO TOOL 1: Scan & Build Entire DB Purely in JS (Replaces scan_db.ps1) ---
+      async function scanRawFilesystem() {
+        if (rootDirHandle) {
+          const songsRoot = await getLocalDir(rootDirHandle, "songs", true);
+          const dbSongsDir = await getLocalDir(rootDirHandle, "db/songs", true);
+          const dbPlDir = await getLocalDir(
+            rootDirHandle,
+            "db/playlists",
+            true,
+          );
+
+          const folders = {};
+          for await (const [fName, fHandle] of songsRoot.entries()) {
+            if (fHandle.kind !== "directory") continue;
+            const mp3s = [];
+            for await (const [name, h] of fHandle.entries()) {
+              if (h.kind === "file" && /\.mp3$/i.test(name)) mp3s.push(name);
+            }
+            mp3s.sort((a, b) => a.localeCompare(b));
+            folders[fName] = mp3s;
+          }
+
+          const existingSongJsons = [];
+          for await (const [name, h] of dbSongsDir.entries()) {
+            if (h.kind === "file" && /\.json$/i.test(name))
+              existingSongJsons.push(name);
+          }
+
+          const existingPlaylists = [];
+          for await (const [name, h] of dbPlDir.entries()) {
+            if (h.kind === "file" && /^pl_.*\.json$/i.test(name))
+              existingPlaylists.push(name);
+          }
+
+          return { folders, existingSongJsons, existingPlaylists };
+        }
+
+        // ESP32 live endpoint: GET /api/ls -> { folders: { "90s": ["a.mp3"] }, existingSongJsons: [...], existingPlaylists: [...] }
+        const res = await fetch(`/api/ls?t=${Date.now()}`, {
+          cache: "no-store",
+          headers: pinHdr(),
+        });
+        if (!res.ok) return null;
+        return await res.json();
+      }
+
+      async function scanAndBuildDb() {
+        stopPreview();
+        log("Scanning songs/ and building all JSON files...");
+
+        const scan = await scanRawFilesystem();
+        if (!scan) {
+          return log(
+            'Click "Link Root / SD Folder" first (on ESP32 this uses GET /api/ls).',
+          );
+        }
+
+        const now = nowSec();
+
+        // Map existing songs by path to preserve IDs, custom titles, artists, durations & playlist links
+        const existingByPath = {};
+        let maxId = Math.max(0, (savedIndex.nextId || 1) - 1);
+        Object.values(savedFolderSongs).forEach((map) => {
+          Object.entries(map || {}).forEach(([id, entry]) => {
+            const num = Number(id);
+            if (num > maxId) maxId = num;
+            if (entry && entry[0]) {
+              existingByPath[entry[0].toLowerCase()] = { id, entry };
+            }
+          });
+        });
+
+        const existingFolderNames = {};
+        (savedIndex.folders || []).forEach(
+          (f) => (existingFolderNames[f.id] = f.name),
+        );
+
+        let nextId = maxId + 1;
+        const folderNames = Object.keys(scan.folders || {}).sort((a, b) =>
+          a.localeCompare(b),
+        );
+        const newFoldersMeta = [];
+        let totalSongs = 0;
+
+        for (const fid of folderNames) {
+          const mp3s = scan.folders[fid] || [];
+          const folderMap = {};
+
+          for (const fileName of mp3s) {
+            const relPath = `songs/${fid}/${fileName}`;
+            const prev = existingByPath[relPath.toLowerCase()];
+            if (prev) {
+              folderMap[prev.id] = [
+                relPath,
+                prev.entry[1],
+                prev.entry[2] || "Unknown",
+                fid,
+                prev.entry[4] || 0,
+              ];
+            } else {
+              const cleanTitle = fileName
+                .replace(/\.mp3$/i, "")
+                .replace(/^\d+_/, "")
+                .replace(/_/g, " ")
+                .replace(/\s+/g, " ")
+                .trim();
+              folderMap[String(nextId)] = [
+                relPath,
+                cleanTitle || "Untitled",
+                "Unknown",
+                fid,
+                0,
+              ];
+              nextId++;
+            }
+            totalSongs++;
+          }
+
+          await writeJsonTarget(`db/songs/${fid}.json`, folderMap);
+          newFoldersMeta.push({
+            id: fid,
+            name: existingFolderNames[fid] || titleCase(fid),
+            count: mp3s.length,
+            v: now,
+          });
+        }
+
+        // Remove stale db/songs/*.json whose physical folder no longer exists
+        const activeJsonNames = new Set(folderNames.map((f) => `${f}.json`));
+        for (const oldJson of scan.existingSongJsons || []) {
+          if (!activeJsonNames.has(oldJson)) {
+            await deleteFileTarget(`db/songs/${oldJson}`);
+          }
+        }
+
+        // Preserve existing playlists or auto-create defaults if empty
+        let plFiles = (scan.existingPlaylists || []).slice().sort();
+        if (!plFiles.length) {
+          plFiles = ["pl_favorites.json"];
+          await writeJsonTarget("db/playlists/pl_favorites.json", []);
+        }
+
+        const existingPlNames = {};
+        (savedIndex.playlists || []).forEach(
+          (p) => (existingPlNames[p.id] = p.name),
+        );
+
+        const newPlaylistsMeta = [];
+        for (const pf of plFiles) {
+          const pid = pf.replace(/\.json$/i, "");
+          let arr = [];
+          try {
+            arr = await readJsonFromSource(`db/playlists/${pf}`);
+            if (!Array.isArray(arr)) arr = [];
+          } catch {
+            arr = [];
+          }
+          newPlaylistsMeta.push({
+            id: pid,
+            name: existingPlNames[pid] || titleCase(pid.replace(/^pl_/, "")),
+            count: arr.length,
+            v: now,
+          });
+        }
+
+        // Create db/settings.json if missing
+        const hasSettings = rootDirHandle
+          ? await localFileExists(rootDirHandle, "db/settings.json")
+          : await apiCall("GET", "db/settings.json");
+        if (!hasSettings) {
+          await writeJsonTarget("db/settings.json", DEFAULT_SETTINGS);
+        }
+
+        // Write master db/index.json last
+        const builtIndex = {
+          schema: 2,
+          nextId,
+          updated: now,
+          folders: newFoldersMeta,
+          playlists: newPlaylistsMeta,
+        };
+        await writeJsonTarget("db/index.json", builtIndex);
+
+        await loadFromRoot(true);
+        log(
+          `DB built in JS: ${totalSongs} song(s) across ${newFoldersMeta.length} folder(s).`,
+        );
+      }
+
+      $("btnScanDb").onclick = scanAndBuildDb;
+
+      // --- AUTO TOOL 2: Format MP3 Filenames Purely in JS (Replaces rename.ps1) ---
+      $("btnFmtNames").onclick = async () => {
+        const target = $("fmtTarget").value;
+        if (!target) return log("No folders available to format.");
+        if (!rootDirHandle) {
+          // Verify ESP32 is reachable if local folder isn't linked
+          const probe = await scanRawFilesystem();
+          if (!probe) {
+            return log(
+              'Click "Link Root / SD Folder" first to rename real MP3 files.',
+            );
+          }
+        }
+
+        const folderIds =
+          target === "-all" ? savedIndex.folders.map((f) => f.id) : [target];
+
+        if (
+          !confirm(
+            `Format all MP3 filenames to Title_Case_With_Underscores.mp3 in: ${target === "-all" ? "ALL folders" : target}?`,
+          )
+        ) {
+          return;
+        }
+
+        stopPreview();
+        let renamedCount = 0;
+        log("Formatting MP3 filenames...");
+
+        try {
+          const scan = await scanRawFilesystem();
+          for (const fid of folderIds) {
+            const files = (scan && scan.folders && scan.folders[fid]) || [];
+            const taken = new Set(files.map((n) => n.toLowerCase()));
+            const folderMap = savedFolderSongs[fid] || {};
+            const dirHandle = rootDirHandle
+              ? await getLocalDir(rootDirHandle, `songs/${fid}`, false)
+              : null;
+
+            for (const oldName of files) {
+              const base = oldName.replace(/\.mp3$/i, "");
+              const formattedBase = formatMp3Base(base);
+              let newName = `${formattedBase}.mp3`;
+              if (oldName === newName) continue;
+
+              taken.delete(oldName.toLowerCase());
+              let n = 2;
+              while (taken.has(newName.toLowerCase())) {
+                newName = `${formattedBase}_${n}.mp3`;
+                n++;
+              }
+              taken.add(newName.toLowerCase());
+
+              if (dirHandle) {
+                await moveFileInDir(dirHandle, oldName, newName);
+              } else {
+                const ok = await apiCall(
+                  "POST",
+                  `/api/rename?from=${encodeURIComponent(`songs/${fid}/${oldName}`)}&to=${encodeURIComponent(`songs/${fid}/${newName}`)}`,
+                );
+                if (!ok) throw new Error(`Failed to rename ${oldName}`);
+              }
+
+              // Update path & clean title in memory so scanAndBuildDb keeps the exact same ID + playlists
+              const oldPath = `songs/${fid}/${oldName}`.toLowerCase();
+              Object.values(folderMap).forEach((entry) => {
+                if (entry[0].toLowerCase() === oldPath) {
+                  entry[0] = `songs/${fid}/${newName}`;
+                  entry[1] = newName.replace(/\.mp3$/i, "").replace(/_/g, " ");
+                }
+              });
+
+              renamedCount++;
+            }
+          }
+
+          // Rebuild and save all JSONs automatically with preserved IDs
+          await scanAndBuildDb();
+          log(`Formatted ${renamedCount} MP3 file(s) and updated all JSONs.`);
+        } catch (err) {
+          log(`Format error: ${err.message}`);
+        }
+      };
+
+      // --- Real-Time Fetch From Disk (when linked) OR HTTP ---
       async function readJsonFromSource(relPath) {
         if (rootDirHandle) {
           return JSON.parse(await readLocalText(rootDirHandle, relPath));
@@ -301,7 +690,24 @@
         const prevSelected = new Set(selectedFolders);
         const prevJsonPath = $("jsonPicker").value;
 
-        savedIndex = await readJsonFromSource("db/index.json");
+        try {
+          savedIndex = await readJsonFromSource("db/index.json");
+        } catch {
+          savedIndex = EMPTY_INDEX();
+          savedFolderSongs = {};
+          savedPlaylistData = {};
+          draftIndex = clone(savedIndex);
+          draftFolderSongs = {};
+          draftPlaylistData = {};
+          selectedFolders = new Set();
+          clearPending();
+          renderAll();
+          log(
+            'No db/index.json found — link folder and click "Scan & Build DB".',
+          );
+          return;
+        }
+
         savedFolderSongs = {};
         savedPlaylistData = {};
 
@@ -325,7 +731,6 @@
           }
         }
 
-        // Sync fresh draft copy from committed data
         draftIndex = clone(savedIndex);
         draftFolderSongs = clone(savedFolderSongs);
         draftPlaylistData = clone(savedPlaylistData);
@@ -333,7 +738,6 @@
         if (keepSelection && prevFolderIds.size > 0) {
           const nextSel = new Set();
           savedIndex.folders.forEach((f) => {
-            // Keep existing selection, and auto-check any newly saved/renamed folder
             if (prevSelected.has(f.id) || !prevFolderIds.has(f.id)) {
               nextSel.add(f.id);
             }
@@ -372,9 +776,12 @@
             count,
             v,
           })),
-          playlists: draftIndex.playlists.map(({ id, name, type, count, v }) =>
-            type ? { id, name, type, count, v } : { id, name, count, v },
-          ),
+          playlists: draftIndex.playlists.map(({ id, name, count, v }) => ({
+            id,
+            name,
+            count,
+            v,
+          })),
         };
       }
 
@@ -389,15 +796,25 @@
       }
 
       // --- Render Functions ---
-      // Folders & Playlists show draft state (with [Unsaved] badges);
-      // Songs & JSON strictly show SAVED state until Save All finishes.
       function renderAll(keepJsonPath = null) {
+        renderFmtTargets();
         renderFolders();
         renderPlaylists();
         renderFolderFilters();
         renderSongs();
         renderJsonFilters();
         renderJsonPicker(keepJsonPath);
+      }
+
+      function renderFmtTargets() {
+        const sel = $("fmtTarget");
+        const opts = [
+          `<option value="-all">All Folders</option>`,
+          ...savedIndex.folders.map(
+            (f) => `<option value="${f.id}">${f.name} (${f.count})</option>`,
+          ),
+        ];
+        sel.innerHTML = opts.join("");
       }
 
       function renderFolders() {
@@ -450,7 +867,6 @@
         });
       }
 
-      // Driven strictly by SAVED folders (new unsaved folders will NOT appear here)
       function renderFolderFilters() {
         const box = $("folderFilters");
         box.innerHTML = "";
@@ -489,7 +905,6 @@
         });
       }
 
-      // Driven strictly by SAVED songs
       function renderSongs() {
         const tb = $("songTable");
         tb.innerHTML = "";
@@ -548,7 +963,6 @@
         }
       }
 
-      // JSON Filter & Picker (strictly SAVED songs & playlists JSON files)
       function renderJsonFilters() {
         const box = $("jsonFilters");
         box.innerHTML = "";
@@ -656,7 +1070,7 @@
         renderSongs();
       };
 
-      // --- Folder Actions (Staged only — Songs & JSON stay untouched until Save All) ---
+      // --- Folder Actions (Staged until Save All) ---
       $("btnAddFolder").onclick = () => {
         const name = $("newFolder").value.trim();
         const fid = slug(name);
@@ -678,7 +1092,7 @@
         fsOps.push({ op: "mkdir", path: `songs/${fid}` });
         markJsonDirty(`db/songs/${fid}.json`);
         renderFolders();
-        log(`Queued new folder "${name}". Click Save All to apply.`);
+        log(`Queued folder "${name}". Click Save All to apply.`);
       };
 
       function renameFolder(f) {
@@ -749,7 +1163,7 @@
         log(`Queued delete folder "${f.name}". Click Save All to apply.`);
       }
 
-      // --- Playlist Actions (Staged only until Save All) ---
+      // --- Playlist Actions (Staged until Save All) ---
       $("btnAddPl").onclick = () => {
         const name = $("newPl").value.trim();
         const s = slug(name);
@@ -770,7 +1184,7 @@
         $("newPl").value = "";
         markJsonDirty(`db/playlists/${pid}.json`);
         renderPlaylists();
-        log(`Queued new playlist "${name}". Click Save All to apply.`);
+        log(`Queued playlist "${name}". Click Save All to apply.`);
       };
 
       function renamePlaylist(p) {
@@ -812,7 +1226,7 @@
         log(`Queued delete playlist "${p.name}". Click Save All to apply.`);
       }
 
-      // --- Song Actions (Staged only until Save All) ---
+      // --- Song Actions (Staged until Save All) ---
       function findDraftFolderForSong(songId) {
         for (const f of draftIndex.folders) {
           if (draftFolderSongs[f.id] && draftFolderSongs[f.id][songId])
@@ -924,7 +1338,7 @@
         log("Discarded unsaved changes.");
       };
 
-      // --- Save All -> Commit to Root -> Re-Fetch Everything Live ---
+      // --- Save All -> Commit to Root -> Re-Fetch Live ---
       function getDraftJsonPayload(path) {
         if (path.startsWith("db/songs/"))
           return draftFolderSongs[path.slice(9, -5)] || {};
@@ -944,7 +1358,6 @@
           return log("No pending changes to save.");
         }
 
-        // Release audio file handle so Windows allows folder/file rename or delete
         stopPreview();
 
         const finalIndex = cleanIndexForSave();
@@ -982,7 +1395,6 @@
               );
             }
 
-            // Real-time refresh directly from disk after saving
             await loadFromRoot(true);
             log(`Saved to "${rootDirHandle.name}/" and refreshed live.`);
           } else {
@@ -1036,9 +1448,7 @@
               await loadFromRoot(true);
               log("Saved to ESP32 SD card and refreshed live.");
             } else {
-              log(
-                'Live Server is read-only — click "Link backup/ Folder" first, then click Save All.',
-              );
+              log('Click "Link Root / SD Folder" first, then click Save All.');
             }
           }
         } catch (err) {

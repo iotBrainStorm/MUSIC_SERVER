@@ -1,0 +1,10 @@
+{
+  "deviceName": "ESP32 MusicBox",
+  "mdns": "music.local",
+  "wifiMode": "STA_AP_FALLBACK",
+  "requirePin": false,
+  "defaultRepeat": "all",
+  "spectrumEnabled": true,
+  "spectrumFftSize": 256,
+  "shardSizeLimit": 500
+}

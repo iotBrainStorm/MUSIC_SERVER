@@ -1,0 +1,1055 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SD Card</title>
+  </head>
+  <body>
+    <nav>
+      <a href="config.html">← Config</a> | <strong>SD Card</strong> |
+      <button id="btnLinkRoot" type="button">Link backup/ Folder</button>
+      <small id="rootState">(Not linked)</small>
+    </nav>
+    <hr />
+
+    <fieldset>
+      <legend>Folders</legend>
+      <input id="newFolder" type="text" placeholder="Folder name" />
+      <button id="btnAddFolder" type="button">Create</button>
+      <ul id="folderList"></ul>
+    </fieldset>
+
+    <fieldset>
+      <legend>Playlists</legend>
+      <input id="newPl" type="text" placeholder="Playlist name" />
+      <button id="btnAddPl" type="button">Create</button>
+      <ul id="plList"></ul>
+    </fieldset>
+
+    <fieldset>
+      <legend>Songs</legend>
+      <div id="folderFilters"></div>
+      <div style="margin: 6px 0">
+        <audio id="previewAudio" controls preload="metadata"></audio>
+        <span id="previewTitle">Idle</span>
+      </div>
+      <table border="1" cellpadding="4">
+        <thead>
+          <tr>
+            <th>ID</th>
+            <th>Title</th>
+            <th>Folder</th>
+            <th>Playlists</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody id="songTable"></tbody>
+      </table>
+    </fieldset>
+
+    <fieldset>
+      <legend>JSON</legend>
+      <div id="jsonFilters" style="margin-bottom: 6px"></div>
+      <select id="jsonPicker"></select>
+      <button id="btnLoad" type="button">Load</button>
+      <button id="btnApplyJson" type="button">Apply</button>
+      <br /><br />
+      <textarea id="jsonEditor" rows="12" cols="75"></textarea>
+    </fieldset>
+
+    <hr />
+    <div>
+      <button id="btnSaveAll" type="button">Save All</button>
+      <button id="btnDiscard" type="button">Discard</button>
+      <span id="pendingInfo">All saved</span>
+    </div>
+    <div id="status"></div>
+
+    <script>
+      // Committed state (mirrors actual disk/SD card — drives Songs & JSON sections)
+      let savedIndex = null;
+      let savedFolderSongs = {};
+      let savedPlaylistData = {};
+
+      // Draft state (staged edits before "Save All")
+      let draftIndex = null;
+      let draftFolderSongs = {};
+      let draftPlaylistData = {};
+
+      // UI & staged change tracking
+      let selectedFolders = new Set();
+      let selectedJsonTypes = new Set(["songs", "playlists"]);
+      let playingId = null;
+      let rootDirHandle = null;
+      let fsOps = [];
+      let dirtyJson = new Set();
+      let deletedJson = new Set();
+      let indexDirty = false;
+      let jsonEditorDirty = false;
+      let pendingSongTags = {}; // { songId: "Renamed -> X" | "Deleted" }
+
+      const $ = (id) => document.getElementById(id);
+      const clone = (o) => JSON.parse(JSON.stringify(o));
+      const enc = (p) => p.split("/").map(encodeURIComponent).join("/");
+      const slug = (s) =>
+        s
+          .toLowerCase()
+          .trim()
+          .replace(/[^a-z0-9]+/g, "_")
+          .replace(/^_|_$/g, "");
+      const nowSec = () => Math.floor(Date.now() / 1000);
+      const log = (m) => ($("status").textContent = m);
+      const pinHdr = () => {
+        const pin = localStorage.getItem("esp_pin");
+        return pin ? { "X-Pin": pin } : {};
+      };
+
+      // --- Persistent Volume (default 50%) ---
+      const previewAudio = $("previewAudio");
+      const savedVol = parseFloat(localStorage.getItem("sd_vol"));
+      previewAudio.volume = Number.isFinite(savedVol)
+        ? Math.min(1, Math.max(0, savedVol))
+        : 0.5;
+      previewAudio.onvolumechange = () => {
+        localStorage.setItem("sd_vol", String(previewAudio.volume));
+      };
+
+      function stopPreview() {
+        previewAudio.pause();
+        previewAudio.removeAttribute("src");
+        previewAudio.load();
+        playingId = null;
+        $("previewTitle").textContent = "Idle";
+      }
+
+      // --- Pending Change Tracking ---
+      function markJsonDirty(path) {
+        deletedJson.delete(path);
+        dirtyJson.add(path);
+        indexDirty = true;
+        updatePendingUI();
+      }
+
+      function markJsonDeleted(path) {
+        dirtyJson.delete(path);
+        deletedJson.add(path);
+        indexDirty = true;
+        updatePendingUI();
+      }
+
+      function updatePendingUI() {
+        const total =
+          fsOps.length +
+          dirtyJson.size +
+          deletedJson.size +
+          (indexDirty ? 1 : 0) +
+          (jsonEditorDirty ? 1 : 0);
+        $("btnSaveAll").textContent = total
+          ? `Save All (${total})`
+          : "Save All";
+        $("btnDiscard").disabled = total === 0;
+        $("pendingInfo").textContent = total
+          ? `${total} unsaved change(s)`
+          : "All saved";
+      }
+
+      function clearPending() {
+        fsOps = [];
+        dirtyJson.clear();
+        deletedJson.clear();
+        indexDirty = false;
+        jsonEditorDirty = false;
+        pendingSongTags = {};
+        updatePendingUI();
+      }
+
+      // --- Local Disk Helpers (Chrome/Edge File System Access API) ---
+      $("btnLinkRoot").onclick = async () => {
+        if (!window.showDirectoryPicker) {
+          return log("Use Chrome or Edge for direct backup/ folder writes.");
+        }
+        try {
+          const handle = await window.showDirectoryPicker({
+            mode: "readwrite",
+          });
+          try {
+            await handle.getDirectoryHandle("db");
+          } catch {
+            return log(
+              `Selected "${handle.name}/" does not contain a "db/" folder. Please pick the "backup" folder.`,
+            );
+          }
+          rootDirHandle = handle;
+          $("rootState").textContent = `Linked: ${rootDirHandle.name}/`;
+          await loadFromRoot(true);
+          log(`Linked "${rootDirHandle.name}/" and synced live from disk.`);
+        } catch {
+          log("Folder link canceled.");
+        }
+      };
+
+      async function getLocalDir(root, relPath, create = false) {
+        let dir = root;
+        for (const part of relPath.split("/").filter(Boolean)) {
+          dir = await dir.getDirectoryHandle(part, { create });
+        }
+        return dir;
+      }
+
+      async function readLocalText(root, relPath) {
+        const parts = relPath.split("/").filter(Boolean);
+        const name = parts.pop();
+        const dir = await getLocalDir(root, parts.join("/"), false);
+        const fh = await dir.getFileHandle(name, { create: false });
+        return await (await fh.getFile()).text();
+      }
+
+      async function writeLocalFile(root, relPath, content) {
+        const parts = relPath.split("/").filter(Boolean);
+        const name = parts.pop();
+        const dir = await getLocalDir(root, parts.join("/"), true);
+        const fh = await dir.getFileHandle(name, { create: true });
+        const w = await fh.createWritable();
+        await w.write(content);
+        await w.close();
+      }
+
+      async function removeLocalEntry(root, relPath, recursive = false) {
+        const parts = relPath.split("/").filter(Boolean);
+        const name = parts.pop();
+        try {
+          const dir = await getLocalDir(root, parts.join("/"), false);
+          await dir.removeEntry(name, { recursive });
+        } catch (err) {
+          if (err.name !== "NotFoundError") throw err;
+        }
+      }
+
+      // Instant file-level move (no slow MP3 byte-copying when Chrome/Edge supports move())
+      async function moveDirContents(srcDir, dstDir) {
+        const entries = [];
+        for await (const entry of srcDir.entries()) entries.push(entry);
+
+        for (const [name, handle] of entries) {
+          if (handle.kind === "file") {
+            if (typeof handle.move === "function") {
+              await handle.move(dstDir, name);
+            } else {
+              const file = await handle.getFile();
+              const dstFh = await dstDir.getFileHandle(name, { create: true });
+              const w = await dstFh.createWritable();
+              await w.write(await file.arrayBuffer());
+              await w.close();
+              await srcDir.removeEntry(name);
+            }
+          } else if (handle.kind === "directory") {
+            const subDst = await dstDir.getDirectoryHandle(name, {
+              create: true,
+            });
+            await moveDirContents(handle, subDst);
+            await srcDir.removeEntry(name, { recursive: true });
+          }
+        }
+      }
+
+      async function renameLocalDir(root, fromRel, toRel) {
+        if (fromRel === toRel) return;
+        const src = await getLocalDir(root, fromRel, false);
+        const dst = await getLocalDir(root, toRel, true);
+        await moveDirContents(src, dst);
+        await removeLocalEntry(root, fromRel, true);
+      }
+
+      // --- ESP32 REST API ---
+      async function apiCall(method, url, body = null, contentType = null) {
+        try {
+          const headers = pinHdr();
+          if (contentType) headers["Content-Type"] = contentType;
+          const res = await fetch(url, { method, headers, body });
+          return res.ok;
+        } catch {
+          return false;
+        }
+      }
+
+      function uploadJsonApi(path, obj) {
+        return apiCall(
+          "POST",
+          `/api/upload?path=${encodeURIComponent(path)}`,
+          JSON.stringify(obj, null, 2),
+          "application/json",
+        );
+      }
+
+      // --- Real-Time Fetch From Disk (when linked) OR HTTP (ESP32 / Live Server) ---
+      async function readJsonFromSource(relPath) {
+        if (rootDirHandle) {
+          return JSON.parse(await readLocalText(rootDirHandle, relPath));
+        }
+        const res = await fetch(`${relPath}?t=${Date.now()}`, {
+          cache: "no-store",
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status} for ${relPath}`);
+        return await res.json();
+      }
+
+      async function loadFromRoot(keepSelection = false) {
+        const prevFolderIds = new Set(
+          savedIndex ? savedIndex.folders.map((f) => f.id) : [],
+        );
+        const prevSelected = new Set(selectedFolders);
+        const prevJsonPath = $("jsonPicker").value;
+
+        savedIndex = await readJsonFromSource("db/index.json");
+        savedFolderSongs = {};
+        savedPlaylistData = {};
+
+        for (const f of savedIndex.folders) {
+          try {
+            savedFolderSongs[f.id] = await readJsonFromSource(
+              `db/songs/${f.id}.json`,
+            );
+          } catch {
+            savedFolderSongs[f.id] = {};
+          }
+        }
+
+        for (const p of savedIndex.playlists) {
+          try {
+            savedPlaylistData[p.id] = await readJsonFromSource(
+              `db/playlists/${p.id}.json`,
+            );
+          } catch {
+            savedPlaylistData[p.id] = [];
+          }
+        }
+
+        // Sync fresh draft copy from committed data
+        draftIndex = clone(savedIndex);
+        draftFolderSongs = clone(savedFolderSongs);
+        draftPlaylistData = clone(savedPlaylistData);
+
+        if (keepSelection && prevFolderIds.size > 0) {
+          const nextSel = new Set();
+          savedIndex.folders.forEach((f) => {
+            // Keep existing selection, and auto-check any newly saved/renamed folder
+            if (prevSelected.has(f.id) || !prevFolderIds.has(f.id)) {
+              nextSel.add(f.id);
+            }
+          });
+          selectedFolders = nextSel;
+        } else {
+          selectedFolders = new Set(savedIndex.folders.map((f) => f.id));
+        }
+
+        clearPending();
+        renderAll(prevJsonPath);
+      }
+
+      function syncDraftCounts() {
+        const ts = nowSec();
+        draftIndex.updated = ts;
+        draftIndex.folders.forEach((f) => {
+          f.count = Object.keys(draftFolderSongs[f.id] || {}).length;
+          f.v = ts;
+        });
+        draftIndex.playlists.forEach((p) => {
+          p.count = (draftPlaylistData[p.id] || []).length;
+          p.v = ts;
+        });
+      }
+
+      function cleanIndexForSave() {
+        syncDraftCounts();
+        return {
+          schema: draftIndex.schema || 2,
+          nextId: draftIndex.nextId,
+          updated: draftIndex.updated,
+          folders: draftIndex.folders.map(({ id, name, count, v }) => ({
+            id,
+            name,
+            count,
+            v,
+          })),
+          playlists: draftIndex.playlists.map(({ id, name, type, count, v }) =>
+            type ? { id, name, type, count, v } : { id, name, count, v },
+          ),
+        };
+      }
+
+      function linkedPlaylists(songId) {
+        const sid = String(songId);
+        const names = savedIndex.playlists
+          .filter((p) =>
+            (savedPlaylistData[p.id] || []).some((x) => String(x) === sid),
+          )
+          .map((p) => p.name);
+        return names.length ? names.join(", ") : "-";
+      }
+
+      // --- Render Functions ---
+      // Folders & Playlists show draft state (with [Unsaved] badges);
+      // Songs & JSON strictly show SAVED state until Save All finishes.
+      function renderAll(keepJsonPath = null) {
+        renderFolders();
+        renderPlaylists();
+        renderFolderFilters();
+        renderSongs();
+        renderJsonFilters();
+        renderJsonPicker(keepJsonPath);
+      }
+
+      function renderFolders() {
+        const ul = $("folderList");
+        ul.innerHTML = "";
+        draftIndex.folders.forEach((f) => {
+          const li = document.createElement("li");
+          const tag = f._tag ? ` [${f._tag}]` : "";
+          const label = document.createTextNode(
+            `${f.name} (${f.count})${tag} `,
+          );
+
+          const btnRen = document.createElement("button");
+          btnRen.type = "button";
+          btnRen.textContent = "Rename";
+          btnRen.onclick = () => renameFolder(f);
+
+          const btnDel = document.createElement("button");
+          btnDel.type = "button";
+          btnDel.textContent = "Delete";
+          btnDel.onclick = () => deleteFolder(f);
+
+          li.append(label, btnRen, " ", btnDel);
+          ul.appendChild(li);
+        });
+      }
+
+      function renderPlaylists() {
+        const ul = $("plList");
+        ul.innerHTML = "";
+        draftIndex.playlists.forEach((p) => {
+          const li = document.createElement("li");
+          const tag = p._tag ? ` [${p._tag}]` : "";
+          const label = document.createTextNode(
+            `${p.name} (${p.count})${tag} `,
+          );
+
+          const btnRen = document.createElement("button");
+          btnRen.type = "button";
+          btnRen.textContent = "Rename";
+          btnRen.onclick = () => renamePlaylist(p);
+
+          const btnDel = document.createElement("button");
+          btnDel.type = "button";
+          btnDel.textContent = "Delete";
+          btnDel.onclick = () => deletePlaylist(p);
+
+          li.append(label, btnRen, " ", btnDel);
+          ul.appendChild(li);
+        });
+      }
+
+      // Driven strictly by SAVED folders (new unsaved folders will NOT appear here)
+      function renderFolderFilters() {
+        const box = $("folderFilters");
+        box.innerHTML = "";
+
+        const allIds = savedIndex.folders.map((f) => f.id);
+        const allChecked =
+          allIds.length > 0 && allIds.every((id) => selectedFolders.has(id));
+        const someChecked = allIds.some((id) => selectedFolders.has(id));
+
+        const lblAll = document.createElement("label");
+        const chkAll = document.createElement("input");
+        chkAll.type = "checkbox";
+        chkAll.checked = allChecked;
+        chkAll.indeterminate = !allChecked && someChecked;
+        chkAll.onchange = () => {
+          selectedFolders = chkAll.checked ? new Set(allIds) : new Set();
+          renderFolderFilters();
+          renderSongs();
+        };
+        lblAll.append(chkAll, " All ");
+        box.appendChild(lblAll);
+
+        savedIndex.folders.forEach((f) => {
+          const lbl = document.createElement("label");
+          const chk = document.createElement("input");
+          chk.type = "checkbox";
+          chk.checked = selectedFolders.has(f.id);
+          chk.onchange = () => {
+            if (chk.checked) selectedFolders.add(f.id);
+            else selectedFolders.delete(f.id);
+            renderFolderFilters();
+            renderSongs();
+          };
+          lbl.append(chk, ` ${f.name} `);
+          box.appendChild(lbl);
+        });
+      }
+
+      // Driven strictly by SAVED songs
+      function renderSongs() {
+        const tb = $("songTable");
+        tb.innerHTML = "";
+        let count = 0;
+
+        savedIndex.folders.forEach((f) => {
+          if (!selectedFolders.has(f.id)) return;
+          const map = savedFolderSongs[f.id] || {};
+          Object.entries(map).forEach(([id, [path, title, , folder]]) => {
+            count++;
+            const tr = document.createElement("tr");
+
+            const tdId = document.createElement("td");
+            tdId.textContent = id;
+
+            const tdTitle = document.createElement("td");
+            const note = pendingSongTags[id] ? ` [${pendingSongTags[id]}]` : "";
+            tdTitle.textContent = `${title}${note}`;
+
+            const tdFolder = document.createElement("td");
+            tdFolder.textContent = folder;
+
+            const tdPl = document.createElement("td");
+            tdPl.textContent = linkedPlaylists(id);
+
+            const tdAct = document.createElement("td");
+            const btnPlay = document.createElement("button");
+            btnPlay.type = "button";
+            const isPlaying = playingId === id && !previewAudio.paused;
+            btnPlay.textContent = isPlaying ? "Pause" : "Play";
+            btnPlay.onclick = () => togglePlay(id, path, title);
+
+            const lnkDl = document.createElement("a");
+            lnkDl.href = enc(path);
+            lnkDl.download = "";
+            lnkDl.textContent = "Download";
+
+            const btnRen = document.createElement("button");
+            btnRen.type = "button";
+            btnRen.textContent = "Rename";
+            btnRen.onclick = () => renameSong(f.id, id, title);
+
+            const btnDel = document.createElement("button");
+            btnDel.type = "button";
+            btnDel.textContent = "Delete";
+            btnDel.onclick = () => deleteSong(f.id, id, path, title);
+
+            tdAct.append(btnPlay, " ", lnkDl, " ", btnRen, " ", btnDel);
+            tr.append(tdId, tdTitle, tdFolder, tdPl, tdAct);
+            tb.appendChild(tr);
+          });
+        });
+
+        if (!count) {
+          tb.innerHTML = '<tr><td colspan="5">No songs selected</td></tr>';
+        }
+      }
+
+      // JSON Filter & Picker (strictly SAVED songs & playlists JSON files)
+      function renderJsonFilters() {
+        const box = $("jsonFilters");
+        box.innerHTML = "";
+
+        const types = [
+          { id: "songs", label: "Songs" },
+          { id: "playlists", label: "Playlist" },
+        ];
+        const allChecked = types.every((t) => selectedJsonTypes.has(t.id));
+        const someChecked = types.some((t) => selectedJsonTypes.has(t.id));
+
+        const lblAll = document.createElement("label");
+        const chkAll = document.createElement("input");
+        chkAll.type = "checkbox";
+        chkAll.checked = allChecked;
+        chkAll.indeterminate = !allChecked && someChecked;
+        chkAll.onchange = () => {
+          selectedJsonTypes = chkAll.checked
+            ? new Set(["songs", "playlists"])
+            : new Set();
+          renderJsonFilters();
+          renderJsonPicker();
+        };
+        lblAll.append(chkAll, " All ");
+        box.appendChild(lblAll);
+
+        types.forEach((t) => {
+          const lbl = document.createElement("label");
+          const chk = document.createElement("input");
+          chk.type = "checkbox";
+          chk.checked = selectedJsonTypes.has(t.id);
+          chk.onchange = () => {
+            if (chk.checked) selectedJsonTypes.add(t.id);
+            else selectedJsonTypes.delete(t.id);
+            renderJsonFilters();
+            renderJsonPicker();
+          };
+          lbl.append(chk, ` ${t.label} `);
+          box.appendChild(lbl);
+        });
+      }
+
+      function renderJsonPicker(keepPath = null) {
+        const picker = $("jsonPicker");
+        const prev = keepPath || picker.value;
+        const files = [];
+        if (selectedJsonTypes.has("songs")) {
+          files.push(...savedIndex.folders.map((f) => `db/songs/${f.id}.json`));
+        }
+        if (selectedJsonTypes.has("playlists")) {
+          files.push(
+            ...savedIndex.playlists.map((p) => `db/playlists/${p.id}.json`),
+          );
+        }
+        picker.innerHTML = files
+          .map((f) => `<option value="${f}">${f}</option>`)
+          .join("");
+        if (files.includes(prev)) picker.value = prev;
+        showJsonFromSaved();
+      }
+
+      function showJsonFromSaved() {
+        const p = $("jsonPicker").value;
+        jsonEditorDirty = false;
+        if (!p) {
+          $("jsonEditor").value = "";
+          updatePendingUI();
+          return;
+        }
+        if (p.startsWith("db/songs/")) {
+          const fid = p.slice(9, -5);
+          const data = dirtyJson.has(p)
+            ? draftFolderSongs[fid]
+            : savedFolderSongs[fid];
+          $("jsonEditor").value = JSON.stringify(data || {}, null, 2);
+        } else if (p.startsWith("db/playlists/")) {
+          const pid = p.slice(13, -5);
+          const data = dirtyJson.has(p)
+            ? draftPlaylistData[pid]
+            : savedPlaylistData[pid];
+          $("jsonEditor").value = JSON.stringify(data || [], null, 2);
+        }
+        updatePendingUI();
+      }
+
+      // --- Real-Time Audio Preview ---
+      function togglePlay(id, path, title) {
+        if (playingId === id) {
+          if (previewAudio.paused) previewAudio.play().catch(() => {});
+          else previewAudio.pause();
+          return;
+        }
+        playingId = id;
+        previewAudio.src = enc(path);
+        previewAudio.play().catch(() => {});
+        $("previewTitle").textContent = title;
+        renderSongs();
+      }
+
+      previewAudio.onplay = renderSongs;
+      previewAudio.onpause = renderSongs;
+      previewAudio.onended = () => {
+        playingId = null;
+        $("previewTitle").textContent = "Idle";
+        renderSongs();
+      };
+
+      // --- Folder Actions (Staged only — Songs & JSON stay untouched until Save All) ---
+      $("btnAddFolder").onclick = () => {
+        const name = $("newFolder").value.trim();
+        const fid = slug(name);
+        if (!fid) return;
+        if (draftIndex.folders.some((f) => f.id === fid)) {
+          return log(`Folder "${fid}" already exists.`);
+        }
+
+        draftIndex.folders.push({
+          id: fid,
+          name,
+          count: 0,
+          v: nowSec(),
+          _tag: "Unsaved",
+        });
+        draftFolderSongs[fid] = {};
+        $("newFolder").value = "";
+
+        fsOps.push({ op: "mkdir", path: `songs/${fid}` });
+        markJsonDirty(`db/songs/${fid}.json`);
+        renderFolders();
+        log(`Queued new folder "${name}". Click Save All to apply.`);
+      };
+
+      function renameFolder(f) {
+        const newName = prompt("Rename folder:", f.name);
+        if (!newName || !newName.trim()) return;
+        const oldId = f.id;
+        const newId = slug(newName);
+        if (!newId) return;
+        if (newId !== oldId && draftIndex.folders.some((x) => x.id === newId)) {
+          return log(`Folder "${newId}" already exists.`);
+        }
+
+        const updatedSongs = {};
+        Object.entries(draftFolderSongs[oldId] || {}).forEach(([id, entry]) => {
+          const fileName = entry[0].split("/").pop();
+          updatedSongs[id] = [
+            `songs/${newId}/${fileName}`,
+            entry[1],
+            entry[2],
+            newId,
+            entry[4],
+          ];
+        });
+
+        if (newId !== oldId) {
+          delete draftFolderSongs[oldId];
+          fsOps.push({
+            op: "renameDir",
+            from: `songs/${oldId}`,
+            to: `songs/${newId}`,
+          });
+          markJsonDeleted(`db/songs/${oldId}.json`);
+        }
+
+        draftFolderSongs[newId] = updatedSongs;
+        f.id = newId;
+        f.name = newName.trim();
+        f._tag = f._tag === "Unsaved" ? "Unsaved" : "Pending Rename";
+        markJsonDirty(`db/songs/${newId}.json`);
+        renderFolders();
+        log(`Queued rename to "${f.name}". Click Save All to apply.`);
+      }
+
+      function deleteFolder(f) {
+        if (!confirm(`Delete folder "${f.name}" and its ${f.count} song(s)?`))
+          return;
+
+        const removedIds = new Set(Object.keys(draftFolderSongs[f.id] || {}));
+        delete draftFolderSongs[f.id];
+        draftIndex.folders = draftIndex.folders.filter((x) => x.id !== f.id);
+
+        fsOps.push({ op: "deleteFolder", path: `songs/${f.id}` });
+        markJsonDeleted(`db/songs/${f.id}.json`);
+
+        draftIndex.playlists.forEach((p) => {
+          const before = (draftPlaylistData[p.id] || []).length;
+          draftPlaylistData[p.id] = (draftPlaylistData[p.id] || []).filter(
+            (x) => !removedIds.has(String(x)),
+          );
+          if (draftPlaylistData[p.id].length !== before) {
+            markJsonDirty(`db/playlists/${p.id}.json`);
+          }
+        });
+
+        syncDraftCounts();
+        renderFolders();
+        renderPlaylists();
+        log(`Queued delete folder "${f.name}". Click Save All to apply.`);
+      }
+
+      // --- Playlist Actions (Staged only until Save All) ---
+      $("btnAddPl").onclick = () => {
+        const name = $("newPl").value.trim();
+        const s = slug(name);
+        if (!s) return;
+        const pid = "pl_" + s;
+        if (draftIndex.playlists.some((p) => p.id === pid)) {
+          return log(`Playlist "${pid}" already exists.`);
+        }
+
+        draftIndex.playlists.push({
+          id: pid,
+          name,
+          count: 0,
+          v: nowSec(),
+          _tag: "Unsaved",
+        });
+        draftPlaylistData[pid] = [];
+        $("newPl").value = "";
+        markJsonDirty(`db/playlists/${pid}.json`);
+        renderPlaylists();
+        log(`Queued new playlist "${name}". Click Save All to apply.`);
+      };
+
+      function renamePlaylist(p) {
+        const newName = prompt("Rename playlist:", p.name);
+        if (!newName || !newName.trim()) return;
+        const oldId = p.id;
+        const s = slug(newName);
+        if (!s) return;
+        const newId = "pl_" + s;
+        if (
+          newId !== oldId &&
+          draftIndex.playlists.some((x) => x.id === newId)
+        ) {
+          return log(`Playlist "${newId}" already exists.`);
+        }
+
+        if (newId !== oldId) {
+          draftPlaylistData[newId] = draftPlaylistData[oldId] || [];
+          delete draftPlaylistData[oldId];
+          markJsonDeleted(`db/playlists/${oldId}.json`);
+        }
+        p.id = newId;
+        p.name = newName.trim();
+        p._tag = p._tag === "Unsaved" ? "Unsaved" : "Pending Rename";
+        markJsonDirty(`db/playlists/${newId}.json`);
+        renderPlaylists();
+        log(`Queued rename to "${p.name}". Click Save All to apply.`);
+      }
+
+      function deletePlaylist(p) {
+        if (!confirm(`Delete playlist "${p.name}"?`)) return;
+
+        delete draftPlaylistData[p.id];
+        draftIndex.playlists = draftIndex.playlists.filter(
+          (x) => x.id !== p.id,
+        );
+        markJsonDeleted(`db/playlists/${p.id}.json`);
+        renderPlaylists();
+        log(`Queued delete playlist "${p.name}". Click Save All to apply.`);
+      }
+
+      // --- Song Actions (Staged only until Save All) ---
+      function findDraftFolderForSong(songId) {
+        for (const f of draftIndex.folders) {
+          if (draftFolderSongs[f.id] && draftFolderSongs[f.id][songId])
+            return f.id;
+        }
+        return null;
+      }
+
+      function renameSong(savedFolderId, songId, oldTitle) {
+        const next = prompt("Rename song:", oldTitle);
+        if (!next || !next.trim()) return;
+        const fid = findDraftFolderForSong(songId) || savedFolderId;
+        if (!draftFolderSongs[fid] || !draftFolderSongs[fid][songId]) {
+          return log("Song's folder is queued for deletion.");
+        }
+
+        draftFolderSongs[fid][songId][1] = next.trim();
+        pendingSongTags[songId] = `Rename -> ${next.trim()}`;
+        markJsonDirty(`db/songs/${fid}.json`);
+        renderSongs();
+        log(`Queued rename #${songId}. Click Save All to apply.`);
+      }
+
+      function deleteSong(savedFolderId, songId, savedPath, title) {
+        if (!confirm(`Delete "${title}"?`)) return;
+        const fid = findDraftFolderForSong(songId) || savedFolderId;
+        const actualPath =
+          (draftFolderSongs[fid] &&
+            draftFolderSongs[fid][songId] &&
+            draftFolderSongs[fid][songId][0]) ||
+          savedPath;
+
+        if (draftFolderSongs[fid]) delete draftFolderSongs[fid][songId];
+        pendingSongTags[songId] = "Pending Delete";
+        fsOps.push({ op: "deleteFile", path: actualPath });
+        markJsonDirty(`db/songs/${fid}.json`);
+
+        draftIndex.playlists.forEach((p) => {
+          const before = (draftPlaylistData[p.id] || []).length;
+          draftPlaylistData[p.id] = (draftPlaylistData[p.id] || []).filter(
+            (x) => String(x) !== String(songId),
+          );
+          if (draftPlaylistData[p.id].length !== before) {
+            markJsonDirty(`db/playlists/${p.id}.json`);
+          }
+        });
+
+        syncDraftCounts();
+        renderFolders();
+        renderPlaylists();
+        renderSongs();
+        log(`Queued delete "${title}". Click Save All to apply.`);
+      }
+
+      // --- JSON Editor Actions ---
+      $("jsonPicker").onchange = showJsonFromSaved;
+      $("jsonEditor").oninput = () => {
+        jsonEditorDirty = true;
+        updatePendingUI();
+      };
+
+      $("btnLoad").onclick = async () => {
+        const p = $("jsonPicker").value;
+        if (!p) return;
+        try {
+          const parsed = await readJsonFromSource(p);
+          $("jsonEditor").value = JSON.stringify(parsed, null, 2);
+          jsonEditorDirty = false;
+          updatePendingUI();
+          log(`Reloaded ${p}`);
+        } catch (e) {
+          log(`Load error: ${e.message}`);
+        }
+      };
+
+      function applyJsonEditor() {
+        const p = $("jsonPicker").value;
+        if (!p || !jsonEditorDirty) return true;
+        let parsed;
+        try {
+          parsed = JSON.parse($("jsonEditor").value);
+        } catch (e) {
+          log(`Invalid JSON in ${p}: ${e.message}`);
+          return false;
+        }
+        if (p.startsWith("db/songs/"))
+          draftFolderSongs[p.slice(9, -5)] = parsed;
+        else if (p.startsWith("db/playlists/"))
+          draftPlaylistData[p.slice(13, -5)] = parsed;
+        jsonEditorDirty = false;
+        markJsonDirty(p);
+        syncDraftCounts();
+        renderFolders();
+        renderPlaylists();
+        return true;
+      }
+
+      $("btnApplyJson").onclick = () => {
+        if (applyJsonEditor())
+          log("JSON staged. Click Save All to write root.");
+      };
+
+      $("btnDiscard").onclick = () => {
+        draftIndex = clone(savedIndex);
+        draftFolderSongs = clone(savedFolderSongs);
+        draftPlaylistData = clone(savedPlaylistData);
+        clearPending();
+        renderAll();
+        log("Discarded unsaved changes.");
+      };
+
+      // --- Save All -> Commit to Root -> Re-Fetch Everything Live ---
+      function getDraftJsonPayload(path) {
+        if (path.startsWith("db/songs/"))
+          return draftFolderSongs[path.slice(9, -5)] || {};
+        if (path.startsWith("db/playlists/"))
+          return draftPlaylistData[path.slice(13, -5)] || [];
+        return null;
+      }
+
+      $("btnSaveAll").onclick = async () => {
+        if (!applyJsonEditor()) return;
+        if (
+          !fsOps.length &&
+          !dirtyJson.size &&
+          !deletedJson.size &&
+          !indexDirty
+        ) {
+          return log("No pending changes to save.");
+        }
+
+        // Release audio file handle so Windows allows folder/file rename or delete
+        stopPreview();
+
+        const finalIndex = cleanIndexForSave();
+        $("btnSaveAll").disabled = true;
+        $("btnDiscard").disabled = true;
+        log("Saving changes to root...");
+
+        try {
+          if (rootDirHandle) {
+            for (const op of fsOps) {
+              if (op.op === "mkdir")
+                await getLocalDir(rootDirHandle, op.path, true);
+              else if (op.op === "renameDir")
+                await renameLocalDir(rootDirHandle, op.from, op.to);
+              else if (op.op === "deleteFile")
+                await removeLocalEntry(rootDirHandle, op.path, false);
+              else if (op.op === "deleteFolder")
+                await removeLocalEntry(rootDirHandle, op.path, true);
+            }
+            for (const p of deletedJson) {
+              await removeLocalEntry(rootDirHandle, p, false);
+            }
+            for (const p of dirtyJson) {
+              await writeLocalFile(
+                rootDirHandle,
+                p,
+                JSON.stringify(getDraftJsonPayload(p), null, 2),
+              );
+            }
+            if (indexDirty) {
+              await writeLocalFile(
+                rootDirHandle,
+                "db/index.json",
+                JSON.stringify(finalIndex, null, 2),
+              );
+            }
+
+            // Real-time refresh directly from disk after saving
+            await loadFromRoot(true);
+            log(`Saved to "${rootDirHandle.name}/" and refreshed live.`);
+          } else {
+            let ok = true;
+            for (const op of fsOps) {
+              if (op.op === "mkdir")
+                ok =
+                  ok &&
+                  (await apiCall(
+                    "POST",
+                    `/api/mkdir?path=${encodeURIComponent(op.path)}`,
+                  ));
+              else if (op.op === "renameDir")
+                ok =
+                  ok &&
+                  (await apiCall(
+                    "POST",
+                    `/api/rename?from=${encodeURIComponent(op.from)}&to=${encodeURIComponent(op.to)}`,
+                  ));
+              else if (op.op === "deleteFile")
+                ok =
+                  ok &&
+                  (await apiCall(
+                    "DELETE",
+                    `/api/file?path=${encodeURIComponent(op.path)}`,
+                  ));
+              else if (op.op === "deleteFolder")
+                ok =
+                  ok &&
+                  (await apiCall(
+                    "DELETE",
+                    `/api/folder?path=${encodeURIComponent(op.path)}`,
+                  ));
+            }
+            for (const p of deletedJson) {
+              ok =
+                ok &&
+                (await apiCall(
+                  "DELETE",
+                  `/api/file?path=${encodeURIComponent(p)}`,
+                ));
+            }
+            for (const p of dirtyJson) {
+              ok = ok && (await uploadJsonApi(p, getDraftJsonPayload(p)));
+            }
+            if (indexDirty) {
+              ok = ok && (await uploadJsonApi("db/index.json", finalIndex));
+            }
+
+            if (ok) {
+              await loadFromRoot(true);
+              log("Saved to ESP32 SD card and refreshed live.");
+            } else {
+              log(
+                'Live Server is read-only — click "Link backup/ Folder" first, then click Save All.',
+              );
+            }
+          }
+        } catch (err) {
+          log(`Save error: ${err.message}`);
+        } finally {
+          $("btnSaveAll").disabled = false;
+          updatePendingUI();
+        }
+      };
+
+      loadFromRoot(false);
+    </script>
+  </body>
+</html>

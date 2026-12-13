@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Config</title>
+  </head>
+  <body>
+    <nav>
+      <a href="player.html">← Player</a> | <strong>Config</strong> |
+      <a href="songUpload.html">Upload</a> |
+      <a href="sdCard.html">SD Card</a>
+    </nav>
+    <hr />
+
+    <form id="cfgForm">
+      <fieldset>
+        <legend>System</legend>
+        <p>
+          <label>Name <input id="deviceName" type="text" /></label>
+        </p>
+        <p>
+          <label>mDNS <input id="mdns" type="text" /></label>
+        </p>
+        <p>
+          <label
+            >Wi-Fi
+            <select id="wifiMode">
+              <option value="STA_AP_FALLBACK">STA + AP</option>
+              <option value="STA_ONLY">STA</option>
+              <option value="AP_ONLY">AP</option>
+            </select>
+          </label>
+        </p>
+        <p>
+          <label><input id="requirePin" type="checkbox" /> PIN Lock</label>
+        </p>
+      </fieldset>
+
+      <fieldset>
+        <legend>Player</legend>
+        <p>
+          <label
+            >Repeat
+            <select id="defaultRepeat">
+              <option value="all">All</option>
+              <option value="one">One</option>
+              <option value="none">None</option>
+            </select>
+          </label>
+        </p>
+        <p>
+          <label><input id="spectrumEnabled" type="checkbox" /> Spectrum</label>
+        </p>
+        <p>
+          <label
+            >FFT
+            <select id="spectrumFftSize">
+              <option value="128">128</option>
+              <option value="256">256</option>
+              <option value="512">512</option>
+            </select>
+          </label>
+        </p>
+        <p>
+          <label
+            >Shard Limit
+            <input id="shardSizeLimit" type="number" min="100" max="1000"
+          /></label>
+        </p>
+      </fieldset>
+
+      <fieldset>
+        <legend>Local</legend>
+        <p>
+          <label>PIN <input id="localPin" type="password" /></label>
+        </p>
+        <button type="button" id="btnClear">Clear Cache</button>
+      </fieldset>
+
+      <p><button type="submit">Save</button></p>
+    </form>
+
+    <textarea id="jsonOut" rows="9" cols="55" readonly></textarea>
+    <div id="status"></div>
+
+    <script>
+      const keys = [
+        "deviceName",
+        "mdns",
+        "wifiMode",
+        "requirePin",
+        "defaultRepeat",
+        "spectrumEnabled",
+        "spectrumFftSize",
+        "shardSizeLimit",
+      ];
+      const $ = (id) => document.getElementById(id);
+
+      async function load() {
+        const cfg = await (
+          await fetch("db/settings.json", { cache: "no-store" })
+        ).json();
+        keys.forEach((k) => {
+          const el = $(k);
+          if (el.type === "checkbox") el.checked = !!cfg[k];
+          else el.value = cfg[k];
+        });
+        $("localPin").value = localStorage.getItem("esp_pin") || "";
+        $("jsonOut").value = JSON.stringify(cfg, null, 2);
+      }
+
+      $("cfgForm").onsubmit = (e) => {
+        e.preventDefault();
+        const out = {};
+        keys.forEach((k) => {
+          const el = $(k);
+          out[k] =
+            el.type === "checkbox"
+              ? el.checked
+              : el.type === "number" || k === "spectrumFftSize"
+                ? Number(el.value)
+                : el.value.trim();
+        });
+        localStorage.setItem("esp_pin", $("localPin").value);
+        $("jsonOut").value = JSON.stringify(out, null, 2);
+        $("status").textContent =
+          "Ready: POST /api/upload?path=db/settings.json";
+      };
+
+      $("btnClear").onclick = () => {
+        localStorage.clear();
+        $("status").textContent = "Cache cleared";
+      };
+
+      load();
+    </script>
+  </body>
+</html>

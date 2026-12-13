@@ -1,0 +1,8 @@
+{
+  "name": "ESP32 MusicBox",
+  "short_name": "MusicBox",
+  "start_url": "player.html",
+  "display": "standalone",
+  "background_color": "#000000",
+  "theme_color": "#000000"
+}

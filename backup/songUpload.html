@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Upload</title>
+  </head>
+  <body>
+    <nav>
+      <a href="config.html">← Config</a> |
+      <strong>Upload</strong>
+    </nav>
+    <hr />
+
+    <form id="upForm">
+      <fieldset>
+        <legend>Song</legend>
+        <p>
+          <label
+            >MP3 <input id="mp3File" type="file" accept=".mp3,audio/mpeg"
+          /></label>
+        </p>
+        <p>
+          <label>Title <input id="songTitle" type="text" /></label>
+        </p>
+        <p>
+          <label>Artist <input id="songArtist" type="text" /></label>
+        </p>
+        <p>
+          <label
+            >Duration (s) <input id="songDur" type="number" value="0"
+          /></label>
+        </p>
+      </fieldset>
+
+      <fieldset>
+        <legend>Folder</legend>
+        <select id="targetFolder"></select>
+        <div><code id="genPath">-</code></div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Playlists</legend>
+        <div id="plChecks"></div>
+      </fieldset>
+
+      <p>
+        <button type="button" id="btnBuild">Build JSON</button>
+        <button type="submit">Upload</button>
+      </p>
+      <progress id="bar" value="0" max="100"></progress>
+      <span id="status"></span>
+    </form>
+
+    <hr />
+    <div>
+      <div><strong>Song Shard</strong></div>
+      <textarea id="editShard" rows="6" cols="75"></textarea>
+
+      <div><strong>Playlists</strong></div>
+      <textarea id="editPl" rows="6" cols="75"></textarea>
+
+      <div><strong>Index</strong></div>
+      <textarea id="editIdx" rows="10" cols="75"></textarea>
+    </div>
+
+    <script>
+      let indexData = null;
+      const $ = (id) => document.getElementById(id);
+
+      function formatName(raw) {
+        const s = raw
+          .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+          .replace(/([A-Z]+)([A-Z][a-z])/g, "$1_$2")
+          .replace(/[^A-Za-z0-9]+/g, "_")
+          .replace(/^_|_$/g, "");
+        if (!s) return "Track";
+        return s
+          .split("_")
+          .map((w) =>
+            /^[A-Z]{2,4}$/.test(w)
+              ? w
+              : w[0].toUpperCase() + w.slice(1).toLowerCase(),
+          )
+          .join("_");
+      }
+
+      async function init() {
+        indexData = await (
+          await fetch("db/index.json", { cache: "no-store" })
+        ).json();
+        $("targetFolder").innerHTML = indexData.folders
+          .map((f) => `<option value="${f.id}">${f.name}</option>`)
+          .join("");
+        $("plChecks").innerHTML = indexData.playlists
+          .map(
+            (p) =>
+              `<label><input type="checkbox" name="pl" value="${p.id}"> ${p.name}</label> `,
+          )
+          .join("");
+      }
+
+      $("mp3File").onchange = (e) => {
+        const f = e.target.files[0];
+        if (!f) return;
+        $("songTitle").value = formatName(
+          f.name.replace(/\.mp3$/i, ""),
+        ).replace(/_/g, " ");
+        const a = document.createElement("audio");
+        a.src = URL.createObjectURL(f);
+        a.onloadedmetadata = () => {
+          $("songDur").value = Math.round(a.duration || 0);
+          URL.revokeObjectURL(a.src);
+          buildPlan();
+        };
+      };
+
+      async function buildPlan() {
+        const id = indexData.nextId;
+        const folder = $("targetFolder").value;
+        const title = $("songTitle").value.trim() || "Untitled";
+        const artist = $("songArtist").value.trim() || "Unknown";
+        const dur = Number($("songDur").value) || 0;
+        const now = Math.floor(Date.now() / 1000);
+        const path = `songs/${folder}/${formatName(title)}.mp3`;
+
+        $("genPath").textContent = path;
+
+        const folderJson = await (
+          await fetch(`db/songs/${folder}.json`, { cache: "no-store" })
+        ).json();
+        $("editShard").value = JSON.stringify(
+          { ...folderJson, [String(id)]: [path, title, artist, folder, dur] },
+          null,
+          2,
+        );
+
+        const checked = [
+          ...document.querySelectorAll('input[name="pl"]:checked'),
+        ].map((c) => c.value);
+        const plPatches = {};
+        for (const pid of checked) {
+          const list = await (
+            await fetch(`db/playlists/${pid}.json`, { cache: "no-store" })
+          ).json();
+          if (!list.includes(id)) list.push(id);
+          plPatches[`db/playlists/${pid}.json`] = list;
+        }
+        $("editPl").value = JSON.stringify(plPatches, null, 2);
+
+        const nextIdx = JSON.parse(JSON.stringify(indexData));
+        nextIdx.nextId = id + 1;
+        nextIdx.updated = now;
+        const fObj = nextIdx.folders.find((f) => f.id === folder);
+        if (fObj) {
+          fObj.count += 1;
+          fObj.v = now;
+        }
+        checked.forEach((pid) => {
+          const pObj = nextIdx.playlists.find((p) => p.id === pid);
+          if (pObj) {
+            pObj.count += 1;
+            pObj.v = now;
+          }
+        });
+        $("editIdx").value = JSON.stringify(nextIdx, null, 2);
+      }
+
+      $("btnBuild").onclick = buildPlan;
+      $("targetFolder").onchange = buildPlan;
+      $("upForm").onsubmit = (e) => {
+        e.preventDefault();
+        try {
+          JSON.parse($("editShard").value);
+          JSON.parse($("editPl").value);
+          JSON.parse($("editIdx").value);
+          $("status").textContent =
+            `Ready -> ${$("genPath").textContent} + db/songs/${$("targetFolder").value}.json`;
+        } catch (err) {
+          $("status").textContent = `JSON error: ${err.message}`;
+        }
+      };
+
+      init();
+    </script>
+  </body>
+</html>

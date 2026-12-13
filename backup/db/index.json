@@ -1,33 +1,33 @@
 {
   "schema": 2,
-  "nextId": 26,
-  "updated": 1797152716,
+  "nextId": 56,
+  "updated": 1797168601,
   "folders": [
     {
-      "id": "90s_hit",
-      "name": "90S HIT",
-      "count": 11,
-      "v": 1797152455
+      "id": "90s",
+      "name": "90S",
+      "count": 10,
+      "v": 1797168601
     },
     {
-      "id": "bollywood",
-      "name": "Bollywood",
+      "id": "udit_narayan",
+      "name": "Udit Narayan",
       "count": 10,
-      "v": 1797152716
+      "v": 1797168601
     }
   ],
   "playlists": [
     {
-      "id": "pl_favorites",
-      "name": "Favorites",
-      "count": 2,
-      "v": 1797152455
+      "id": "pl_love",
+      "name": "Love",
+      "count": 10,
+      "v": 1797168601
     },
     {
-      "id": "pl_romantic4",
-      "name": "Romantic4",
-      "count": 3,
-      "v": 1797152716
+      "id": "pl_romantic",
+      "name": "Romantic",
+      "count": 10,
+      "v": 1797168601
     }
   ]
 }

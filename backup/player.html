@@ -647,7 +647,7 @@
         display: flex;
         flex-direction: column;
         justify-content: center;
-        padding: 20px 22px;
+        padding: 12px 22px 26px;
         min-height: 0;
         overflow-y: auto;
         gap: 13px;
@@ -789,6 +789,16 @@
         min-height: 44px;
       }
 
+      #titleWrap {
+        height: 26px;
+        align-items: center;
+      }
+
+      #artistWrap {
+        height: 20px;
+        align-items: center;
+      }
+
       .marquee-wrap {
         width: 100%;
         overflow: hidden;
@@ -856,18 +866,27 @@
         line-height: 1.28;
       }
 
-      /* === Ultra-Compact Floating Glass Metadata Pill Strip === */
+      /* === Ultra-Compact Floating Glass Metadata Pill Strip (Always 2 Rows) === */
       .meta-strip {
         display: flex;
         align-items: center;
         justify-content: center;
+        align-content: flex-start;
         flex-wrap: wrap;
         gap: 6px;
+        height: 58px;
+        width: 100%;
         padding: 2px 0;
+        margin-bottom: clamp(10px, 2.2vh, 22px);
+        flex-shrink: 0;
+        overflow: hidden;
+        opacity: 1;
+        transition: opacity 0.2s ease;
       }
 
-      .meta-strip[hidden] {
-        display: none;
+      .meta-strip.is-empty {
+        opacity: 0;
+        pointer-events: none;
       }
 
       .meta-chip {
@@ -877,6 +896,7 @@
         height: 24px;
         max-width: 165px;
         padding: 0 9px;
+        flex-shrink: 0;
         border-radius: var(--radius-pill);
         background: rgba(255, 255, 255, 0.085);
         border: 1px solid rgba(255, 255, 255, 0.13);
@@ -1338,8 +1358,11 @@
           gap: 10px;
         }
         .player-panel {
-          padding: 14px 18px;
+          padding: 10px 18px 18px;
           gap: 10px;
+        }
+        #metaStrip {
+          margin-bottom: 4px;
         }
         #metaStrip,
         #spectrumWrap,
@@ -1484,7 +1507,7 @@
         .top-actions {
           gap: 6px;
         }
-
+ 
         .icon-btn {
           width: 32px;
           height: 32px;
@@ -1512,8 +1535,12 @@
         .app[data-tab="player"] .player-panel {
           display: flex;
           justify-content: center;
-          padding: 16px 16px 14px;
+          padding: 10px 16px 24px;
           gap: 12px;
+        }
+
+        .meta-chip {
+          max-width: 142px;
         }
 
         .app[data-tab="tracks"] .tracks-panel {
@@ -1839,7 +1866,7 @@
           </div>
 
           <!-- Ultra-Compact ID3v2 Glass Pill Strip -->
-          <div class="meta-strip" id="metaStrip" hidden>
+          <div class="meta-strip is-empty" id="metaStrip">
             <span class="meta-chip" id="chipAlbum" hidden>
               <svg
                 viewBox="0 0 24 24"
@@ -2658,7 +2685,7 @@
             chip.hidden = true;
           }
         }
-        $("metaStrip").hidden = !anyVisible;
+        $("metaStrip").classList.toggle("is-empty", !anyVisible);
       }
 
       // === Synchronous Pre-Hydration (Zero FOUC) ===

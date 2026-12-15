@@ -1,8 +1,30 @@
 {
-  "name": "ESP32 MusicBox",
-  "short_name": "MusicBox",
-  "start_url": "player.html",
+  "id": "./player.html",
+  "name": "ESP MusicStation",
+  "short_name": "MPlayer",
+  "start_url": "./player.html",
+  "scope": "./",
   "display": "standalone",
-  "background_color": "#000000",
-  "theme_color": "#000000"
+  "background_color": "#070910",
+  "theme_color": "#070910",
+  "icons": [
+    {
+      "src": "player.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "SD Card Manager",
+      "short_name": "SD Card",
+      "url": "./sdCard.html"
+    },
+    {
+      "name": "Configuration",
+      "short_name": "Config",
+      "url": "./config.html"
+    }
+  ]
 }

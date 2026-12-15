@@ -2376,20 +2376,21 @@
       const audio = $("audio");
       let isSwitchingTrack = false;
       let userMuted = false;
-      let unmuteTimer = 0;
+      let fadeTimer = 0;
+      let fadePending = false;
       let queuedNextIdx = -1;
       let prefetchPath = "";
       let prefetchBlobUrl = null;
       let prefetchCtrl = null;
       let activeBlobUrl = null;
 
-      // 10-second 16-bit PCM bridge (> 5s so Chrome Android keeps MediaSession & focus alive)
+      // 6-second 48 kHz pure silence (> 5s for Chrome Android, matches native earbud/mixer rate)
       const keepAliveAudio = new Audio();
       keepAliveAudio.loop = true;
-      keepAliveAudio.volume = 0.05;
+      keepAliveAudio.volume = 0.01;
       (() => {
-        const sampleRate = 8000;
-        const numSamples = sampleRate * 10; // 10 seconds
+        const sampleRate = 48000;
+        const numSamples = sampleRate * 6;
         const dataBytes = numSamples * 2;
         const buf = new ArrayBuffer(44 + dataBytes);
         const v = new DataView(buf);
@@ -2410,8 +2411,7 @@
         v.setUint16(34, 16, true);
         s(36, "data");
         v.setUint32(40, dataBytes, true);
-        const pcm = new Int16Array(buf, 44);
-        for (let i = 0; i < numSamples; i += 1024) pcm[i] = 1; // Inaudible (-116 dB), non-zero PCM
+        // Int16Array is pure digital silence (0) by default — zero impulses or resampler noise
         keepAliveAudio.src = URL.createObjectURL(
           new Blob([buf], { type: "audio/wav" }),
         );
@@ -2423,6 +2423,45 @@
 
       function stopKeepAlive() {
         if (!keepAliveAudio.paused) keepAliveAudio.pause();
+      }
+
+      function clearFade() {
+        if (fadeTimer) {
+          clearTimeout(fadeTimer);
+          clearInterval(fadeTimer);
+          fadeTimer = 0;
+        }
+        fadePending = false;
+      }
+
+      // Holds volume silent for 85ms (hides decoder/buffer glitch), then ramps smoothly to target
+      function rampVolumeIn() {
+        clearFade();
+        const target = parseFloat(volBar.value);
+        if (userMuted || target <= 0) {
+          audio.volume = target;
+          return;
+        }
+        if (document.hidden) {
+          fadeTimer = setTimeout(() => {
+            fadeTimer = 0;
+            audio.volume = parseFloat(volBar.value);
+          }, 85);
+          return;
+        }
+        fadeTimer = setTimeout(() => {
+          let step = 0;
+          const steps = 10; // 10 x 10ms = 100ms smooth fade-in
+          fadeTimer = setInterval(() => {
+            step++;
+            const t = parseFloat(volBar.value);
+            audio.volume = Math.min(t, t * (step / steps));
+            if (step >= steps) {
+              clearInterval(fadeTimer);
+              fadeTimer = 0;
+            }
+          }, 10);
+        }, 85);
       }
 
       function computeNextIdx() {
@@ -3989,7 +4028,12 @@
         idx = i;
         queuedNextIdx = -1;
         currentSongId = queue[idx];
-        if (!preserveTime) pendingRestoreTime = 0;
+        if (!preserveTime) {
+          pendingRestoreTime = 0;
+          seekBar.value = 0;
+          $("curTime").textContent = "0:00";
+          updateSliderFill(seekBar);
+        }
         lastDisplayedCurSec = -1;
         lastDisplayedDurSec = -1;
         const [path, title, artist] = DB.songs[currentSongId];
@@ -4002,12 +4046,10 @@
         }
 
         // Mute briefly during source swap to eliminate track-change click/pop
-        clearTimeout(unmuteTimer);
-        if (!document.hidden && !userMuted) {
-          audio.muted = true;
-        } else {
-          audio.muted = userMuted;
-        }
+        clearFade();
+        audio.muted = userMuted;
+        audio.volume = document.hidden ? 0.001 : 0;
+        fadePending = true;
         audio.pause();
 
         // Use prefetched RAM blob if ready (instant switch over Tailscale)
@@ -4102,13 +4144,10 @@
 
       audio.addEventListener("playing", () => {
         isSwitchingTrack = false;
-        clearTimeout(unmuteTimer);
-        if (document.hidden) {
-          audio.muted = userMuted;
+        if (fadePending) {
+          rampVolumeIn();
         } else {
-          unmuteTimer = setTimeout(() => {
-            audio.muted = userMuted;
-          }, 40);
+          audio.volume = parseFloat(volBar.value);
         }
         updateMediaPlaybackState();
         updateMediaPosition();
@@ -4122,7 +4161,9 @@
 
       audio.addEventListener("error", () => {
         isSwitchingTrack = false;
+        clearFade();
         audio.muted = userMuted;
+        audio.volume = parseFloat(volBar.value);
         stopKeepAlive();
       });
 
@@ -4158,7 +4199,11 @@
           $("curTime").textContent = fmtTime(target);
           updateMediaPosition(target);
         } else {
-          updateMediaPosition(audio.currentTime || 0);
+          const cur = audio.currentTime || 0;
+          seekBar.value = cur;
+          lastDisplayedCurSec = Math.floor(cur);
+          $("curTime").textContent = fmtTime(cur);
+          updateMediaPosition(cur);
         }
         updateSliderFill(seekBar);
       });
@@ -4177,7 +4222,12 @@
       });
 
       audio.addEventListener("timeupdate", () => {
-        if (isSeeking || audio.seeking || performance.now() < seekLockUntil)
+        if (
+          isSwitchingTrack ||
+          isSeeking ||
+          audio.seeking ||
+          performance.now() < seekLockUntil
+        )
           return;
         if (Number.isFinite(audio.duration)) {
           const durSec = Math.floor(audio.duration);
@@ -4188,6 +4238,10 @@
           }
         }
         const cur = audio.currentTime || 0;
+        if ((fadePending || fadeTimer) && cur > 0.35) {
+          clearFade();
+          audio.volume = parseFloat(volBar.value);
+        }
         seekBar.value = cur;
         const curSec = Math.floor(cur);
         if (curSec !== lastDisplayedCurSec) {
@@ -4262,6 +4316,7 @@
       let volDragRaf = 0;
 
       function applyVolumeVisual(v) {
+        clearFade();
         const clamped = Math.min(1, Math.max(0, v));
         audio.volume = clamped;
         audio.muted = clamped === 0;
@@ -4272,6 +4327,7 @@
       }
 
       volBar.addEventListener("input", () => {
+        clearFade();
         if (volWheelRaf) {
           cancelAnimationFrame(volWheelRaf);
           volWheelRaf = 0;
@@ -4389,8 +4445,10 @@
       // Lifecycle & Shortcuts
       document.addEventListener("visibilitychange", () => {
         if (document.hidden) {
-          clearTimeout(unmuteTimer);
-          unmuteTimer = 0;
+          if (fadePending || fadeTimer) {
+            clearFade();
+            audio.volume = parseFloat(volBar.value);
+          }
           audio.muted = userMuted;
           stopViz(true);
           flushStateNow();

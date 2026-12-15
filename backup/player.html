@@ -4003,7 +4003,12 @@
 
         // Mute briefly during source swap to eliminate track-change click/pop
         clearTimeout(unmuteTimer);
-        audio.muted = true;
+        if (!document.hidden && !userMuted) {
+          audio.muted = true;
+        } else {
+          audio.muted = userMuted;
+        }
+        audio.pause();
 
         // Use prefetched RAM blob if ready (instant switch over Tailscale)
         let nextSrc = enc(path);
@@ -4098,11 +4103,21 @@
       audio.addEventListener("playing", () => {
         isSwitchingTrack = false;
         clearTimeout(unmuteTimer);
-        unmuteTimer = setTimeout(() => {
+        if (document.hidden) {
           audio.muted = userMuted;
-        }, 40);
+        } else {
+          unmuteTimer = setTimeout(() => {
+            audio.muted = userMuted;
+          }, 40);
+        }
         updateMediaPlaybackState();
         updateMediaPosition();
+      });
+
+      audio.addEventListener("canplay", () => {
+        if (isSwitchingTrack && audio.paused) {
+          audio.play().catch(() => {});
+        }
       });
 
       audio.addEventListener("error", () => {
@@ -4112,7 +4127,7 @@
       });
 
       audio.addEventListener("pause", () => {
-        if (isSwitchingTrack || audio.ended) return;
+        if (isSwitchingTrack || audio.ended || !audio.paused) return;
         stopKeepAlive();
         syncPlayIcons(false);
         if (activeRowEl) activeRowEl.classList.add("paused-state");
@@ -4374,6 +4389,9 @@
       // Lifecycle & Shortcuts
       document.addEventListener("visibilitychange", () => {
         if (document.hidden) {
+          clearTimeout(unmuteTimer);
+          unmuteTimer = 0;
+          audio.muted = userMuted;
           stopViz(true);
           flushStateNow();
         } else {

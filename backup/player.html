@@ -2374,10 +2374,16 @@
 
       const appRoot = $("appRoot");
       const audio = $("audio");
+      const FADE_IN_MS = 1000;
+      const FADE_OUT_MS = 60;
+      const SWAP_SETTLE_MS = 40;
       let isSwitchingTrack = false;
       let userMuted = false;
       let fadeTimer = 0;
       let fadePending = false;
+      let fadeStartTime = 0;
+      let switchSeq = 0;
+      let switchTimer = 0;
       let prefetchPath = "";
       let prefetchBlobUrl = null;
       let prefetchCtrl = null;
@@ -2424,6 +2430,14 @@
         if (!keepAliveAudio.paused) keepAliveAudio.pause();
       }
 
+      function clearSwitchTimer() {
+        if (switchTimer) {
+          clearTimeout(switchTimer);
+          clearInterval(switchTimer);
+          switchTimer = 0;
+        }
+      }
+
       function clearFade() {
         if (fadeTimer) {
           clearTimeout(fadeTimer);
@@ -2431,9 +2445,10 @@
           fadeTimer = 0;
         }
         fadePending = false;
+        fadeStartTime = 0;
       }
 
-      // Holds volume silent for 85ms (hides decoder/buffer glitch), then ramps smoothly to target
+      // Smoothly fades volume from 0 to current volume level over 1 second
       function rampVolumeIn() {
         clearFade();
         const target = parseFloat(volBar.value);
@@ -2445,22 +2460,25 @@
           fadeTimer = setTimeout(() => {
             fadeTimer = 0;
             audio.volume = parseFloat(volBar.value);
-          }, 85);
+          }, 100);
           return;
         }
-        fadeTimer = setTimeout(() => {
-          let step = 0;
-          const steps = 10; // 10 x 10ms = 100ms smooth fade-in
-          fadeTimer = setInterval(() => {
-            step++;
-            const t = parseFloat(volBar.value);
-            audio.volume = Math.min(t, t * (step / steps));
-            if (step >= steps) {
-              clearInterval(fadeTimer);
-              fadeTimer = 0;
-            }
-          }, 10);
-        }, 85);
+        fadeStartTime = performance.now();
+        audio.volume = 0;
+        fadeTimer = setInterval(() => {
+          const t = parseFloat(volBar.value);
+          const progress = Math.min(
+            1,
+            (performance.now() - fadeStartTime) / FADE_IN_MS,
+          );
+          audio.volume = Math.min(t, t * progress * progress);
+          if (progress >= 1) {
+            audio.volume = t;
+            clearInterval(fadeTimer);
+            fadeTimer = 0;
+            fadeStartTime = 0;
+          }
+        }, 16);
       }
 
       // === Professional Fisher-Yates Shuffle Engine ===
@@ -4195,6 +4213,9 @@
         lastDisplayedDurSec = -1;
         const [path, title, artist] = DB.songs[currentSongId];
 
+        const sSeq = ++switchSeq;
+        clearSwitchTimer();
+        clearFade();
         isSwitchingTrack = true;
         startKeepAlive(); // Stays playing continuously while listening
 
@@ -4202,33 +4223,6 @@
           navigator.mediaSession.playbackState = "playing";
         }
 
-        // Mute briefly during source swap to eliminate track-change click/pop
-        clearFade();
-        audio.muted = userMuted;
-        audio.volume = document.hidden ? 0.001 : 0;
-        fadePending = true;
-        audio.pause();
-
-        // Use prefetched RAM blob if ready (instant switch over Tailscale)
-        let nextSrc = enc(path);
-        let newBlobUrl = null;
-        if (prefetchPath === path && prefetchBlobUrl) {
-          nextSrc = prefetchBlobUrl;
-          newBlobUrl = prefetchBlobUrl;
-          prefetchBlobUrl = null;
-          prefetchPath = "";
-          prefetchCtrl = null;
-        } else {
-          clearPrefetch();
-        }
-
-        const prevBlob = activeBlobUrl;
-        activeBlobUrl = newBlobUrl;
-        if (prevBlob) setTimeout(() => URL.revokeObjectURL(prevBlob), 1500);
-
-        initVisualizer();
-        audio.src = nextSrc;
-        audio.play().catch(() => {});
         highlightPlayingRow();
 
         const seq = ++reqSeq;
@@ -4242,6 +4236,72 @@
           }, 350);
         }
         scheduleSaveState(250);
+
+        const loadAndPlayNext = () => {
+          if (sSeq !== switchSeq) return;
+          clearSwitchTimer();
+
+          audio.muted = userMuted;
+          audio.volume = document.hidden ? 0.001 : 0;
+          fadePending = true;
+
+          // Use prefetched RAM blob if ready (instant switch over Tailscale)
+          let nextSrc = enc(path);
+          let newBlobUrl = null;
+          if (prefetchPath === path && prefetchBlobUrl) {
+            nextSrc = prefetchBlobUrl;
+            newBlobUrl = prefetchBlobUrl;
+            prefetchBlobUrl = null;
+            prefetchPath = "";
+            prefetchCtrl = null;
+          } else {
+            clearPrefetch();
+          }
+
+          const prevBlob = activeBlobUrl;
+          activeBlobUrl = newBlobUrl;
+          if (prevBlob) setTimeout(() => URL.revokeObjectURL(prevBlob), 1500);
+
+          initVisualizer();
+          audio.src = nextSrc;
+          audio.play().catch(() => {});
+        };
+
+        const needsFadeOut =
+          !audio.paused && !audio.ended && !userMuted && audio.volume > 0.005;
+
+        if (!needsFadeOut) {
+          audio.pause();
+          loadAndPlayNext();
+          return;
+        }
+
+        if (document.hidden) {
+          audio.pause();
+          switchTimer = setTimeout(loadAndPlayNext, 45);
+          return;
+        }
+
+        // Smoothly fade outgoing track to 0, pause, and let the buffer drain before swapping src
+        const startVol = audio.volume;
+        const startAt = performance.now();
+        switchTimer = setInterval(() => {
+          if (sSeq !== switchSeq) {
+            clearSwitchTimer();
+            return;
+          }
+          const progress = Math.min(
+            1,
+            (performance.now() - startAt) / FADE_OUT_MS,
+          );
+          audio.volume = Math.max(0, startVol * (1 - progress));
+          if (progress >= 1) {
+            clearSwitchTimer();
+            audio.volume = 0;
+            audio.pause();
+            switchTimer = setTimeout(loadAndPlayNext, SWAP_SETTLE_MS);
+          }
+        }, 10);
       }
 
       function playNext() {
@@ -4293,12 +4353,15 @@
           return;
         }
         initVisualizer();
-        if (audio.paused) {
+        if (audio.paused && !switchTimer) {
           startKeepAlive();
           audio.play().catch(() => {
             if (queue.length) playAt(idx >= 0 ? idx : 0, true);
           });
         } else {
+          ++switchSeq;
+          clearSwitchTimer();
+          isSwitchingTrack = false;
           audio.pause();
         }
       }
@@ -4356,13 +4419,14 @@
       });
 
       audio.addEventListener("canplay", () => {
-        if (isSwitchingTrack && audio.paused) {
+        if (isSwitchingTrack && !switchTimer && audio.paused) {
           audio.play().catch(() => {});
         }
       });
 
       audio.addEventListener("error", () => {
         isSwitchingTrack = false;
+        clearSwitchTimer();
         clearFade();
         audio.muted = userMuted;
         audio.volume = parseFloat(volBar.value);
@@ -4371,6 +4435,8 @@
 
       audio.addEventListener("pause", () => {
         if (isSwitchingTrack || audio.ended || !audio.paused) return;
+        clearFade();
+        audio.volume = parseFloat(volBar.value);
         stopKeepAlive();
         syncPlayIcons(false);
         if (activeRowEl) activeRowEl.classList.add("paused-state");
@@ -4440,7 +4506,13 @@
           }
         }
         const cur = audio.currentTime || 0;
-        if ((fadePending || fadeTimer) && cur > 0.35) {
+        if (fadePending && !audio.paused) {
+          rampVolumeIn();
+        } else if (
+          fadeTimer &&
+          fadeStartTime &&
+          performance.now() - fadeStartTime > FADE_IN_MS + 250
+        ) {
           clearFade();
           audio.volume = parseFloat(volBar.value);
         }
@@ -4463,6 +4535,7 @@
       });
 
       audio.addEventListener("ended", () => {
+        if (isSwitchingTrack) return;
         if (timerEndOfTrack) {
           clearSleepTimer();
           stopKeepAlive();

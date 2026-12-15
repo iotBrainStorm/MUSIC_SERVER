@@ -4459,28 +4459,80 @@
         }
       }
 
+      function restartTrackWithFade() {
+        clearPauseFade();
+        clearFade();
+        if (
+          audio.paused ||
+          userMuted ||
+          audio.volume <= 0.005 ||
+          document.hidden
+        ) {
+          seekLockUntil = performance.now() + 700;
+          audio.currentTime = 0;
+          seekBar.value = 0;
+          $("curTime").textContent = "0:00";
+          updateSliderFill(seekBar);
+          updateMediaPosition(0);
+          return;
+        }
+        const sSeq = ++switchSeq;
+        clearSwitchTimer();
+        isSwitchingTrack = true;
+        const startVol = audio.volume;
+        const startAt = performance.now();
+        switchTimer = setInterval(() => {
+          if (sSeq !== switchSeq) {
+            clearSwitchTimer();
+            return;
+          }
+          const progress = Math.min(
+            1,
+            (performance.now() - startAt) / NEXT_FADE_OUT_MS,
+          );
+          const rem = 1 - progress;
+          audio.volume = Math.max(0, startVol * rem * rem);
+          if (progress >= 1) {
+            clearSwitchTimer();
+            isSwitchingTrack = false;
+            audio.volume = 0;
+            audio.currentTime = 0;
+            seekBar.value = 0;
+            lastDisplayedCurSec = 0;
+            $("curTime").textContent = "0:00";
+            updateSliderFill(seekBar);
+            updateMediaPosition(0);
+            if (audio.paused) audio.play().catch(() => {});
+            rampVolumeIn();
+          }
+        }, 16);
+      }
+
       function playPrev() {
         if (!queue.length) return;
-        if (audio.currentTime > 3) {
-          audio.currentTime = 0;
-          updateMediaPosition(0);
+        if (!isSwitchingTrack && audio.currentTime > 3) {
+          restartTrackWithFade();
           return;
         }
         if (shuffleEnabled) {
           ensureShuffleDeck();
           if (shufflePos > 0) {
             shufflePos--;
-            playAt(shuffleOrder[shufflePos], false, true);
+            playAt(shuffleOrder[shufflePos], false, true, NEXT_FADE_OUT_MS);
           } else if (repeatMode === "all" && shuffleOrder.length > 1) {
             shufflePos = shuffleOrder.length - 1;
-            playAt(shuffleOrder[shufflePos], false, true);
+            playAt(shuffleOrder[shufflePos], false, true, NEXT_FADE_OUT_MS);
           } else {
-            audio.currentTime = 0;
-            updateMediaPosition(0);
+            restartTrackWithFade();
           }
           return;
         }
-        playAt((idx - 1 + queue.length) % queue.length);
+        playAt(
+          (idx - 1 + queue.length) % queue.length,
+          false,
+          false,
+          NEXT_FADE_OUT_MS,
+        );
       }
 
       function syncPlayIcons(isPlaying) {
@@ -4504,7 +4556,7 @@
         isSwitchingTrack = false;
         if (fadePending) {
           rampVolumeIn();
-        } else {
+        } else if (!fadeTimer && !isPausing && !switchTimer) {
           audio.volume = parseFloat(volBar.value);
         }
         updateMediaPlaybackState();

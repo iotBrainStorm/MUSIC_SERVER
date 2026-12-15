@@ -2378,7 +2378,6 @@
       let userMuted = false;
       let fadeTimer = 0;
       let fadePending = false;
-      let queuedNextIdx = -1;
       let prefetchPath = "";
       let prefetchBlobUrl = null;
       let prefetchCtrl = null;
@@ -2464,14 +2463,162 @@
         }, 85);
       }
 
+      // === Professional Fisher-Yates Shuffle Engine ===
+      let shuffleOrder = [];
+      let shufflePos = -1;
+      let nextShuffleOrder = null;
+
+      function randInt(max) {
+        if (max <= 1) return 0;
+        if (window.crypto && crypto.getRandomValues) {
+          const buf = new Uint32Array(1);
+          const limit = Math.floor(0x100000000 / max) * max;
+          let r;
+          do {
+            crypto.getRandomValues(buf);
+            r = buf[0];
+          } while (r >= limit);
+          return r % max;
+        }
+        return Math.floor(Math.random() * max);
+      }
+
+      function declusterArtists(order, protectedCount = 0, blockedSet = null) {
+        const len = order.length;
+        if (len < 3) return;
+        for (let i = 1; i < len - 1; i++) {
+          const prevArtist = (DB.songs[queue[order[i - 1]]]?.[2] || "")
+            .trim()
+            .toLowerCase();
+          const curArtist = (DB.songs[queue[order[i]]]?.[2] || "")
+            .trim()
+            .toLowerCase();
+          if (!curArtist || curArtist !== prevArtist) continue;
+
+          const limit = Math.min(len, i + 25);
+          for (let j = i + 1; j < limit; j++) {
+            if (i < protectedCount && blockedSet && blockedSet.has(order[j])) {
+              continue;
+            }
+            const candArtist = (DB.songs[queue[order[j]]]?.[2] || "")
+              .trim()
+              .toLowerCase();
+            if (candArtist !== prevArtist) {
+              const tmp = order[i];
+              order[i] = order[j];
+              order[j] = tmp;
+              break;
+            }
+          }
+        }
+      }
+
+      function buildShuffleDeck(anchorIdx = -1, recentTail = null) {
+        const n = queue.length;
+        if (!n) return [];
+        const order = Array.from({ length: n }, (_, i) => i);
+
+        // Anchor currently playing track at position 0, shuffle the rest
+        if (anchorIdx >= 0 && anchorIdx < n) {
+          order[0] = anchorIdx;
+          order[anchorIdx] = 0;
+          for (let i = n - 1; i > 1; i--) {
+            const j = 1 + randInt(i);
+            const tmp = order[i];
+            order[i] = order[j];
+            order[j] = tmp;
+          }
+          declusterArtists(order, 1);
+          return order;
+        }
+
+        // Full unbiased Fisher-Yates shuffle
+        for (let i = n - 1; i > 0; i--) {
+          const j = randInt(i + 1);
+          const tmp = order[i];
+          order[i] = order[j];
+          order[j] = tmp;
+        }
+
+        // Prevent recently played tail tracks from appearing at the start of the new cycle
+        let guardLen = 0;
+        let blocked = null;
+        if (recentTail && recentTail.length && n > 1) {
+          guardLen = Math.min(recentTail.length, Math.floor(n / 2), 4);
+          blocked = new Set(recentTail.slice(-guardLen));
+          let swapFrom = guardLen;
+          for (let i = 0; i < guardLen; i++) {
+            if (blocked.has(order[i])) {
+              while (swapFrom < n && blocked.has(order[swapFrom])) swapFrom++;
+              if (swapFrom < n) {
+                const tmp = order[i];
+                order[i] = order[swapFrom];
+                order[swapFrom] = tmp;
+                swapFrom++;
+              }
+            }
+          }
+        }
+
+        declusterArtists(order, guardLen, blocked);
+        return order;
+      }
+
+      function resetShuffleDeck(anchorIdx = -1) {
+        nextShuffleOrder = null;
+        if (!shuffleEnabled || !queue.length) {
+          shuffleOrder = [];
+          shufflePos = -1;
+          return;
+        }
+        shuffleOrder = buildShuffleDeck(anchorIdx);
+        shufflePos = anchorIdx >= 0 && anchorIdx < queue.length ? 0 : -1;
+      }
+
+      function ensureShuffleDeck() {
+        if (shuffleOrder.length !== queue.length) {
+          resetShuffleDeck(idx);
+        }
+      }
+
+      // Keeps history intact when the user manually clicks a song while Shuffle is ON
+      function syncShuffleCursorOnPlay(trackIdx) {
+        if (!shuffleEnabled || !queue.length) return;
+        if (shuffleOrder.length !== queue.length) {
+          resetShuffleDeck(trackIdx);
+          return;
+        }
+        const pos = shuffleOrder.indexOf(trackIdx);
+        if (pos === -1) {
+          resetShuffleDeck(trackIdx);
+          return;
+        }
+        if (pos === shufflePos) return;
+        shuffleOrder.splice(pos, 1);
+        if (pos < shufflePos) shufflePos--;
+        shuffleOrder.splice(shufflePos + 1, 0, trackIdx);
+        shufflePos++;
+        nextShuffleOrder = null;
+      }
+
       function computeNextIdx() {
         if (!queue.length) return -1;
         if (repeatMode === "one") return idx >= 0 ? idx : 0;
         if (shuffleEnabled) {
-          if (queuedNextIdx < 0 || queuedNextIdx >= queue.length) {
-            queuedNextIdx = Math.floor(Math.random() * queue.length);
+          ensureShuffleDeck();
+          if (shufflePos + 1 < shuffleOrder.length) {
+            return shuffleOrder[shufflePos + 1];
           }
-          return queuedNextIdx;
+          if (repeatMode === "all") {
+            if (!nextShuffleOrder || nextShuffleOrder.length !== queue.length) {
+              const tail = shuffleOrder.slice(
+                -Math.min(4, shuffleOrder.length),
+              );
+              nextShuffleOrder = buildShuffleDeck(-1, tail);
+            }
+            return nextShuffleOrder[0];
+          }
+          return -1;
         }
         if (idx + 1 < queue.length) return idx + 1;
         return repeatMode === "all" ? 0 : -1;
@@ -3573,6 +3720,7 @@
 
         idx = foundIdx;
         currentSongId = targetId;
+        resetShuffleDeck(idx);
         const [path, title, artist] = DB.songs[targetId];
         const isSameSaved =
           initialState.songId && String(initialState.songId) === targetId;
@@ -3749,6 +3897,13 @@
         queue = ids.filter((id) => DB.songs[id]);
         queueIdxMap.clear();
         for (let i = 0; i < queue.length; i++) queueIdxMap.set(queue[i], i);
+
+        const anchor =
+          currentSongId && queueIdxMap.has(currentSongId)
+            ? queueIdxMap.get(currentSongId)
+            : -1;
+        resetShuffleDeck(anchor);
+        clearPrefetch();
 
         activeRowEl = null;
         setupThumbObserver();
@@ -4023,10 +4178,12 @@
         } catch {}
       }
 
-      function playAt(i, preserveTime = false) {
+      function playAt(i, preserveTime = false, fromShuffleNav = false) {
         if (!queue.length) return;
         idx = i;
-        queuedNextIdx = -1;
+        if (shuffleEnabled && !fromShuffleNav) {
+          syncShuffleCursorOnPlay(i);
+        }
         currentSongId = queue[idx];
         if (!preserveTime) {
           pendingRestoreTime = 0;
@@ -4088,6 +4245,37 @@
       }
 
       function playNext() {
+        if (!queue.length) return;
+        if (repeatMode === "one") {
+          playAt(idx >= 0 ? idx : 0, false, true);
+          return;
+        }
+        if (shuffleEnabled) {
+          ensureShuffleDeck();
+          if (shufflePos + 1 < shuffleOrder.length) {
+            shufflePos++;
+            playAt(shuffleOrder[shufflePos], false, true);
+            return;
+          }
+          if (repeatMode === "all") {
+            if (!nextShuffleOrder || nextShuffleOrder.length !== queue.length) {
+              const tail = shuffleOrder.slice(
+                -Math.min(4, shuffleOrder.length),
+              );
+              nextShuffleOrder = buildShuffleDeck(-1, tail);
+            }
+            shuffleOrder = nextShuffleOrder;
+            nextShuffleOrder = null;
+            shufflePos = 0;
+            playAt(shuffleOrder[0], false, true);
+            return;
+          }
+          isSwitchingTrack = false;
+          stopKeepAlive();
+          syncPlayIcons(false);
+          updateMediaPlaybackState();
+          return;
+        }
         const nextI = computeNextIdx();
         if (nextI >= 0) {
           playAt(nextI);
@@ -4120,6 +4308,20 @@
         if (audio.currentTime > 3) {
           audio.currentTime = 0;
           updateMediaPosition(0);
+          return;
+        }
+        if (shuffleEnabled) {
+          ensureShuffleDeck();
+          if (shufflePos > 0) {
+            shufflePos--;
+            playAt(shuffleOrder[shufflePos], false, true);
+          } else if (repeatMode === "all" && shuffleOrder.length > 1) {
+            shufflePos = shuffleOrder.length - 1;
+            playAt(shuffleOrder[shufflePos], false, true);
+          } else {
+            audio.currentTime = 0;
+            updateMediaPosition(0);
+          }
           return;
         }
         playAt((idx - 1 + queue.length) % queue.length);
@@ -4394,6 +4596,8 @@
 
       $("btnShuffle").onclick = () => {
         shuffleEnabled = !shuffleEnabled;
+        resetShuffleDeck(idx);
+        clearPrefetch();
         syncShuffleUi();
         scheduleSaveState(300);
       };
@@ -4401,6 +4605,8 @@
       $("btnRepeat").onclick = () => {
         const order = ["all", "one", "none"];
         repeatMode = order[(order.indexOf(repeatMode) + 1) % order.length];
+        nextShuffleOrder = null;
+        clearPrefetch();
         syncRepeatUi();
         scheduleSaveState(300);
       };

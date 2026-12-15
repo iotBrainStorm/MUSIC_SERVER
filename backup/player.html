@@ -2377,13 +2377,16 @@
       const FADE_IN_MS = 1000;
       const FADE_OUT_MS = 60;
       const SWAP_SETTLE_MS = 40;
+      const PAUSE_FADE_MS = 300;
       let isSwitchingTrack = false;
+      let isPausing = false;
       let userMuted = false;
       let fadeTimer = 0;
       let fadePending = false;
       let fadeStartTime = 0;
       let switchSeq = 0;
       let switchTimer = 0;
+      let pauseFadeTimer = 0;
       let prefetchPath = "";
       let prefetchBlobUrl = null;
       let prefetchCtrl = null;
@@ -2436,6 +2439,59 @@
           clearInterval(switchTimer);
           switchTimer = 0;
         }
+      }
+
+      function clearPauseFade() {
+        if (pauseFadeTimer) {
+          clearInterval(pauseFadeTimer);
+          pauseFadeTimer = 0;
+        }
+        isPausing = false;
+      }
+
+      // Gently fades volume down to 0 before pausing
+      function politePause() {
+        ++switchSeq;
+        clearSwitchTimer();
+        isSwitchingTrack = false;
+        clearFade();
+
+        if (audio.paused) {
+          clearPauseFade();
+          syncPlayIcons(false);
+          if (activeRowEl) activeRowEl.classList.add("paused-state");
+          return;
+        }
+
+        // Immediate UI feedback so the button feels responsive
+        syncPlayIcons(false);
+        if (activeRowEl) activeRowEl.classList.add("paused-state");
+
+        // Pause immediately if already silent or tab is hidden (background timers throttle)
+        if (userMuted || audio.volume <= 0.005 || document.hidden) {
+          clearPauseFade();
+          audio.pause();
+          return;
+        }
+
+        if (isPausing) return;
+        isPausing = true;
+
+        const startVol = audio.volume;
+        const startAt = performance.now();
+        pauseFadeTimer = setInterval(() => {
+          const progress = Math.min(
+            1,
+            (performance.now() - startAt) / PAUSE_FADE_MS,
+          );
+          const rem = 1 - progress;
+          audio.volume = Math.max(0, startVol * rem * rem);
+          if (progress >= 1) {
+            clearPauseFade();
+            audio.volume = 0;
+            audio.pause();
+          }
+        }, 16);
       }
 
       function clearFade() {
@@ -3143,7 +3199,7 @@
         const leftMs = timerEndAt - Date.now();
         if (leftMs <= 0) {
           clearSleepTimer();
-          audio.pause();
+          politePause();
           updateMediaPlaybackState();
           return;
         }
@@ -4215,7 +4271,9 @@
 
         const sSeq = ++switchSeq;
         clearSwitchTimer();
+        clearPauseFade();
         clearFade();
+
         isSwitchingTrack = true;
         startKeepAlive(); // Stays playing continuously while listening
 
@@ -4353,16 +4411,39 @@
           return;
         }
         initVisualizer();
+
+        // If user resumes while a polite pause fade is still running, ramp smoothly back up
+        if (isPausing) {
+          clearPauseFade();
+          syncPlayIcons(true);
+          if (activeRowEl) activeRowEl.classList.remove("paused-state");
+          const startVol = audio.volume;
+          const target = parseFloat(volBar.value);
+          if (userMuted || target <= startVol) {
+            audio.volume = target;
+            return;
+          }
+          const startAt = performance.now();
+          fadeStartTime = startAt;
+          fadeTimer = setInterval(() => {
+            const t = parseFloat(volBar.value);
+            const progress = Math.min(1, (performance.now() - startAt) / 220);
+            audio.volume = Math.min(t, startVol + (t - startVol) * progress);
+            if (progress >= 1) {
+              audio.volume = t;
+              clearFade();
+            }
+          }, 16);
+          return;
+        }
+
         if (audio.paused && !switchTimer) {
           startKeepAlive();
           audio.play().catch(() => {
             if (queue.length) playAt(idx >= 0 ? idx : 0, true);
           });
         } else {
-          ++switchSeq;
-          clearSwitchTimer();
-          isSwitchingTrack = false;
-          audio.pause();
+          politePause();
         }
       }
 
@@ -4427,6 +4508,7 @@
       audio.addEventListener("error", () => {
         isSwitchingTrack = false;
         clearSwitchTimer();
+        clearPauseFade();
         clearFade();
         audio.muted = userMuted;
         audio.volume = parseFloat(volBar.value);
@@ -4435,6 +4517,7 @@
 
       audio.addEventListener("pause", () => {
         if (isSwitchingTrack || audio.ended || !audio.paused) return;
+        clearPauseFade();
         clearFade();
         audio.volume = parseFloat(volBar.value);
         stopKeepAlive();
@@ -4536,6 +4619,15 @@
 
       audio.addEventListener("ended", () => {
         if (isSwitchingTrack) return;
+        if (isPausing) {
+          clearPauseFade();
+          audio.volume = parseFloat(volBar.value);
+          stopKeepAlive();
+          syncPlayIcons(false);
+          if (activeRowEl) activeRowEl.classList.add("paused-state");
+          updateMediaPlaybackState();
+          return;
+        }
         if (timerEndOfTrack) {
           clearSleepTimer();
           stopKeepAlive();
@@ -4724,6 +4816,10 @@
       // Lifecycle & Shortcuts
       document.addEventListener("visibilitychange", () => {
         if (document.hidden) {
+          if (isPausing) {
+            clearPauseFade();
+            audio.pause();
+          }
           if (fadePending || fadeTimer) {
             clearFade();
             audio.volume = parseFloat(volBar.value);
@@ -4777,9 +4873,9 @@
           } catch {}
         };
         safeHandler("play", () => {
-          if (audio.paused) togglePlayPause();
+          if (audio.paused || isPausing) togglePlayPause();
         });
-        safeHandler("pause", () => audio.pause());
+        safeHandler("pause", () => politePause());
         safeHandler("previoustrack", playPrev);
         safeHandler("nexttrack", playNext);
         safeHandler("seekto", (details) => {

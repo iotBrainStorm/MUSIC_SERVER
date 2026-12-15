@@ -205,7 +205,6 @@
         flex-shrink: 0;
       }
 
-      /* Bare bright Player brand icon (no outer shape) */
       .brand-dot {
         width: 24px;
         height: 24px;
@@ -2297,6 +2296,7 @@
       const TAG_CACHE_KEY = "glass_player_tags_v2";
       const ART_PREVIEW_KEY = "glass_player_art_preview_v1";
       const ART_AMBIENT_KEY = "glass_player_art_ambient_v1";
+      const DB_CACHE_KEY = "glass_player_db_v1";
 
       const DB = {
         index: null,
@@ -2374,6 +2374,102 @@
 
       const appRoot = $("appRoot");
       const audio = $("audio");
+      let isSwitchingTrack = false;
+      let userMuted = false;
+      let unmuteTimer = 0;
+      let queuedNextIdx = -1;
+      let prefetchPath = "";
+      let prefetchBlobUrl = null;
+      let prefetchCtrl = null;
+      let activeBlobUrl = null;
+
+      // 10-second 16-bit PCM bridge (> 5s so Chrome Android keeps MediaSession & focus alive)
+      const keepAliveAudio = new Audio();
+      keepAliveAudio.loop = true;
+      keepAliveAudio.volume = 0.05;
+      (() => {
+        const sampleRate = 8000;
+        const numSamples = sampleRate * 10; // 10 seconds
+        const dataBytes = numSamples * 2;
+        const buf = new ArrayBuffer(44 + dataBytes);
+        const v = new DataView(buf);
+        const s = (o, str) => {
+          for (let i = 0; i < str.length; i++)
+            v.setUint8(o + i, str.charCodeAt(i));
+        };
+        s(0, "RIFF");
+        v.setUint32(4, 36 + dataBytes, true);
+        s(8, "WAVE");
+        s(12, "fmt ");
+        v.setUint32(16, 16, true);
+        v.setUint16(20, 1, true);
+        v.setUint16(22, 1, true);
+        v.setUint32(24, sampleRate, true);
+        v.setUint32(28, sampleRate * 2, true);
+        v.setUint16(32, 2, true);
+        v.setUint16(34, 16, true);
+        s(36, "data");
+        v.setUint32(40, dataBytes, true);
+        const pcm = new Int16Array(buf, 44);
+        for (let i = 0; i < numSamples; i += 1024) pcm[i] = 1; // Inaudible (-116 dB), non-zero PCM
+        keepAliveAudio.src = URL.createObjectURL(
+          new Blob([buf], { type: "audio/wav" }),
+        );
+      })();
+
+      function startKeepAlive() {
+        if (keepAliveAudio.paused) keepAliveAudio.play().catch(() => {});
+      }
+
+      function stopKeepAlive() {
+        if (!keepAliveAudio.paused) keepAliveAudio.pause();
+      }
+
+      function computeNextIdx() {
+        if (!queue.length) return -1;
+        if (repeatMode === "one") return idx >= 0 ? idx : 0;
+        if (shuffleEnabled) {
+          if (queuedNextIdx < 0 || queuedNextIdx >= queue.length) {
+            queuedNextIdx = Math.floor(Math.random() * queue.length);
+          }
+          return queuedNextIdx;
+        }
+        if (idx + 1 < queue.length) return idx + 1;
+        return repeatMode === "all" ? 0 : -1;
+      }
+
+      function clearPrefetch() {
+        if (prefetchCtrl) {
+          prefetchCtrl.abort();
+          prefetchCtrl = null;
+        }
+        if (prefetchBlobUrl) {
+          URL.revokeObjectURL(prefetchBlobUrl);
+          prefetchBlobUrl = null;
+        }
+        prefetchPath = "";
+      }
+
+      // Downloads the next track into RAM while the current one is still playing (0ms Tailscale switch)
+      async function prefetchNextTrack() {
+        const nextI = computeNextIdx();
+        if (nextI < 0) return;
+        const song = DB.songs[queue[nextI]];
+        if (!song) return;
+        const path = song[0];
+        if (path === prefetchPath) return;
+
+        clearPrefetch();
+        prefetchPath = path;
+        prefetchCtrl = new AbortController();
+        try {
+          const res = await fetch(enc(path), { signal: prefetchCtrl.signal });
+          if (!res.ok) return;
+          const blob = await res.blob();
+          if (prefetchPath !== path) return;
+          prefetchBlobUrl = URL.createObjectURL(blob);
+        } catch {}
+      }
       const seekBar = $("seekBar");
       const volBar = $("volBar");
       const trackListEl = $("trackList");
@@ -2424,8 +2520,8 @@
           localStorage.setItem(
             STATE_KEY,
             JSON.stringify({
-              volume: audio.volume,
-              muted: audio.muted,
+              volume: parseFloat(volBar.value),
+              muted: userMuted,
               shuffle: shuffleEnabled,
               repeat: repeatMode,
               songId: currentSongId,
@@ -2636,7 +2732,7 @@
 
       // === Control UI Sync ===
       function syncMuteIcons() {
-        const off = audio.muted || audio.volume === 0;
+        const off = userMuted || parseFloat(volBar.value) === 0;
         $("iconVolOn").style.display = off ? "none" : "block";
         $("iconVolOff").style.display = off ? "block" : "none";
       }
@@ -2696,6 +2792,7 @@
         volBar.value = String(audio.volume);
       }
       if (typeof initialState.muted === "boolean") {
+        userMuted = initialState.muted;
         audio.muted = initialState.muted;
       }
       if (typeof initialState.shuffle === "boolean") {
@@ -3154,8 +3251,9 @@
         const fallback = $("artFallback");
 
         if (meta && meta.artBlob) {
-          if (artUrl) URL.revokeObjectURL(artUrl);
+          const oldArtUrl = artUrl;
           artUrl = URL.createObjectURL(meta.artBlob);
+          if (oldArtUrl) setTimeout(() => URL.revokeObjectURL(oldArtUrl), 1500);
           img.src = artUrl;
           img.hidden = false;
           miniArt.src = artUrl;
@@ -3324,7 +3422,60 @@
         if (activeNavBtn) activeNavBtn.classList.add("active");
       }
 
-      async function loadDb() {
+      function openDbCache() {
+        return new Promise((resolve, reject) => {
+          const req = indexedDB.open("mplayer_cache_v1", 1);
+          req.onupgradeneeded = () => req.result.createObjectStore("kv");
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => reject(req.error);
+        });
+      }
+
+      async function idbGet(key) {
+        const db = await openDbCache();
+        return new Promise((res, rej) => {
+          const req = db
+            .transaction("kv", "readonly")
+            .objectStore("kv")
+            .get(key);
+          req.onsuccess = () => res(req.result);
+          req.onerror = () => rej(req.error);
+        });
+      }
+
+      async function idbSet(key, val) {
+        const db = await openDbCache();
+        return new Promise((res, rej) => {
+          const tx = db.transaction("kv", "readwrite");
+          tx.objectStore("kv").put(val, key);
+          tx.oncomplete = () => res();
+          tx.onerror = () => rej(tx.error);
+        });
+      }
+
+      async function loadDb(forceRefresh = false) {
+        // 1. Instant load from IndexedDB (no 5MB limit)
+        if (!forceRefresh) {
+          try {
+            const cached = await idbGet("library");
+            if (cached && cached.index && cached.songs) {
+              DB.index = cached.index;
+              DB.songs = cached.songs;
+              DB.folderNames = cached.folderNames || {};
+              DB.playlistCache = cached.playlistCache || {};
+              DB.songPlaylists = cached.songPlaylists || {};
+              DB.songIds = Object.keys(DB.songs);
+              rebuildSearchIndex();
+              renderNav();
+              showAll(false);
+              restoreLastTrack();
+              revealApp();
+              return;
+            }
+          } catch {}
+        }
+
+        // 2. Fetch fresh data from server (first run or Sync button click)
         $("btnSync").classList.add("spinning");
         try {
           DB.index = await (
@@ -3348,8 +3499,18 @@
           renderNav();
           showAll(false);
           restoreLastTrack();
-          // Non-blocking background playlist index for instant playlist search
-          preloadPlaylistsForSearch();
+          await preloadPlaylistsForSearch();
+
+          // Save complete library + playlists to IndexedDB
+          try {
+            await idbSet("library", {
+              index: DB.index,
+              songs: DB.songs,
+              folderNames: DB.folderNames,
+              playlistCache: DB.playlistCache,
+              songPlaylists: DB.songPlaylists,
+            });
+          } catch {}
         } catch {
           $("viewTitle").textContent = "Library Error";
         } finally {
@@ -3382,7 +3543,6 @@
           initialState.time > 0
             ? initialState.time
             : 0;
-        audio.src = enc(path);
         $("curTime").textContent = fmtTime(pendingRestoreTime);
         highlightPlayingRow();
         loadMeta(targetId, path, title, artist, ++reqSeq, isSameSaved);
@@ -3824,30 +3984,88 @@
         } catch {}
       }
 
-      // === Playback Controls ===
-      function playAt(i) {
+      function playAt(i, preserveTime = false) {
         if (!queue.length) return;
         idx = i;
+        queuedNextIdx = -1;
         currentSongId = queue[idx];
-        pendingRestoreTime = 0;
+        if (!preserveTime) pendingRestoreTime = 0;
         lastDisplayedCurSec = -1;
         lastDisplayedDurSec = -1;
         const [path, title, artist] = DB.songs[currentSongId];
+
+        isSwitchingTrack = true;
+        startKeepAlive(); // Stays playing continuously while listening
+
+        if ("mediaSession" in navigator) {
+          navigator.mediaSession.playbackState = "playing";
+        }
+
+        // Mute briefly during source swap to eliminate track-change click/pop
+        clearTimeout(unmuteTimer);
+        audio.muted = true;
+
+        // Use prefetched RAM blob if ready (instant switch over Tailscale)
+        let nextSrc = enc(path);
+        let newBlobUrl = null;
+        if (prefetchPath === path && prefetchBlobUrl) {
+          nextSrc = prefetchBlobUrl;
+          newBlobUrl = prefetchBlobUrl;
+          prefetchBlobUrl = null;
+          prefetchPath = "";
+          prefetchCtrl = null;
+        } else {
+          clearPrefetch();
+        }
+
+        const prevBlob = activeBlobUrl;
+        activeBlobUrl = newBlobUrl;
+        if (prevBlob) setTimeout(() => URL.revokeObjectURL(prevBlob), 1500);
+
         initVisualizer();
-        audio.src = enc(path);
+        audio.src = nextSrc;
         audio.play().catch(() => {});
         highlightPlayingRow();
-        loadMeta(currentSongId, path, title, artist, ++reqSeq, false);
+
+        const seq = ++reqSeq;
+        if (metaCache[path] !== undefined) {
+          loadMeta(currentSongId, path, title, artist, seq, false);
+        } else {
+          renderMeta(null, title, artist, true, path);
+          setTimeout(() => {
+            if (seq === reqSeq)
+              loadMeta(currentSongId, path, title, artist, seq, false);
+          }, 350);
+        }
         scheduleSaveState(250);
       }
 
       function playNext() {
-        if (!queue.length) return;
-        if (repeatMode === "one") return playAt(idx >= 0 ? idx : 0);
-        if (shuffleEnabled)
-          return playAt(Math.floor(Math.random() * queue.length));
-        if (idx + 1 < queue.length) playAt(idx + 1);
-        else if (repeatMode === "all") playAt(0);
+        const nextI = computeNextIdx();
+        if (nextI >= 0) {
+          playAt(nextI);
+        } else {
+          isSwitchingTrack = false;
+          stopKeepAlive();
+          syncPlayIcons(false);
+          updateMediaPlaybackState();
+        }
+      }
+
+      function togglePlayPause() {
+        if (!audio.getAttribute("src") || audio.error) {
+          if (queue.length) playAt(idx >= 0 ? idx : 0, true);
+          return;
+        }
+        initVisualizer();
+        if (audio.paused) {
+          startKeepAlive();
+          audio.play().catch(() => {
+            if (queue.length) playAt(idx >= 0 ? idx : 0, true);
+          });
+        } else {
+          audio.pause();
+        }
       }
 
       function playPrev() {
@@ -3858,16 +4076,6 @@
           return;
         }
         playAt((idx - 1 + queue.length) % queue.length);
-      }
-
-      function togglePlayPause() {
-        if (!audio.src) {
-          if (queue.length) playAt(0);
-          return;
-        }
-        initVisualizer();
-        if (audio.paused) audio.play().catch(() => {});
-        else audio.pause();
       }
 
       function syncPlayIcons(isPlaying) {
@@ -3887,7 +4095,25 @@
         startViz();
       });
 
+      audio.addEventListener("playing", () => {
+        isSwitchingTrack = false;
+        clearTimeout(unmuteTimer);
+        unmuteTimer = setTimeout(() => {
+          audio.muted = userMuted;
+        }, 40);
+        updateMediaPlaybackState();
+        updateMediaPosition();
+      });
+
+      audio.addEventListener("error", () => {
+        isSwitchingTrack = false;
+        audio.muted = userMuted;
+        stopKeepAlive();
+      });
+
       audio.addEventListener("pause", () => {
+        if (isSwitchingTrack || audio.ended) return;
+        stopKeepAlive();
         syncPlayIcons(false);
         if (activeRowEl) activeRowEl.classList.add("paused-state");
         updateMediaPlaybackState();
@@ -3955,15 +4181,25 @@
         }
         updateSliderFill(seekBar);
         if (!saveStateTimer) scheduleSaveState(2500);
+
+        if (
+          Number.isFinite(audio.duration) &&
+          audio.duration - cur <= 15 &&
+          audio.duration > 20
+        ) {
+          prefetchNextTrack();
+        }
       });
 
       audio.addEventListener("ended", () => {
         if (timerEndOfTrack) {
           clearSleepTimer();
+          stopKeepAlive();
           audio.pause();
           updateMediaPlaybackState();
           return;
         }
+        isSwitchingTrack = true;
         playNext();
       });
 
@@ -4014,6 +4250,7 @@
         const clamped = Math.min(1, Math.max(0, v));
         audio.volume = clamped;
         audio.muted = clamped === 0;
+        userMuted = audio.muted;
         volBar.value = String(clamped);
         syncMuteIcons();
         updateSliderFill(volBar);
@@ -4028,6 +4265,7 @@
         volTarget = v;
         audio.volume = v;
         audio.muted = v === 0;
+        userMuted = audio.muted;
         if (!volDragRaf) {
           volDragRaf = requestAnimationFrame(() => {
             volDragRaf = 0;
@@ -4076,7 +4314,8 @@
           cancelAnimationFrame(volWheelRaf);
           volWheelRaf = 0;
         }
-        audio.muted = !audio.muted;
+        userMuted = !userMuted;
+        audio.muted = userMuted;
         volTarget = audio.muted ? 0 : audio.volume;
         syncMuteIcons();
         scheduleSaveState(300);
@@ -4099,7 +4338,7 @@
       $("miniPlayBtn").onclick = togglePlayPause;
       $("btnNext").onclick = playNext;
       $("btnPrev").onclick = playPrev;
-      $("btnSync").onclick = loadDb;
+      $("btnSync").onclick = () => loadDb(true);
 
       // === Zero-Lag Debounced Search (Tracks, Artists, Albums, Composers, Folders, Playlists) ===
       let searchTimer = 0;
@@ -4182,7 +4421,9 @@
             navigator.mediaSession.setActionHandler(action, fn);
           } catch {}
         };
-        safeHandler("play", () => audio.play().catch(() => {}));
+        safeHandler("play", () => {
+          if (audio.paused) togglePlayPause();
+        });
         safeHandler("pause", () => audio.pause());
         safeHandler("previoustrack", playPrev);
         safeHandler("nexttrack", playNext);

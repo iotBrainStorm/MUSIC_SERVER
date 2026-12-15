@@ -3021,19 +3021,19 @@
 
       function applyMetaChips(meta) {
         const fields = [
-          ["chipAlbum", "mAlbum", meta && meta.album],
-          ["chipYear", "mYear", meta && meta.year],
-          ["chipGenre", "mGenre", meta && meta.genre],
-          ["chipComposer", "mComposer", meta && meta.composer],
+          ["chipAlbum", "mAlbum", meta && meta.album, "Album"],
+          ["chipYear", "mYear", meta && meta.year, "Year"],
+          ["chipGenre", "mGenre", meta && meta.genre, "Genre"],
+          ["chipComposer", "mComposer", meta && meta.composer, "Composer"],
         ];
         let anyVisible = false;
-        for (const [chipId, valId, val] of fields) {
+        for (const [chipId, valId, val, label] of fields) {
           const clean = (val || "").trim();
           const chip = $(chipId);
           const el = $(valId);
           if (clean) {
             el.textContent = clean;
-            chip.title = clean;
+            chip.title = label;
             chip.hidden = false;
             anyVisible = true;
           } else {
@@ -4782,6 +4782,13 @@
       $("btnPrev").onclick = playPrev;
       $("btnSync").onclick = () => loadDb(true);
 
+      document.addEventListener("click", (e) => {
+        if (e.detail > 0) {
+          const el = e.target.closest("button, .range-slider");
+          if (el) el.blur();
+        }
+      });
+
       // === Zero-Lag Debounced Search (Tracks, Artists, Albums, Composers, Folders, Playlists) ===
       let searchTimer = 0;
       $("searchBox").addEventListener("input", (e) => {
@@ -4847,6 +4854,12 @@
 
         if (e.code === "Space") {
           e.preventDefault();
+          if (
+            document.activeElement &&
+            document.activeElement.tagName === "BUTTON"
+          ) {
+            document.activeElement.blur();
+          }
           if (!e.repeat) togglePlayPause();
         } else if (e.code === "ArrowRight") {
           e.preventDefault();

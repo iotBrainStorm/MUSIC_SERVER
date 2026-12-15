@@ -4030,7 +4030,7 @@
       trackListEl.addEventListener("click", (e) => {
         const row = e.target.closest(".track-row");
         if (!row) return;
-        playAt(Number(row.dataset.idx));
+        playAt(Number(row.dataset.idx), false, false, NEXT_FADE_OUT_MS);
       });
 
       // === Premium 60fps Desktop Spectrum Visualizer (Zero Reflows) ===

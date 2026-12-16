@@ -718,9 +718,18 @@
         align-items: center;
         justify-content: space-between;
         gap: 12px;
-        padding: 12px 16px;
+        min-height: 55px;
+        padding: 10px 16px;
         border-bottom: 1px solid rgba(255, 255, 255, 0.1);
         flex-shrink: 0;
+      }
+
+      .panel-header-right {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin-left: auto;
+        min-width: 0;
       }
 
       .view-switch {
@@ -1372,16 +1381,15 @@
         vertical-align: middle;
       }
 
-      /* Bulk Selection Bar */
+      /* Bulk Selection Bar (Docked inside panel-header -> zero layout jump) */
       .bulk-bar {
-        display: flex;
+        display: inline-flex;
         align-items: center;
-        justify-content: space-between;
-        gap: 10px;
-        margin: 6px 14px 0;
-        padding: 7px 12px;
-        border-radius: 13px;
-        background: rgba(255, 255, 255, 0.09);
+        gap: 8px;
+        height: 32px;
+        padding: 0 6px 0 11px;
+        border-radius: var(--radius-pill);
+        background: rgba(255, 255, 255, 0.1);
         border: 1px solid var(--glass-border-strong);
         flex-shrink: 0;
       }
@@ -1391,21 +1399,29 @@
       }
 
       .bulk-info {
-        font-size: 0.8rem;
+        font-size: 0.76rem;
         font-weight: 600;
         color: var(--text-primary);
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
       }
 
       .bulk-actions {
         display: flex;
         align-items: center;
-        gap: 6px;
+        gap: 3px;
       }
 
-      .bulk-actions .glass-btn {
-        height: 30px;
-        padding: 0 11px;
-        font-size: 0.77rem;
+      .bulk-icon-btn {
+        width: 26px;
+        height: 26px;
+        padding: 0;
+        border-radius: 50%;
+      }
+
+      .bulk-icon-btn svg {
+        width: 14px;
+        height: 14px;
       }
 
       /* Sidebar Collapse / Expand */
@@ -1598,7 +1614,8 @@
         }
 
         .panel-header {
-          padding: 10px 14px;
+          min-height: 50px;
+          padding: 8px 14px;
         }
 
         .view-switch {
@@ -2080,7 +2097,79 @@
                 <span>JSON Editor</span>
               </button>
             </div>
-            <span id="panelMeta" class="panel-meta">0 songs</span>
+            <div class="panel-header-right">
+              <div id="bulkBar" class="bulk-bar" hidden>
+                <span id="bulkCount" class="bulk-info">0 selected</span>
+                <div class="bulk-actions">
+                  <button
+                    id="btnBulkDownload"
+                    class="glass-btn bulk-icon-btn"
+                    type="button"
+                    title="Download Selected"
+                    aria-label="Download Selected"
+                  >
+                    <svg
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    >
+                      <path
+                        d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"
+                      ></path>
+                      <polyline points="7 10 12 15 17 10"></polyline>
+                      <line x1="12" y1="15" x2="12" y2="3"></line>
+                    </svg>
+                  </button>
+                  <button
+                    id="btnBulkDelete"
+                    class="glass-btn danger bulk-icon-btn"
+                    type="button"
+                    title="Delete Selected"
+                    aria-label="Delete Selected"
+                  >
+                    <svg
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    >
+                      <polyline points="3 6 5 6 21 6"></polyline>
+                      <path
+                        d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"
+                      ></path>
+                      <path d="M10 11v6"></path>
+                      <path d="M14 11v6"></path>
+                      <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path>
+                    </svg>
+                  </button>
+                  <button
+                    id="btnBulkClear"
+                    class="glass-btn bulk-icon-btn"
+                    type="button"
+                    title="Clear Selection"
+                    aria-label="Clear Selection"
+                  >
+                    <svg
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2.2"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    >
+                      <line x1="18" y1="6" x2="6" y2="18"></line>
+                      <line x1="6" y1="6" x2="18" y2="18"></line>
+                    </svg>
+                  </button>
+                </div>
+              </div>
+              <span id="panelMeta" class="panel-meta">0 songs</span>
+            </div>
           </div>
 
           <!-- Pane 1: Songs Manager -->
@@ -2177,26 +2266,6 @@
                   value="0.5"
                   aria-label="Preview Volume"
                 />
-              </div>
-            </div>
-
-            <!-- Bulk Selection Action Bar -->
-            <div id="bulkBar" class="bulk-bar" hidden>
-              <span id="bulkCount" class="bulk-info">0 selected</span>
-              <div class="bulk-actions">
-                <button id="btnBulkDownload" class="glass-btn" type="button">
-                  Download
-                </button>
-                <button
-                  id="btnBulkDelete"
-                  class="glass-btn danger"
-                  type="button"
-                >
-                  Delete
-                </button>
-                <button id="btnBulkClear" class="glass-btn" type="button">
-                  Clear
-                </button>
               </div>
             </div>
 
@@ -2423,6 +2492,7 @@
       let draftPlaylistData = {};
 
       let selectedFolders = new Set();
+      let loadedFolders = new Set();
       let selectedJsonTypes = new Set(["songs", "playlists"]);
       let playingId = null;
       let playingBlobUrl = null;
@@ -2648,6 +2718,7 @@
           b.setAttribute("aria-selected", String(isAct));
         });
         updatePanelMeta();
+        syncBulkUI();
       }
 
       function setMobileTab(tab) {
@@ -3157,6 +3228,8 @@
             );
           }
 
+          await ensureFoldersLoaded(savedIndex.folders.map((f) => f.id));
+
           const now = nowSec();
           const existingByPath = {};
           let maxId = Math.max(0, (savedIndex.nextId || 1) - 1);
@@ -3321,6 +3394,7 @@
         log("Formatting MP3 filenames...");
 
         try {
+          await ensureFoldersLoaded(folderIds);
           const scan = await scanRawFilesystem();
           for (const fid of folderIds) {
             const files = (scan && scan.folders && scan.folders[fid]) || [];
@@ -3390,11 +3464,34 @@
         return await res.json();
       }
 
+      async function ensureFoldersLoaded(folderIds) {
+        const toLoad = folderIds.filter(
+          (fid) =>
+            !loadedFolders.has(fid) &&
+            savedIndex.folders.some((f) => f.id === fid),
+        );
+        if (!toLoad.length) return;
+        log(`Loading ${toLoad.length} folder(s)...`);
+        await Promise.all(
+          toLoad.map(async (fid) => {
+            try {
+              savedFolderSongs[fid] = await readJsonFromSource(
+                `db/songs/${fid}.json`,
+              );
+            } catch {
+              savedFolderSongs[fid] = {};
+            }
+            if (!dirtyJson.has(`db/songs/${fid}.json`)) {
+              draftFolderSongs[fid] = clone(savedFolderSongs[fid]);
+            }
+            loadedFolders.add(fid);
+          }),
+        );
+        log("Selected folder(s) loaded.", "ok");
+      }
+
       async function loadFromRoot(keepSelection = false) {
         $("btnRefresh").classList.add("spinning");
-        const prevFolderIds = new Set(
-          savedIndex ? savedIndex.folders.map((f) => f.id) : [],
-        );
         const prevSelected = new Set(selectedFolders);
         const prevJsonPath = $("jsonPicker").value;
 
@@ -3405,6 +3502,7 @@
             savedIndex = EMPTY_INDEX();
             savedFolderSongs = {};
             savedPlaylistData = {};
+            loadedFolders = new Set();
             draftIndex = clone(savedIndex);
             draftFolderSongs = {};
             draftPlaylistData = {};
@@ -3419,16 +3517,30 @@
 
           savedFolderSongs = {};
           savedPlaylistData = {};
+          loadedFolders = new Set();
 
+          // Keep previously selected folders on refresh; on first load select NONE
+          if (keepSelection) {
+            selectedFolders = new Set(
+              savedIndex.folders
+                .map((f) => f.id)
+                .filter((id) => prevSelected.has(id)),
+            );
+          } else {
+            selectedFolders = new Set();
+          }
+
+          // Load lightweight playlists + ONLY currently selected folders
           await Promise.all([
-            ...savedIndex.folders.map(async (f) => {
+            ...[...selectedFolders].map(async (fid) => {
               try {
-                savedFolderSongs[f.id] = await readJsonFromSource(
-                  `db/songs/${f.id}.json`,
+                savedFolderSongs[fid] = await readJsonFromSource(
+                  `db/songs/${fid}.json`,
                 );
               } catch {
-                savedFolderSongs[f.id] = {};
+                savedFolderSongs[fid] = {};
               }
+              loadedFolders.add(fid);
             }),
             ...savedIndex.playlists.map(async (p) => {
               try {
@@ -3445,21 +3557,14 @@
           draftFolderSongs = clone(savedFolderSongs);
           draftPlaylistData = clone(savedPlaylistData);
 
-          if (keepSelection && prevFolderIds.size > 0) {
-            const nextSel = new Set();
-            savedIndex.folders.forEach((f) => {
-              if (prevSelected.has(f.id) || !prevFolderIds.has(f.id)) {
-                nextSel.add(f.id);
-              }
-            });
-            selectedFolders = nextSel;
-          } else {
-            selectedFolders = new Set(savedIndex.folders.map((f) => f.id));
-          }
-
           clearPending();
           renderAll(prevJsonPath);
-          log("Library loaded.", "ok");
+          log(
+            selectedFolders.size
+              ? "Library loaded."
+              : "Index loaded. Check a folder to view songs.",
+            "ok",
+          );
         } finally {
           $("btnRefresh").classList.remove("spinning");
           revealApp();
@@ -3481,7 +3586,9 @@
         const ts = nowSec();
         draftIndex.updated = ts;
         draftIndex.folders.forEach((f) => {
-          f.count = Object.keys(draftFolderSongs[f.id] || {}).length;
+          if (draftFolderSongs[f.id]) {
+            f.count = Object.keys(draftFolderSongs[f.id]).length;
+          }
           f.v = ts;
         });
         draftIndex.playlists.forEach((p) => {
@@ -3661,11 +3768,17 @@
         chkAll.disabled = ids.length === 0;
       }
 
-      $("chkAllFolders").onchange = (e) => {
-        selectedFolders = e.target.checked
-          ? new Set(draftIndex.folders.map((f) => f.id))
-          : new Set();
-        renderFolders();
+      $("chkAllFolders").onchange = async (e) => {
+        if (e.target.checked) {
+          const allIds = draftIndex.folders.map((f) => f.id);
+          selectedFolders = new Set(allIds);
+          renderFolders();
+          await ensureFoldersLoaded(allIds);
+        } else {
+          selectedFolders = new Set();
+          selectedSongs.clear();
+          renderFolders();
+        }
         renderSongs();
       };
 
@@ -3692,38 +3805,21 @@
               () => deleteFolder(f),
               {
                 checked: selectedFolders.has(f.id),
-                onChange: (isChecked) => {
-                  if (isChecked) selectedFolders.add(f.id);
-                  else selectedFolders.delete(f.id);
-                  syncAllFoldersCheckbox();
+                onChange: async (isChecked) => {
+                  if (isChecked) {
+                    selectedFolders.add(f.id);
+                    syncAllFoldersCheckbox();
+                    await ensureFoldersLoaded([f.id]);
+                  } else {
+                    selectedFolders.delete(f.id);
+                    Object.keys(savedFolderSongs[f.id] || {}).forEach((id) =>
+                      selectedSongs.delete(id),
+                    );
+                    syncAllFoldersCheckbox();
+                  }
                   renderSongs();
                 },
               },
-            ),
-          );
-        });
-      }
-
-      function renderFolders() {
-        const ul = $("folderList");
-        ul.innerHTML = "";
-        $("folderTotal").textContent = String(draftIndex.folders.length);
-        if (!draftIndex.folders.length) {
-          const li = document.createElement("li");
-          li.className = "empty-hint";
-          li.textContent = "No folders yet";
-          ul.appendChild(li);
-          return;
-        }
-        draftIndex.folders.forEach((f) => {
-          ul.appendChild(
-            buildEntityRow(
-              f.name,
-              f.count,
-              f._tag,
-              SVG_FOLDER,
-              () => renameFolder(f),
-              () => deleteFolder(f),
             ),
           );
         });
@@ -3816,7 +3912,7 @@
           checkedVisible > 0 && checkedVisible < visibleIds.length;
 
         const bar = $("bulkBar");
-        bar.hidden = selectedSongs.size === 0;
+        bar.hidden = selectedSongs.size === 0 || activePane !== "songs";
         $("bulkCount").textContent = `${selectedSongs.size} selected`;
       }
 
@@ -4100,9 +4196,11 @@
           const td = document.createElement("td");
           td.colSpan = 6; // updated from 5 to 6
           td.className = "table-empty-cell";
-          td.textContent = searchQuery
-            ? "No matching songs found"
-            : "No songs selected";
+          td.textContent = !selectedFolders.size
+            ? "Select a folder on the left to load its songs"
+            : searchQuery
+              ? "No matching songs found"
+              : "No songs in selected folder(s)";
           tr.appendChild(td);
           tb.appendChild(tr);
           syncBulkUI();
@@ -4200,7 +4298,7 @@
         }
       }
 
-      function showJsonFromSaved() {
+      async function showJsonFromSaved() {
         const p = $("jsonPicker").value;
         jsonEditorDirty = false;
         $("jsonFileHint").textContent = p || "No file selected";
@@ -4213,6 +4311,8 @@
         }
         if (p.startsWith("db/songs/")) {
           const fid = p.slice(9, -5);
+          await ensureFoldersLoaded([fid]);
+          if ($("jsonPicker").value !== p) return;
           const data = dirtyJson.has(p)
             ? draftFolderSongs[fid]
             : savedFolderSongs[fid];
@@ -4266,6 +4366,7 @@
           "Enter new folder name",
         );
         if (!newName || !newName.trim()) return;
+        await ensureFoldersLoaded([oldId]);
         const oldId = f.id;
         const newId = slug(newName);
         if (!newId) return;
@@ -4311,6 +4412,8 @@
           true,
         );
         if (!ok) return;
+
+        await ensureFoldersLoaded([f.id]);
 
         const removedIds = new Set(Object.keys(draftFolderSongs[f.id] || {}));
         delete draftFolderSongs[f.id];

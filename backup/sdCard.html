@@ -978,47 +978,58 @@
         min-height: 0;
         overflow-y: auto;
         overflow-x: hidden;
-        padding: 6px 10px 10px;
+        margin-top: 6px; /* moved outside scroll area */
+        padding: 0 10px 10px; /* top padding 0 so rows don't peek above thead */
       }
 
       .songs-table {
         width: 100%;
         border-collapse: separate;
         border-spacing: 0 4px;
+        margin-top: -4px; /* cancels top 4px border-spacing gap */
         table-layout: fixed;
       }
 
       .songs-table thead th {
         position: sticky;
         top: 0;
-        z-index: 2;
-        padding: 8px 10px;
+        z-index: 3;
+        padding: 9px 10px;
         text-align: left;
         font-size: 0.66rem;
         font-weight: 700;
         text-transform: uppercase;
         letter-spacing: 0.11em;
         color: var(--text-muted);
-        background: rgba(12, 16, 28, 0.88);
-        backdrop-filter: blur(12px);
-        -webkit-backdrop-filter: blur(12px);
+        background: #0d1220; /* solid dark cover prevents bleed-through */
+        box-shadow: 0 -6px 0 #0d1220; /* seals top rounded corners */
       }
 
+      /* Column 1: Checkbox */
       .songs-table thead th:first-child {
-        border-radius: 10px 0 0 10px;
-        width: 62px;
+        border-radius: 0 0 0 10px;
+        width: 38px;
+        text-align: center;
       }
 
-      .songs-table thead th:nth-child(3) {
+      /* Column 2: ID */
+      .songs-table thead th:nth-child(2) {
+        width: 58px;
+      }
+
+      /* Column 4: Folder */
+      .songs-table thead th:nth-child(4) {
         width: 132px;
       }
 
-      .songs-table thead th:nth-child(4) {
+      /* Column 5: Playlists */
+      .songs-table thead th:nth-child(5) {
         width: 170px;
       }
 
+      /* Column 6: Actions */
       .songs-table thead th:last-child {
-        border-radius: 0 10px 10px 0;
+        border-radius: 0 0 10px 0;
         width: 138px;
         text-align: right;
       }
@@ -1054,10 +1065,22 @@
       .songs-table tbody td:first-child {
         border-radius: 12px 0 0 12px;
         border-left: 1px solid transparent;
+        text-align: center;
+      }
+
+      .songs-table tbody td:nth-child(2) {
         font-variant-numeric: tabular-nums;
         color: var(--text-muted);
         font-size: 0.77rem;
         font-weight: 600;
+      }
+
+      .songs-table tbody tr.is-selected {
+        background: rgba(255, 255, 255, 0.1);
+      }
+
+      .songs-table tbody tr.is-selected td {
+        border-color: rgba(255, 255, 255, 0.16);
       }
 
       .songs-table tbody td:last-child {
@@ -1307,6 +1330,186 @@
         display: none;
       }
 
+      /* Smooth Left-Right Playlist Scroll (Pure CSS, Zero Background JS) */
+      .pl-marquee {
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+      }
+
+      .pl-marquee.is-scrolling {
+        text-overflow: clip;
+      }
+
+      .pl-marquee.is-scrolling .pl-marquee-text {
+        display: inline-block;
+        will-change: transform;
+        animation: plScrollLR var(--scroll-dur, 6s) ease-in-out infinite;
+      }
+
+      @keyframes plScrollLR {
+        0%,
+        15% {
+          transform: translateX(0);
+        }
+        45%,
+        55% {
+          transform: translateX(var(--scroll-dist, 0px));
+        }
+        85%,
+        100% {
+          transform: translateX(0);
+        }
+      }
+
+      /* Shared Styled Checkbox (Folders + Songs) */
+      .glass-chk {
+        accent-color: #ffffff;
+        width: 15px;
+        height: 15px;
+        cursor: pointer;
+        flex-shrink: 0;
+        vertical-align: middle;
+      }
+
+      /* Bulk Selection Bar */
+      .bulk-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        margin: 6px 14px 0;
+        padding: 7px 12px;
+        border-radius: 13px;
+        background: rgba(255, 255, 255, 0.09);
+        border: 1px solid var(--glass-border-strong);
+        flex-shrink: 0;
+      }
+
+      .bulk-bar[hidden] {
+        display: none;
+      }
+
+      .bulk-info {
+        font-size: 0.8rem;
+        font-weight: 600;
+        color: var(--text-primary);
+      }
+
+      .bulk-actions {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+
+      .bulk-actions .glass-btn {
+        height: 30px;
+        padding: 0 11px;
+        font-size: 0.77rem;
+      }
+
+      /* Sidebar Collapse / Expand */
+      .section-head-left {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+      }
+
+      .section-head-right {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+
+      .collapse-btn {
+        width: 24px;
+        height: 24px;
+        border-radius: 7px;
+        border: none;
+        background: transparent;
+        color: var(--text-muted);
+        display: grid;
+        place-items: center;
+        cursor: pointer;
+        transition:
+          background 0.14s,
+          color 0.14s;
+      }
+
+      .collapse-btn:hover {
+        background: rgba(255, 255, 255, 0.12);
+        color: var(--text-primary);
+      }
+
+      .collapse-btn svg {
+        width: 14px;
+        height: 14px;
+        transition: transform 0.2s ease;
+      }
+
+      .side-block.collapsed .collapse-btn svg {
+        transform: rotate(-90deg);
+      }
+
+      .side-body {
+        display: flex;
+        flex-direction: column;
+        gap: 9px;
+      }
+
+      .side-block.collapsed .side-body {
+        display: none;
+      }
+
+      /* Modal Playlist Checklist */
+      .modal-extra {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+
+      .modal-extra[hidden] {
+        display: none;
+      }
+
+      .modal-sublabel {
+        font-size: 0.72rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.1em;
+        color: var(--text-muted);
+      }
+
+      .modal-pl-list {
+        max-height: 185px;
+        overflow-y: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+        padding-right: 2px;
+      }
+
+      .modal-pl-item {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        padding: 8px 10px;
+        border-radius: 11px;
+        background: rgba(255, 255, 255, 0.05);
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        font-size: 0.84rem;
+        cursor: pointer;
+        user-select: none;
+        transition:
+          background 0.14s,
+          border-color 0.14s;
+      }
+
+      .modal-pl-item:hover {
+        background: rgba(255, 255, 255, 0.1);
+        border-color: var(--glass-border-strong);
+      }
+
       /* === Tablet (769px - 1024px) === */
       @media (max-width: 1024px) and (min-width: 769px) {
         .app {
@@ -1317,8 +1520,8 @@
           grid-template-columns: 270px minmax(0, 1fr);
           gap: 12px;
         }
-        .songs-table thead th:nth-child(4),
-        .songs-table tbody td:nth-child(4) {
+        .songs-table thead th:nth-child(5),
+        .songs-table tbody td:nth-child(5) {
           display: none;
         }
       }
@@ -1432,7 +1635,8 @@
         }
 
         .songs-table tbody tr {
-          padding: 10px 12px;
+          position: relative;
+          padding: 10px 12px 10px 38px;
           border-radius: 15px;
           border: 1px solid rgba(255, 255, 255, 0.08);
         }
@@ -1447,14 +1651,25 @@
           border-radius: 0 !important;
         }
 
+        /* Keep checkbox visible on left of mobile card */
         .songs-table tbody td:first-child {
+          position: absolute;
+          left: 12px;
+          top: 12px;
+          width: auto;
+          padding: 0;
+        }
+
+        /* Hide #ID on mobile */
+        .songs-table tbody td:nth-child(2) {
           display: none;
         }
 
-        .songs-table tbody td:nth-child(3),
-        .songs-table tbody td:nth-child(4) {
+        .songs-table tbody td:nth-child(4),
+        .songs-table tbody td:nth-child(5) {
           display: inline-block;
           width: auto;
+          max-width: 100%;
           margin-right: 8px;
           margin-top: 4px;
         }
@@ -1714,55 +1929,108 @@
           </section>
 
           <!-- Folders -->
-          <section class="side-block">
+          <section class="side-block" id="blockFolders">
             <div class="section-head">
-              <span class="section-label">Folders</span>
-              <span id="folderTotal" class="section-count">0</span>
+              <div class="section-head-left">
+                <input
+                  id="chkAllFolders"
+                  class="glass-chk"
+                  type="checkbox"
+                  title="Select / Deselect All Folders"
+                  aria-label="Select All Folders"
+                />
+                <span class="section-label">Folders</span>
+              </div>
+              <div class="section-head-right">
+                <span id="folderTotal" class="section-count">0</span>
+                <button
+                  type="button"
+                  class="collapse-btn"
+                  data-collapse="blockFolders"
+                  title="Collapse / Expand Folders"
+                  aria-label="Collapse or Expand Folders"
+                >
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2.4"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <polyline points="6 9 12 15 18 9"></polyline>
+                  </svg>
+                </button>
+              </div>
             </div>
-            <div class="tool-row">
-              <input
-                id="newFolder"
-                class="glass-input"
-                type="text"
-                placeholder="New folder name"
-                autocomplete="off"
-              />
-              <button
-                id="btnAddFolder"
-                class="glass-btn"
-                type="button"
-                aria-label="Create folder"
-              >
-                Create
-              </button>
+            <div class="side-body">
+              <div class="tool-row">
+                <input
+                  id="newFolder"
+                  class="glass-input"
+                  type="text"
+                  placeholder="New folder name"
+                  autocomplete="off"
+                />
+                <button
+                  id="btnAddFolder"
+                  class="glass-btn"
+                  type="button"
+                  aria-label="Create folder"
+                >
+                  Create
+                </button>
+              </div>
+              <ul id="folderList" class="entity-list"></ul>
             </div>
-            <ul id="folderList" class="entity-list"></ul>
           </section>
 
           <!-- Playlists -->
-          <section class="side-block">
+          <section class="side-block" id="blockPlaylists">
             <div class="section-head">
               <span class="section-label">Playlists</span>
-              <span id="plTotal" class="section-count">0</span>
+              <div class="section-head-right">
+                <span id="plTotal" class="section-count">0</span>
+                <button
+                  type="button"
+                  class="collapse-btn"
+                  data-collapse="blockPlaylists"
+                  title="Collapse / Expand Playlists"
+                  aria-label="Collapse or Expand Playlists"
+                >
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2.4"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <polyline points="6 9 12 15 18 9"></polyline>
+                  </svg>
+                </button>
+              </div>
             </div>
-            <div class="tool-row">
-              <input
-                id="newPl"
-                class="glass-input"
-                type="text"
-                placeholder="New playlist name"
-                autocomplete="off"
-              />
-              <button
-                id="btnAddPl"
-                class="glass-btn"
-                type="button"
-                aria-label="Create playlist"
-              >
-                Create
-              </button>
+            <div class="side-body">
+              <div class="tool-row">
+                <input
+                  id="newPl"
+                  class="glass-input"
+                  type="text"
+                  placeholder="New playlist name"
+                  autocomplete="off"
+                />
+                <button
+                  id="btnAddPl"
+                  class="glass-btn"
+                  type="button"
+                  aria-label="Create playlist"
+                >
+                  Create
+                </button>
+              </div>
+              <ul id="plList" class="entity-list"></ul>
             </div>
-            <ul id="plList" class="entity-list"></ul>
           </section>
         </aside>
 
@@ -1817,10 +2085,6 @@
 
           <!-- Pane 1: Songs Manager -->
           <div id="paneSongs" class="pane active">
-            <div class="filter-bar">
-              <div id="folderFilters" class="filter-row"></div>
-            </div>
-
             <!-- Glass Audio Preview Deck -->
             <audio id="previewAudio" preload="metadata"></audio>
             <div class="preview-deck">
@@ -1916,10 +2180,39 @@
               </div>
             </div>
 
+            <!-- Bulk Selection Action Bar -->
+            <div id="bulkBar" class="bulk-bar" hidden>
+              <span id="bulkCount" class="bulk-info">0 selected</span>
+              <div class="bulk-actions">
+                <button id="btnBulkDownload" class="glass-btn" type="button">
+                  Download
+                </button>
+                <button
+                  id="btnBulkDelete"
+                  class="glass-btn danger"
+                  type="button"
+                >
+                  Delete
+                </button>
+                <button id="btnBulkClear" class="glass-btn" type="button">
+                  Clear
+                </button>
+              </div>
+            </div>
+
             <div class="table-scroll">
               <table class="songs-table">
                 <thead>
                   <tr>
+                    <th>
+                      <input
+                        id="chkAllSongs"
+                        class="glass-chk"
+                        type="checkbox"
+                        title="Select All Visible Songs"
+                        aria-label="Select All Visible Songs"
+                      />
+                    </th>
                     <th>ID</th>
                     <th>Title</th>
                     <th>Folder</th>
@@ -2064,6 +2357,7 @@
         <div id="modalTitle" class="modal-title"></div>
         <div id="modalMsg" class="modal-msg" hidden></div>
         <input id="modalInput" class="modal-input" type="text" hidden />
+        <div id="modalExtra" class="modal-extra" hidden></div>
         <div class="modal-actions">
           <button id="modalCancel" class="glass-btn" type="button">
             Cancel
@@ -2139,6 +2433,9 @@
       let indexDirty = false;
       let jsonEditorDirty = false;
       let pendingSongTags = {};
+      let selectedSongs = new Set();
+      let visibleSongEntries = [];
+      let selectedTrackId = null;
 
       function revealApp() {
         if (appRevealed) return;
@@ -2192,11 +2489,15 @@
 
       setTimeout(revealApp, 550);
 
-      // === Custom Glass Modal Helpers (Confirm / Prompt) ===
+      // === Custom Glass Modal Helpers (Confirm / Prompt / Edit Song) ===
       let modalResolve = null;
+      let modalGetOkVal = () => true;
+      let modalCancelVal = false;
 
       function closeModal(val) {
         $("modalBackdrop").hidden = true;
+        $("modalExtra").hidden = true;
+        $("modalExtra").innerHTML = "";
         const res = modalResolve;
         modalResolve = null;
         if (res) res(val);
@@ -2205,10 +2506,13 @@
       function uiConfirm(title, message, danger = false) {
         return new Promise((resolve) => {
           modalResolve = resolve;
+          modalGetOkVal = () => true;
+          modalCancelVal = false;
           $("modalTitle").textContent = title;
           $("modalMsg").textContent = message;
           $("modalMsg").hidden = false;
           $("modalInput").hidden = true;
+          $("modalExtra").hidden = true;
           const okBtn = $("modalOk");
           okBtn.textContent = danger ? "Delete" : "Confirm";
           okBtn.classList.toggle("danger", danger);
@@ -2221,8 +2525,11 @@
       function uiPrompt(title, defaultValue = "", placeholder = "") {
         return new Promise((resolve) => {
           modalResolve = resolve;
+          modalGetOkVal = () => $("modalInput").value;
+          modalCancelVal = null;
           $("modalTitle").textContent = title;
           $("modalMsg").hidden = true;
+          $("modalExtra").hidden = true;
           const inp = $("modalInput");
           inp.hidden = false;
           inp.value = defaultValue;
@@ -2239,14 +2546,84 @@
         });
       }
 
-      $("modalCancel").onclick = () =>
-        closeModal($("modalInput").hidden ? false : null);
-      $("modalOk").onclick = () =>
-        closeModal($("modalInput").hidden ? true : $("modalInput").value);
+      function uiEditSongModal(songId, currentTitle) {
+        return new Promise((resolve) => {
+          modalResolve = resolve;
+          modalCancelVal = null;
+          $("modalTitle").textContent = "Edit Song & Playlists";
+          $("modalMsg").hidden = true;
+
+          const inp = $("modalInput");
+          inp.hidden = false;
+          inp.value = currentTitle;
+          inp.placeholder = "Enter song title";
+
+          // Build playlist checkboxes
+          const extra = $("modalExtra");
+          extra.innerHTML = "";
+          const lbl = document.createElement("div");
+          lbl.className = "modal-sublabel";
+          lbl.textContent = "Linked Playlists";
+          extra.appendChild(lbl);
+
+          const list = document.createElement("div");
+          list.className = "modal-pl-list";
+
+          const sid = String(songId);
+          if (!draftIndex.playlists.length) {
+            const empty = document.createElement("div");
+            empty.className = "empty-hint";
+            empty.textContent = "No playlists available";
+            list.appendChild(empty);
+          } else {
+            draftIndex.playlists.forEach((p) => {
+              const item = document.createElement("label");
+              item.className = "modal-pl-item";
+
+              const chk = document.createElement("input");
+              chk.type = "checkbox";
+              chk.className = "glass-chk";
+              chk.value = p.id;
+              chk.checked = (draftPlaylistData[p.id] || []).some(
+                (x) => String(x) === sid,
+              );
+
+              const span = document.createElement("span");
+              span.textContent = p.name;
+
+              item.append(chk, span);
+              list.appendChild(item);
+            });
+          }
+
+          extra.appendChild(list);
+          extra.hidden = false;
+
+          modalGetOkVal = () => {
+            const checkedIds = new Set(
+              [...list.querySelectorAll('input[type="checkbox"]:checked')].map(
+                (c) => c.value,
+              ),
+            );
+            return { title: inp.value, playlistIds: checkedIds };
+          };
+
+          const okBtn = $("modalOk");
+          okBtn.textContent = "Apply";
+          okBtn.classList.remove("danger");
+          okBtn.classList.add("primary");
+          $("modalBackdrop").hidden = false;
+          requestAnimationFrame(() => {
+            inp.focus();
+            inp.select();
+          });
+        });
+      }
+
+      $("modalCancel").onclick = () => closeModal(modalCancelVal);
+      $("modalOk").onclick = () => closeModal(modalGetOkVal());
       $("modalBackdrop").addEventListener("click", (e) => {
-        if (e.target === $("modalBackdrop")) {
-          closeModal($("modalInput").hidden ? false : null);
-        }
+        if (e.target === $("modalBackdrop")) closeModal(modalCancelVal);
       });
       $("modalInput").addEventListener("keydown", (e) => {
         if (e.key === "Enter") {
@@ -2256,7 +2633,7 @@
       });
       window.addEventListener("keydown", (e) => {
         if (e.key === "Escape" && !$("modalBackdrop").hidden) {
-          closeModal($("modalInput").hidden ? false : null);
+          closeModal(modalCancelVal);
         }
       });
 
@@ -2290,6 +2667,14 @@
 
       document.querySelectorAll(".tab-btn").forEach((btn) => {
         btn.onclick = () => setMobileTab(btn.dataset.target);
+      });
+
+      // === Sidebar Collapse / Expand ===
+      document.querySelectorAll(".collapse-btn").forEach((btn) => {
+        btn.onclick = () => {
+          const block = $(btn.dataset.collapse);
+          if (block) block.classList.toggle("collapsed");
+        };
       });
 
       // === Same Normalization Rule as rename.ps1 -> Title_Case_With_Underscores ===
@@ -2442,6 +2827,7 @@
         }
         revokePlayingBlob();
         playingId = id;
+        selectedTrackId = id;
         $("previewTitle").textContent = title;
         $("previewTitle").classList.remove("idle");
         $("pvCur").textContent = "0:00";
@@ -2520,6 +2906,7 @@
         indexDirty = false;
         jsonEditorDirty = false;
         pendingSongTags = {};
+        selectedSongs.clear();
         updatePendingUI();
       }
 
@@ -3126,9 +3513,9 @@
 
       function linkedPlaylists(songId) {
         const sid = String(songId);
-        const names = savedIndex.playlists
+        const names = draftIndex.playlists
           .filter((p) =>
-            (savedPlaylistData[p.id] || []).some((x) => String(x) === sid),
+            (draftPlaylistData[p.id] || []).some((x) => String(x) === sid),
           )
           .map((p) => p.name);
         return names.length ? names.join(", ") : "-";
@@ -3160,7 +3547,6 @@
         renderFmtTargets();
         renderFolders();
         renderPlaylists();
-        renderFolderFilters();
         renderSongs();
         renderJsonFilters();
         renderJsonPicker(keepJsonPath);
@@ -3188,13 +3574,35 @@
         }
       }
 
-      function buildEntityRow(name, count, tag, iconSvg, onRename, onDelete) {
+      function buildEntityRow(
+        name,
+        count,
+        tag,
+        iconSvg,
+        onRename,
+        onDelete,
+        checkboxOpt = null,
+      ) {
         const li = document.createElement("li");
         li.className = "entity-item";
 
         const main = document.createElement("div");
         main.className = "entity-main";
-        main.innerHTML = iconSvg;
+
+        if (checkboxOpt) {
+          const chk = document.createElement("input");
+          chk.type = "checkbox";
+          chk.className = "glass-chk";
+          chk.checked = checkboxOpt.checked;
+          chk.setAttribute("aria-label", `Filter folder ${name}`);
+          chk.onchange = () => checkboxOpt.onChange(chk.checked);
+          main.appendChild(chk);
+        }
+
+        const iconWrap = document.createElement("span");
+        iconWrap.style.display = "contents";
+        iconWrap.innerHTML = iconSvg;
+        main.appendChild(iconWrap);
 
         const text = document.createElement("div");
         text.className = "entity-text";
@@ -3240,6 +3648,60 @@
         acts.append(btnRen, btnDel);
         li.append(main, acts);
         return li;
+      }
+
+      function syncAllFoldersCheckbox() {
+        const chkAll = $("chkAllFolders");
+        const ids = draftIndex.folders.map((f) => f.id);
+        const allChecked =
+          ids.length > 0 && ids.every((id) => selectedFolders.has(id));
+        const someChecked = ids.some((id) => selectedFolders.has(id));
+        chkAll.checked = allChecked;
+        chkAll.indeterminate = !allChecked && someChecked;
+        chkAll.disabled = ids.length === 0;
+      }
+
+      $("chkAllFolders").onchange = (e) => {
+        selectedFolders = e.target.checked
+          ? new Set(draftIndex.folders.map((f) => f.id))
+          : new Set();
+        renderFolders();
+        renderSongs();
+      };
+
+      function renderFolders() {
+        const ul = $("folderList");
+        ul.innerHTML = "";
+        $("folderTotal").textContent = String(draftIndex.folders.length);
+        syncAllFoldersCheckbox();
+        if (!draftIndex.folders.length) {
+          const li = document.createElement("li");
+          li.className = "empty-hint";
+          li.textContent = "No folders yet";
+          ul.appendChild(li);
+          return;
+        }
+        draftIndex.folders.forEach((f) => {
+          ul.appendChild(
+            buildEntityRow(
+              f.name,
+              f.count,
+              f._tag,
+              SVG_FOLDER,
+              () => renameFolder(f),
+              () => deleteFolder(f),
+              {
+                checked: selectedFolders.has(f.id),
+                onChange: (isChecked) => {
+                  if (isChecked) selectedFolders.add(f.id);
+                  else selectedFolders.delete(f.id);
+                  syncAllFoldersCheckbox();
+                  renderSongs();
+                },
+              },
+            ),
+          );
+        });
       }
 
       function renderFolders() {
@@ -3310,43 +3772,179 @@
         return lbl;
       }
 
-      function renderFolderFilters() {
-        const box = $("folderFilters");
-        box.innerHTML = "";
-
-        const allIds = savedIndex.folders.map((f) => f.id);
-        const allChecked =
-          allIds.length > 0 && allIds.every((id) => selectedFolders.has(id));
-        const someChecked = allIds.some((id) => selectedFolders.has(id));
-
-        box.appendChild(
-          buildFilterChip(
-            "All",
-            allChecked,
-            !allChecked && someChecked,
-            (isChecked) => {
-              selectedFolders = isChecked ? new Set(allIds) : new Set();
-              renderFolderFilters();
-              renderSongs();
-            },
-          ),
+      function applyMarqueeSelection() {
+        const tb = $("songTable");
+        tb.querySelectorAll("tr.is-selected").forEach((r) =>
+          r.classList.remove("is-selected"),
         );
-
-        savedIndex.folders.forEach((f) => {
-          box.appendChild(
-            buildFilterChip(f.name, selectedFolders.has(f.id), false, (c) => {
-              if (c) selectedFolders.add(f.id);
-              else selectedFolders.delete(f.id);
-              renderFolderFilters();
-              renderSongs();
-            }),
-          );
+        tb.querySelectorAll(".pl-marquee.is-scrolling").forEach((el) => {
+          el.classList.remove("is-scrolling");
+          el.style.removeProperty("--scroll-dist");
+          el.style.removeProperty("--scroll-dur");
         });
+
+        if (!selectedTrackId) return;
+        const row = tb.querySelector(`tr[data-song-id="${selectedTrackId}"]`);
+        if (!row) return;
+        row.classList.add("is-selected");
+
+        const wrap = row.querySelector(".pl-marquee");
+        const txt = row.querySelector(".pl-marquee-text");
+        if (!wrap || !txt) return;
+
+        // Measure once on click — pure CSS handles the scrolling
+        const overflow = txt.scrollWidth - wrap.clientWidth;
+        if (overflow > 2) {
+          const dur = Math.max(3.5, overflow / 32).toFixed(2);
+          wrap.style.setProperty("--scroll-dist", `-${overflow}px`);
+          wrap.style.setProperty("--scroll-dur", `${dur}s`);
+          wrap.classList.add("is-scrolling");
+        }
       }
+
+      function syncBulkUI() {
+        const visibleIds = visibleSongEntries.map((s) => s.id);
+        const chkAll = $("chkAllSongs");
+        const checkedVisible = visibleIds.filter((id) =>
+          selectedSongs.has(id),
+        ).length;
+
+        chkAll.disabled = visibleIds.length === 0;
+        chkAll.checked =
+          visibleIds.length > 0 && checkedVisible === visibleIds.length;
+        chkAll.indeterminate =
+          checkedVisible > 0 && checkedVisible < visibleIds.length;
+
+        const bar = $("bulkBar");
+        bar.hidden = selectedSongs.size === 0;
+        $("bulkCount").textContent = `${selectedSongs.size} selected`;
+      }
+
+      async function downloadSongFile(path) {
+        const fname = path.split("/").pop() || "track.mp3";
+        if (rootDirHandle) {
+          const parts = path.split("/").filter(Boolean);
+          const name = parts.pop();
+          const dir = await getLocalDir(rootDirHandle, parts.join("/"), false);
+          const fh = await dir.getFileHandle(name, { create: false });
+          const blobUrl = URL.createObjectURL(await fh.getFile());
+          const a = document.createElement("a");
+          a.href = blobUrl;
+          a.download = fname;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(blobUrl), 3000);
+        } else {
+          const a = document.createElement("a");
+          a.href = enc(path);
+          a.download = fname;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+        }
+      }
+
+      $("chkAllSongs").onchange = (e) => {
+        const check = e.target.checked;
+        visibleSongEntries.forEach(({ id }) => {
+          if (check) selectedSongs.add(id);
+          else selectedSongs.delete(id);
+        });
+        $("songTable")
+          .querySelectorAll(".song-chk")
+          .forEach((c) => (c.checked = check));
+        syncBulkUI();
+      };
+
+      $("btnBulkClear").onclick = () => {
+        selectedSongs.clear();
+        $("songTable")
+          .querySelectorAll(".song-chk")
+          .forEach((c) => (c.checked = false));
+        syncBulkUI();
+      };
+
+      $("btnBulkDownload").onclick = async () => {
+        const targets = visibleSongEntries.filter(
+          (s) =>
+            selectedSongs.has(s.id) &&
+            pendingSongTags[s.id] !== "Pending Delete",
+        );
+        if (!targets.length)
+          return log("No downloadable songs selected.", "err");
+
+        $("btnBulkDownload").disabled = true;
+        try {
+          for (let i = 0; i < targets.length; i++) {
+            log(`Downloading ${i + 1}/${targets.length}: ${targets[i].title}`);
+            await downloadSongFile(targets[i].path);
+            if (i < targets.length - 1) {
+              await new Promise((r) => setTimeout(r, 350)); // prevents browser throttle
+            }
+          }
+          log(`Started download for ${targets.length} song(s).`, "ok");
+        } catch (err) {
+          log(`Bulk download error: ${err.message}`, "err");
+        } finally {
+          $("btnBulkDownload").disabled = false;
+        }
+      };
+
+      $("btnBulkDelete").onclick = async () => {
+        const targets = visibleSongEntries.filter(
+          (s) =>
+            selectedSongs.has(s.id) &&
+            pendingSongTags[s.id] !== "Pending Delete",
+        );
+        if (!targets.length) return;
+
+        const ok = await uiConfirm(
+          "Delete Selected Songs",
+          `Delete ${targets.length} selected song(s) from disk and library?`,
+          true,
+        );
+        if (!ok) return;
+
+        targets.forEach(({ fid: savedFid, id, path }) => {
+          const fid = findDraftFolderForSong(id) || savedFid;
+          const actualPath =
+            (draftFolderSongs[fid] &&
+              draftFolderSongs[fid][id] &&
+              draftFolderSongs[fid][id][0]) ||
+            path;
+
+          if (draftFolderSongs[fid]) delete draftFolderSongs[fid][id];
+          pendingSongTags[id] = "Pending Delete";
+          fsOps.push({ op: "deleteFile", path: actualPath });
+          markJsonDirty(`db/songs/${fid}.json`);
+
+          draftIndex.playlists.forEach((p) => {
+            const before = (draftPlaylistData[p.id] || []).length;
+            draftPlaylistData[p.id] = (draftPlaylistData[p.id] || []).filter(
+              (x) => String(x) !== String(id),
+            );
+            if (draftPlaylistData[p.id].length !== before) {
+              markJsonDirty(`db/playlists/${p.id}.json`);
+            }
+          });
+        });
+
+        selectedSongs.clear();
+        syncDraftCounts();
+        renderFolders();
+        renderPlaylists();
+        renderSongs();
+        log(
+          `Queued delete for ${targets.length} song(s). Click Save All to apply.`,
+          "dirty",
+        );
+      };
 
       function renderSongs() {
         const tb = $("songTable");
         tb.innerHTML = "";
+        visibleSongEntries = [];
         const frag = document.createDocumentFragment();
         const tokens = searchQuery ? searchQuery.split(/\s+/) : [];
         let count = 0;
@@ -3363,17 +3961,42 @@
             }
 
             count++;
+            visibleSongEntries.push({ fid: f.id, id, path, title });
             const isPlaying = playingId === id && !previewAudio.paused;
             const pendingNote = pendingSongTags[id] || "";
 
             const tr = document.createElement("tr");
+            tr.dataset.songId = id;
             if (playingId === id) tr.classList.add("is-playing");
             if (pendingNote === "Pending Delete")
               tr.classList.add("pending-del");
 
+            // Clicking the row selects the track & triggers smooth playlist marquee
+            tr.onclick = (e) => {
+              if (e.target.closest("button, a, input, label")) return;
+              selectedTrackId = selectedTrackId === id ? null : id;
+              applyMarqueeSelection();
+            };
+
+            // Col 1: Select Checkbox
+            const tdChk = document.createElement("td");
+            const chk = document.createElement("input");
+            chk.type = "checkbox";
+            chk.className = "glass-chk song-chk";
+            chk.checked = selectedSongs.has(id);
+            chk.setAttribute("aria-label", `Select ${title}`);
+            chk.onchange = () => {
+              if (chk.checked) selectedSongs.add(id);
+              else selectedSongs.delete(id);
+              syncBulkUI();
+            };
+            tdChk.appendChild(chk);
+
+            // Col 2: ID
             const tdId = document.createElement("td");
             tdId.textContent = `#${id}`;
 
+            // Col 3: Title
             const tdTitle = document.createElement("td");
             const titleCell = document.createElement("div");
             titleCell.className = "song-title-cell";
@@ -3395,6 +4018,7 @@
             }
             tdTitle.appendChild(titleCell);
 
+            // Col 4: Folder
             const tdFolder = document.createElement("td");
             const fBadge = document.createElement("span");
             fBadge.className = "folder-badge";
@@ -3402,11 +4026,19 @@
             fBadge.title = folder;
             tdFolder.appendChild(fBadge);
 
+            // Col 5: Playlists (Ellipsis by default, smooth L-R scroll when row selected)
             const tdPl = document.createElement("td");
             tdPl.className = "pl-cell";
-            tdPl.textContent = plText;
             tdPl.title = plText;
+            const plWrap = document.createElement("div");
+            plWrap.className = "pl-marquee";
+            const plSpan = document.createElement("span");
+            plSpan.className = "pl-marquee-text";
+            plSpan.textContent = plText;
+            plWrap.appendChild(plSpan);
+            tdPl.appendChild(plWrap);
 
+            // Col 6: Actions
             const tdAct = document.createElement("td");
             const actWrap = document.createElement("div");
             actWrap.className = "row-actions";
@@ -3427,24 +4059,11 @@
             lnkDl.title = "Download";
             lnkDl.setAttribute("aria-label", `Download ${title}`);
             lnkDl.innerHTML = SVG_DL;
-            if (rootDirHandle && location.protocol === "file:") {
+            if (rootDirHandle) {
               lnkDl.onclick = async (e) => {
                 e.preventDefault();
                 try {
-                  const parts = path.split("/").filter(Boolean);
-                  const fname = parts.pop();
-                  const dir = await getLocalDir(
-                    rootDirHandle,
-                    parts.join("/"),
-                    false,
-                  );
-                  const fh = await dir.getFileHandle(fname, { create: false });
-                  const blobUrl = URL.createObjectURL(await fh.getFile());
-                  const a = document.createElement("a");
-                  a.href = blobUrl;
-                  a.download = fname;
-                  a.click();
-                  setTimeout(() => URL.revokeObjectURL(blobUrl), 2000);
+                  await downloadSongFile(path);
                 } catch {}
               };
             }
@@ -3452,8 +4071,8 @@
             const btnRen = document.createElement("button");
             btnRen.type = "button";
             btnRen.className = "mini-action";
-            btnRen.title = "Rename";
-            btnRen.setAttribute("aria-label", `Rename ${title}`);
+            btnRen.title = "Edit Title & Playlists";
+            btnRen.setAttribute("aria-label", `Edit ${title}`);
             btnRen.innerHTML = SVG_EDIT;
             btnRen.onclick = () => renameSong(f.id, id, title);
 
@@ -3468,7 +4087,7 @@
             actWrap.append(btnPlay, lnkDl, btnRen, btnDel);
             tdAct.appendChild(actWrap);
 
-            tr.append(tdId, tdTitle, tdFolder, tdPl, tdAct);
+            tr.append(tdChk, tdId, tdTitle, tdFolder, tdPl, tdAct);
             frag.appendChild(tr);
           });
         });
@@ -3479,16 +4098,20 @@
         if (!count) {
           const tr = document.createElement("tr");
           const td = document.createElement("td");
-          td.colSpan = 5;
+          td.colSpan = 6; // updated from 5 to 6
           td.className = "table-empty-cell";
           td.textContent = searchQuery
             ? "No matching songs found"
             : "No songs selected";
           tr.appendChild(td);
           tb.appendChild(tr);
+          syncBulkUI();
           return;
         }
+
         tb.appendChild(frag);
+        syncBulkUI();
+        applyMarqueeSelection();
       }
 
       function renderJsonFilters() {
@@ -3805,22 +4428,58 @@
       }
 
       async function renameSong(savedFolderId, songId, oldTitle) {
-        const next = await uiPrompt(
-          "Rename Song",
-          oldTitle,
-          "Enter new song title",
-        );
-        if (!next || !next.trim()) return;
         const fid = findDraftFolderForSong(songId) || savedFolderId;
         if (!draftFolderSongs[fid] || !draftFolderSongs[fid][songId]) {
           return log("Song's folder is queued for deletion.", "err");
         }
 
-        draftFolderSongs[fid][songId][1] = next.trim();
-        pendingSongTags[songId] = `Rename -> ${next.trim()}`;
-        markJsonDirty(`db/songs/${fid}.json`);
+        const currentTitle = draftFolderSongs[fid][songId][1] || oldTitle;
+        const result = await uiEditSongModal(songId, currentTitle);
+        if (!result) return;
+
+        let titleChanged = false;
+        let plChanged = false;
+
+        // 1. Apply Title Change
+        const nextTitle = result.title.trim();
+        if (nextTitle && nextTitle !== currentTitle) {
+          draftFolderSongs[fid][songId][1] = nextTitle;
+          markJsonDirty(`db/songs/${fid}.json`);
+          titleChanged = true;
+        }
+
+        // 2. Apply Playlist Link / Unlink Checkboxes
+        const sid = String(songId);
+        const storedId = Number.isNaN(Number(songId)) ? songId : Number(songId);
+        draftIndex.playlists.forEach((p) => {
+          const arr = draftPlaylistData[p.id] || [];
+          const hasSong = arr.some((x) => String(x) === sid);
+          const wantSong = result.playlistIds.has(p.id);
+
+          if (wantSong && !hasSong) {
+            arr.push(storedId);
+            draftPlaylistData[p.id] = arr;
+            markJsonDirty(`db/playlists/${p.id}.json`);
+            plChanged = true;
+          } else if (!wantSong && hasSong) {
+            draftPlaylistData[p.id] = arr.filter((x) => String(x) !== sid);
+            markJsonDirty(`db/playlists/${p.id}.json`);
+            plChanged = true;
+          }
+        });
+
+        if (!titleChanged && !plChanged) return;
+
+        if (titleChanged) {
+          pendingSongTags[songId] = `Rename -> ${nextTitle}`;
+        } else if (plChanged && !pendingSongTags[songId]) {
+          pendingSongTags[songId] = "Playlists Updated";
+        }
+
+        syncDraftCounts();
+        renderPlaylists();
         renderSongs();
-        log(`Queued rename #${songId}. Click Save All to apply.`, "dirty");
+        log(`Updated #${songId}. Click Save All to apply.`, "dirty");
       }
 
       async function deleteSong(savedFolderId, songId, savedPath, title) {

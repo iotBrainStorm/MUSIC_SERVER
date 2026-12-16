@@ -1,39 +1,105 @@
 {
   "schema": 2,
   "nextId": 100,
-  "updated": 1797259356,
+  "updated": 1797392009,
   "folders": [
     {
       "id": "90s_hit",
       "name": "90S HIT",
       "count": 42,
-      "v": 1797259299
+      "v": 1797392009
     },
     {
       "id": "hip_hop",
       "name": "HIP HOP",
       "count": 2,
-      "v": 1797259356
+      "v": 1797392009
+    },
+    {
+      "id": "arijit",
+      "name": "ARIJIT",
+      "count": 0,
+      "v": 1797392009
+    },
+    {
+      "id": "kishore_kumar",
+      "name": "KISHORE KUMAR",
+      "count": 0,
+      "v": 1797392009
+    },
+    {
+      "id": "udit_narayan",
+      "name": "UDIT NARAYAN",
+      "count": 0,
+      "v": 1797392009
+    },
+    {
+      "id": "jatin_lalit",
+      "name": "JATIN LALIT",
+      "count": 0,
+      "v": 1797392009
+    },
+    {
+      "id": "alka_yagnik",
+      "name": "ALKA YAGNIK",
+      "count": 0,
+      "v": 1797392009
+    },
+    {
+      "id": "rd_barman",
+      "name": "RD BARMAN",
+      "count": 0,
+      "v": 1797392009
+    },
+    {
+      "id": "kumar_sanu",
+      "name": "KUMAR SANU",
+      "count": 0,
+      "v": 1797392009
+    },
+    {
+      "id": "dj_remix",
+      "name": "DJ REMIX",
+      "count": 0,
+      "v": 1797392009
+    },
+    {
+      "id": "item_songs",
+      "name": "ITEM SONGS",
+      "count": 0,
+      "v": 1797392009
+    },
+    {
+      "id": "party_songs",
+      "name": "PARTY SONGS",
+      "count": 0,
+      "v": 1797392009
+    },
+    {
+      "id": "vasan",
+      "name": "VASAN",
+      "count": 0,
+      "v": 1797392009
     }
   ],
   "playlists": [
     {
-      "id": "pl_romantic",
-      "name": "Romantic",
-      "count": 42,
-      "v": 1797259299
-    },
-    {
       "id": "pl_bollywood",
       "name": "Bollywood",
-      "count": 42,
-      "v": 1797259299
+      "count": 43,
+      "v": 1797392009
     },
     {
       "id": "pl_party_songs",
       "name": "Party Songs",
       "count": 2,
-      "v": 1797259356
+      "v": 1797392009
+    },
+    {
+      "id": "pl_romantic",
+      "name": "Romantic",
+      "count": 43,
+      "v": 1797392009
     }
   ]
 }

@@ -3062,8 +3062,13 @@
         syncSongPlayStates(false);
       }
 
+      let volSaveTimer = 0;
       elPreviewAudio.onvolumechange = () => {
-        safeStorageSet("sd_vol", String(elPreviewAudio.volume));
+        clearTimeout(volSaveTimer);
+        volSaveTimer = setTimeout(
+          () => safeStorageSet("sd_vol", String(elPreviewAudio.volume)),
+          150,
+        );
         elPvVol.value = String(elPreviewAudio.volume);
         updateSliderFill(elPvVol);
         syncPreviewVolIcons();

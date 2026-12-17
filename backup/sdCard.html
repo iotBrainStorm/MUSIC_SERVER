@@ -2225,6 +2225,29 @@
                 <span id="bulkCount" class="bulk-info">0 selected</span>
                 <div class="bulk-actions">
                   <button
+                    id="btnBulkPlaylist"
+                    class="glass-btn bulk-icon-btn"
+                    type="button"
+                    title="Link Selected to Playlists"
+                    aria-label="Link Selected to Playlists"
+                  >
+                    <svg
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    >
+                      <line x1="8" y1="6" x2="21" y2="6"></line>
+                      <line x1="8" y1="12" x2="21" y2="12"></line>
+                      <line x1="8" y1="18" x2="21" y2="18"></line>
+                      <line x1="3" y1="6" x2="3.01" y2="6"></line>
+                      <line x1="3" y1="12" x2="3.01" y2="12"></line>
+                      <line x1="3" y1="18" x2="3.01" y2="18"></line>
+                    </svg>
+                  </button>
+                  <button
                     id="btnBulkDownload"
                     class="glass-btn bulk-icon-btn"
                     type="button"
@@ -2902,6 +2925,86 @@
             elModalInput.focus();
             elModalInput.select();
           });
+        });
+      }
+
+      function uiBulkPlaylistModal(songIds) {
+        resetPendingModal();
+        return new Promise((resolve) => {
+          modalResolve = resolve;
+          modalCancelVal = null;
+          elModalTitle.textContent = `Link ${songIds.length} Song(s) to Playlists`;
+          elModalMsg.textContent =
+            "Check playlists to add selected songs. Uncheck to remove them.";
+          elModalMsg.hidden = false;
+          elModalInput.hidden = true;
+
+          elModalExtra.replaceChildren();
+          const lbl = document.createElement("div");
+          lbl.className = "modal-sublabel";
+          lbl.textContent = "Saved Playlists";
+
+          const list = document.createElement("div");
+          list.className = "modal-pl-list";
+
+          const targetSet = new Set(songIds.map((id) => String(id)));
+
+          if (!draftIndex.playlists.length) {
+            const empty = document.createElement("div");
+            empty.className = "empty-hint";
+            empty.textContent = "No playlists available";
+            list.appendChild(empty);
+          } else {
+            const frag = document.createDocumentFragment();
+            draftIndex.playlists.forEach((p) => {
+              const item = document.createElement("label");
+              item.className = "modal-pl-item";
+
+              const plIds = new Set(
+                (draftPlaylistData[p.id] || []).map((x) => String(x)),
+              );
+              let matchCount = 0;
+              targetSet.forEach((sid) => {
+                if (plIds.has(sid)) matchCount++;
+              });
+
+              const chk = document.createElement("input");
+              chk.type = "checkbox";
+              chk.className = "glass-chk";
+              chk.value = p.id;
+              if (matchCount === targetSet.size) {
+                chk.checked = true;
+              } else if (matchCount > 0) {
+                chk.indeterminate = true;
+              }
+
+              const span = document.createElement("span");
+              span.textContent = p.name;
+
+              item.append(chk, span);
+              frag.appendChild(item);
+            });
+            list.appendChild(frag);
+          }
+
+          elModalExtra.append(lbl, list);
+          elModalExtra.hidden = false;
+
+          modalGetOkVal = () => {
+            const result = [];
+            list.querySelectorAll('input[type="checkbox"]').forEach((c) => {
+              if (!c.indeterminate) {
+                result.push({ id: c.value, checked: c.checked });
+              }
+            });
+            return result;
+          };
+
+          elModalOk.textContent = "Apply";
+          elModalOk.classList.remove("danger");
+          elModalOk.classList.add("primary");
+          elModalBackdrop.hidden = false;
+          elModalOk.focus();
         });
       }
 
@@ -4468,6 +4571,79 @@
           .querySelectorAll(".song-chk")
           .forEach((c) => (c.checked = false));
         syncBulkUI();
+      };
+
+      $("btnBulkPlaylist").onclick = async () => {
+        const targets = visibleSongEntries.filter(
+          (s) =>
+            selectedSongs.has(s.id) &&
+            pendingSongTags[s.id] !== "Pending Delete",
+        );
+        if (!targets.length) return log("No valid songs selected.", "err");
+        if (!draftIndex.playlists.length) {
+          return log("Create a playlist first on the left sidebar.", "err");
+        }
+
+        const songIds = targets.map((s) => s.id);
+        const decisions = await uiBulkPlaylistModal(songIds);
+        if (!decisions) return;
+
+        let changedPlaylists = 0;
+        const touchedSongs = new Set();
+
+        decisions.forEach(({ id: pid, checked }) => {
+          const arr = draftPlaylistData[pid] || [];
+          const existing = new Set(arr.map((x) => String(x)));
+          let plModified = false;
+
+          if (checked) {
+            songIds.forEach((songId) => {
+              const sid = String(songId);
+              if (!existing.has(sid)) {
+                const storedId = Number.isNaN(Number(songId))
+                  ? songId
+                  : Number(songId);
+                arr.push(storedId);
+                existing.add(sid);
+                touchedSongs.add(sid);
+                plModified = true;
+              }
+            });
+            if (plModified) draftPlaylistData[pid] = arr;
+          } else {
+            const targetSet = new Set(songIds.map((id) => String(id)));
+            const filtered = arr.filter((x) => {
+              const keep = !targetSet.has(String(x));
+              if (!keep) touchedSongs.add(String(x));
+              return keep;
+            });
+            if (filtered.length !== arr.length) {
+              draftPlaylistData[pid] = filtered;
+              plModified = true;
+            }
+          }
+
+          if (plModified) {
+            markJsonDirty(`db/playlists/${pid}.json`);
+            changedPlaylists++;
+          }
+        });
+
+        if (!changedPlaylists) return;
+
+        touchedSongs.forEach((sid) => {
+          if (!pendingSongTags[sid]) {
+            pendingSongTags[sid] = "Playlists Updated";
+          }
+        });
+
+        syncDraftCounts();
+        renderPlaylists();
+        renderSongs();
+        log(
+          `Updated ${changedPlaylists} playlist(s) for ${touchedSongs.size} song(s). Click Save All to apply.`,
+          "dirty",
+        );
       };
 
       $("btnBulkDownload").onclick = async () => {

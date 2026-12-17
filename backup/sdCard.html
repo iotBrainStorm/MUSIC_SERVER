@@ -166,17 +166,18 @@
           );
       }
 
-      /* === App Shell === */
+      /* === App Shell (Desktop Only) === */
       .app {
         position: relative;
         z-index: 1;
-        height: 100dvh;
-        max-width: 1540px;
+        height: 100vh;
+        max-width: 1760px;
+        min-width: 960px;
         margin: 0 auto;
-        padding: 16px;
+        padding: clamp(12px, 1.3vw, 20px);
         display: grid;
         grid-template-rows: auto 1fr auto;
-        gap: 14px;
+        gap: clamp(10px, 1vw, 16px);
         opacity: 1;
         visibility: visible;
         transition: opacity 0.24s cubic-bezier(0.22, 1, 0.36, 1);
@@ -487,8 +488,8 @@
       .workspace {
         min-height: 0;
         display: grid;
-        grid-template-columns: 316px minmax(0, 1fr);
-        gap: 14px;
+        grid-template-columns: clamp(285px, 22vw, 350px) minmax(0, 1fr);
+        gap: clamp(10px, 1vw, 16px);
       }
 
       /* === Left Sidebar: Auto Tools, Folders & Playlists === */
@@ -718,8 +719,8 @@
         align-items: center;
         justify-content: space-between;
         gap: 12px;
-        min-height: 55px;
-        padding: 10px 16px;
+        height: 52px;
+        padding: 0 16px;
         border-bottom: 1px solid rgba(255, 255, 255, 0.1);
         flex-shrink: 0;
       }
@@ -727,9 +728,57 @@
       .panel-header-right {
         display: flex;
         align-items: center;
+        justify-content: flex-end;
         gap: 10px;
         margin-left: auto;
         min-width: 0;
+      }
+
+      /* Compact Bulk Selection Pill (Zero Layout Jump) */
+      .bulk-bar {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        height: 30px;
+        padding: 0 4px 0 11px;
+        border-radius: var(--radius-pill);
+        background: rgba(255, 255, 255, 0.09);
+        border: 1px solid var(--glass-border-strong);
+        flex-shrink: 0;
+      }
+
+      .bulk-bar[hidden] {
+        display: none;
+      }
+
+      .bulk-info {
+        font-size: 0.74rem;
+        font-weight: 600;
+        color: var(--text-primary);
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+        padding-right: 6px;
+        border-right: 1px solid rgba(255, 255, 255, 0.15);
+      }
+
+      .bulk-actions {
+        display: flex;
+        align-items: center;
+        gap: 3px;
+      }
+
+      .bulk-icon-btn {
+        width: 22px;
+        height: 22px;
+        padding: 0;
+        border-radius: 50%;
+        border-color: transparent;
+        background: rgba(255, 255, 255, 0.08);
+      }
+
+      .bulk-icon-btn svg {
+        width: 13px;
+        height: 13px;
       }
 
       .view-switch {
@@ -777,10 +826,13 @@
       }
 
       .panel-meta {
-        font-size: 0.78rem;
-        color: var(--text-muted);
+        font-size: 0.76rem;
+        font-weight: 600;
+        color: var(--text-secondary);
         font-variant-numeric: tabular-nums;
         white-space: nowrap;
+        min-width: 64px;
+        text-align: right;
       }
 
       .pane {
@@ -855,18 +907,41 @@
       .preview-deck {
         display: flex;
         align-items: center;
-        gap: 12px;
-        margin: 10px 14px 4px;
-        padding: 9px 14px;
+        gap: 14px;
+        margin: 12px 14px 4px;
+        padding: 11px 16px;
         border-radius: 16px;
-        background: rgba(255, 255, 255, 0.065);
-        border: 1px solid rgba(255, 255, 255, 0.12);
+        background: linear-gradient(
+          135deg,
+          rgba(255, 255, 255, 0.095),
+          rgba(255, 255, 255, 0.045)
+        );
+        border: 1px solid var(--glass-border);
+        box-shadow:
+          0 10px 26px rgba(0, 0, 0, 0.22),
+          inset 0 1px 0 rgba(255, 255, 255, 0.16);
         flex-shrink: 0;
+        transition:
+          border-color 0.2s ease,
+          background 0.2s ease,
+          box-shadow 0.2s ease;
+      }
+
+      .preview-deck.is-active {
+        border-color: var(--glass-border-strong);
+        background: linear-gradient(
+          135deg,
+          rgba(255, 255, 255, 0.13),
+          rgba(255, 255, 255, 0.06)
+        );
+        box-shadow:
+          0 12px 30px rgba(0, 0, 0, 0.28),
+          inset 0 1px 0 rgba(255, 255, 255, 0.24);
       }
 
       .preview-play-btn {
-        width: 36px;
-        height: 36px;
+        width: 38px;
+        height: 38px;
         border-radius: 50%;
         border: none;
         background: #ffffff;
@@ -875,14 +950,16 @@
         place-items: center;
         cursor: pointer;
         flex-shrink: 0;
-        box-shadow: 0 6px 18px rgba(255, 255, 255, 0.22);
+        box-shadow: 0 6px 18px rgba(255, 255, 255, 0.24);
         transition:
-          transform 0.13s,
-          opacity 0.14s;
+          transform 0.14s ease,
+          box-shadow 0.16s ease,
+          opacity 0.14s ease;
       }
 
       .preview-play-btn:hover:not(:disabled) {
-        transform: scale(1.06);
+        transform: scale(1.07);
+        box-shadow: 0 8px 22px rgba(255, 255, 255, 0.34);
       }
 
       .preview-play-btn:active:not(:disabled) {
@@ -890,8 +967,9 @@
       }
 
       .preview-play-btn:disabled {
-        opacity: 0.4;
+        opacity: 0.36;
         cursor: default;
+        box-shadow: none;
       }
 
       .preview-play-btn svg {
@@ -904,18 +982,18 @@
         min-width: 0;
         display: flex;
         flex-direction: column;
-        gap: 5px;
+        gap: 6px;
       }
 
       .preview-top {
         display: flex;
         align-items: center;
         justify-content: space-between;
-        gap: 10px;
+        gap: 12px;
       }
 
       #previewTitle {
-        font-size: 0.83rem;
+        font-size: 0.85rem;
         font-weight: 600;
         color: var(--text-primary);
         white-space: nowrap;
@@ -929,7 +1007,10 @@
       }
 
       .preview-times {
-        font-size: 0.71rem;
+        font-size: 0.72rem;
+        padding: 2px 8px;
+        border-radius: var(--radius-pill);
+        background: rgba(255, 255, 255, 0.07);
         color: var(--text-secondary);
         font-variant-numeric: tabular-nums;
         white-space: nowrap;
@@ -939,8 +1020,10 @@
       .preview-vol-wrap {
         display: flex;
         align-items: center;
-        gap: 7px;
-        width: 118px;
+        gap: 8px;
+        width: 142px;
+        padding-left: 14px;
+        border-left: 1px solid rgba(255, 255, 255, 0.12);
         flex-shrink: 0;
       }
 
@@ -949,7 +1032,7 @@
         -webkit-appearance: none;
         appearance: none;
         width: 100%;
-        height: 4px;
+        height: 5px;
         border-radius: 99px;
         background: linear-gradient(
           to right,
@@ -969,6 +1052,11 @@
         background: #ffffff;
         box-shadow: 0 0 8px rgba(255, 255, 255, 0.65);
         cursor: pointer;
+        transition: transform 0.12s ease;
+      }
+
+      .range-slider:hover::-webkit-slider-thumb {
+        transform: scale(1.2);
       }
 
       .range-slider::-moz-range-thumb {
@@ -979,67 +1067,112 @@
         background: #ffffff;
         box-shadow: 0 0 8px rgba(255, 255, 255, 0.65);
         cursor: pointer;
+        transition: transform 0.12s ease;
       }
 
-      /* === Songs Table === */
+      .range-slider:hover::-moz-range-thumb {
+        transform: scale(1.2);
+      }
+
+      /* === Songs Table (Split Glass Header + Clipped Scroll Body) === */
+      .table-head-wrap {
+        margin: 8px 14px 4px;
+        border-radius: 12px;
+        background: rgba(255, 255, 255, 0.075);
+        border: 1px solid var(--glass-border);
+        flex-shrink: 0;
+        overflow: hidden;
+      }
+
       .table-scroll {
         flex: 1;
         min-height: 0;
         overflow-y: auto;
         overflow-x: hidden;
-        margin-top: 6px; /* moved outside scroll area */
-        padding: 0 10px 10px; /* top padding 0 so rows don't peek above thead */
+        padding: 0 14px 12px;
       }
 
       .songs-table {
         width: 100%;
-        border-collapse: separate;
-        border-spacing: 0 4px;
-        margin-top: -4px; /* cancels top 4px border-spacing gap */
         table-layout: fixed;
       }
 
+      .songs-table-head {
+        border-collapse: collapse;
+      }
+
+      .songs-table-body {
+        border-collapse: separate;
+        border-spacing: 0 4px;
+        margin-top: -4px;
+      }
+
+      .songs-table col.col-chk {
+        width: 42px;
+      }
+
+      .songs-table col.col-id {
+        width: 62px;
+      }
+
+      .songs-table col.col-folder {
+        width: 148px;
+      }
+
+      .songs-table col.col-pl {
+        width: 195px;
+      }
+
+      .songs-table col.col-act {
+        width: 142px;
+      }
+
       .songs-table thead th {
-        position: sticky;
-        top: 0;
-        z-index: 3;
         padding: 9px 10px;
         text-align: left;
-        font-size: 0.66rem;
+        font-size: 0.67rem;
         font-weight: 700;
         text-transform: uppercase;
         letter-spacing: 0.11em;
-        color: var(--text-muted);
-        background: #0d1220; /* solid dark cover prevents bleed-through */
-        box-shadow: 0 -6px 0 #0d1220; /* seals top rounded corners */
+        color: var(--text-secondary);
+      }
+
+      .songs-table thead th:first-child {
+        text-align: center;
+      }
+
+      .songs-table thead th:last-child {
+        text-align: right;
       }
 
       /* Column 1: Checkbox */
       .songs-table thead th:first-child {
-        border-radius: 0 0 0 10px;
-        width: 38px;
+        border-radius: 12px 0 0 12px;
+        border-left: 1px solid var(--glass-border);
+        width: 42px;
         text-align: center;
       }
 
       /* Column 2: ID */
       .songs-table thead th:nth-child(2) {
-        width: 58px;
+        width: 62px;
       }
 
       /* Column 4: Folder */
       .songs-table thead th:nth-child(4) {
-        width: 132px;
+        width: 144px;
       }
 
       /* Column 5: Playlists */
       .songs-table thead th:nth-child(5) {
-        width: 170px;
+        width: 190px;
       }
 
       /* Column 6: Actions */
       .songs-table thead th:last-child {
-        border-radius: 0 0 10px 0;
-        width: 138px;
+        border-radius: 0 12px 12px 0;
+        border-right: 1px solid var(--glass-border);
+        width: 142px;
         text-align: right;
       }
 
@@ -1334,12 +1467,64 @@
         margin-top: 2px;
       }
 
-      /* === Mobile Bottom Tabs === */
-      .mobile-dock {
+      /* === Sidebar Collapse, Gap, Checkboxes, Marquee & Modal Checklist === */
+      .section-head-left,
+      .section-head-right {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+      }
+
+      .collapse-btn {
+        width: 24px;
+        height: 24px;
+        border-radius: 7px;
+        border: none;
+        background: transparent;
+        color: var(--text-secondary);
+        display: grid;
+        place-items: center;
+        cursor: pointer;
+        transition:
+          background 0.14s,
+          color 0.14s;
+      }
+
+      .collapse-btn:hover {
+        background: rgba(255, 255, 255, 0.12);
+        color: var(--text-primary);
+      }
+
+      .collapse-btn svg {
+        width: 14px;
+        height: 14px;
+        display: block;
+        transition: transform 0.2s ease;
+      }
+
+      .side-block.collapsed .collapse-btn svg {
+        transform: rotate(-90deg);
+      }
+
+      .side-body {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      .side-block.collapsed .side-body {
         display: none;
       }
 
-      /* Smooth Left-Right Playlist Scroll (Pure CSS, Zero Background JS) */
+      .glass-chk {
+        accent-color: #ffffff;
+        width: 15px;
+        height: 15px;
+        cursor: pointer;
+        flex-shrink: 0;
+        vertical-align: middle;
+      }
+
       .pl-marquee {
         overflow: hidden;
         white-space: nowrap;
@@ -1371,113 +1556,6 @@
         }
       }
 
-      /* Shared Styled Checkbox (Folders + Songs) */
-      .glass-chk {
-        accent-color: #ffffff;
-        width: 15px;
-        height: 15px;
-        cursor: pointer;
-        flex-shrink: 0;
-        vertical-align: middle;
-      }
-
-      /* Bulk Selection Bar (Docked inside panel-header -> zero layout jump) */
-      .bulk-bar {
-        display: inline-flex;
-        align-items: center;
-        gap: 8px;
-        height: 32px;
-        padding: 0 6px 0 11px;
-        border-radius: var(--radius-pill);
-        background: rgba(255, 255, 255, 0.1);
-        border: 1px solid var(--glass-border-strong);
-        flex-shrink: 0;
-      }
-
-      .bulk-bar[hidden] {
-        display: none;
-      }
-
-      .bulk-info {
-        font-size: 0.76rem;
-        font-weight: 600;
-        color: var(--text-primary);
-        font-variant-numeric: tabular-nums;
-        white-space: nowrap;
-      }
-
-      .bulk-actions {
-        display: flex;
-        align-items: center;
-        gap: 3px;
-      }
-
-      .bulk-icon-btn {
-        width: 26px;
-        height: 26px;
-        padding: 0;
-        border-radius: 50%;
-      }
-
-      .bulk-icon-btn svg {
-        width: 14px;
-        height: 14px;
-      }
-
-      /* Sidebar Collapse / Expand */
-      .section-head-left {
-        display: flex;
-        align-items: center;
-        gap: 7px;
-      }
-
-      .section-head-right {
-        display: flex;
-        align-items: center;
-        gap: 6px;
-      }
-
-      .collapse-btn {
-        width: 24px;
-        height: 24px;
-        border-radius: 7px;
-        border: none;
-        background: transparent;
-        color: var(--text-muted);
-        display: grid;
-        place-items: center;
-        cursor: pointer;
-        transition:
-          background 0.14s,
-          color 0.14s;
-      }
-
-      .collapse-btn:hover {
-        background: rgba(255, 255, 255, 0.12);
-        color: var(--text-primary);
-      }
-
-      .collapse-btn svg {
-        width: 14px;
-        height: 14px;
-        transition: transform 0.2s ease;
-      }
-
-      .side-block.collapsed .collapse-btn svg {
-        transform: rotate(-90deg);
-      }
-
-      .side-body {
-        display: flex;
-        flex-direction: column;
-        gap: 9px;
-      }
-
-      .side-block.collapsed .side-body {
-        display: none;
-      }
-
-      /* Modal Playlist Checklist */
       .modal-extra {
         display: flex;
         flex-direction: column;
@@ -1526,233 +1604,85 @@
         border-color: var(--glass-border-strong);
       }
 
-      /* === Tablet (769px - 1024px) === */
-      @media (max-width: 1024px) and (min-width: 769px) {
-        .app {
-          padding: 12px;
-          gap: 12px;
+      /* === Desktop-Only Guard === */
+      .desktop-only-guard {
+        display: none;
+        position: fixed;
+        inset: 0;
+        z-index: 100;
+        place-items: center;
+        padding: 24px;
+      }
+
+      .desktop-guard-card {
+        max-width: 400px;
+        padding: 28px 24px;
+        text-align: center;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 12px;
+      }
+
+      .desktop-guard-card svg {
+        width: 38px;
+        height: 38px;
+        color: var(--text-secondary);
+      }
+
+      .desktop-guard-card h2 {
+        font-size: 1.08rem;
+        font-weight: 700;
+      }
+
+      .desktop-guard-card p {
+        font-size: 0.86rem;
+        line-height: 1.5;
+        color: var(--text-secondary);
+      }
+
+      /* Compact Desktop / Laptop (960px - 1280px) */
+      @media (max-width: 1280px) {
+        .search-wrap {
+          max-width: 350px;
         }
-        .workspace {
-          grid-template-columns: 270px minmax(0, 1fr);
-          gap: 12px;
+        .songs-table col.col-id {
+          width: 54px;
         }
-        .songs-table thead th:nth-child(5),
-        .songs-table tbody td:nth-child(5) {
-          display: none;
+        .songs-table col.col-folder {
+          width: 120px;
+        }
+        .songs-table col.col-pl {
+          width: 150px;
+        }
+        .songs-table col.col-act {
+          width: 132px;
+        }
+        .preview-vol-wrap {
+          width: 124px;
         }
       }
 
-      /* === Mobile (<= 768px) === */
-      @media (max-width: 768px) {
-        .glass-panel {
-          backdrop-filter: blur(16px) saturate(150%);
-          -webkit-backdrop-filter: blur(16px) saturate(150%);
-          border-radius: 20px;
-          box-shadow:
-            0 10px 26px rgba(0, 0, 0, 0.22),
-            inset 0 1px 0 rgba(255, 255, 255, 0.18);
-        }
-
-        .app {
-          padding: 12px;
-          gap: 10px;
-          grid-template-columns: minmax(0, 1fr);
-          grid-template-rows: auto 1fr auto auto;
-        }
-
-        .topbar {
-          padding: 7px 10px;
-          gap: 7px;
-          border-radius: 17px;
-        }
-
-        .brand span {
-          display: none;
-        }
-
+      /* Wide / 1440p+ Desktops */
+      @media (min-width: 1580px) {
         .search-wrap {
-          max-width: none;
-          margin: 0;
+          max-width: 540px;
         }
-
-        #searchBox {
-          padding: 8px 10px 8px 32px;
-          font-size: 0.84rem;
+        .songs-table col.col-folder {
+          width: 170px;
         }
-
-        .search-wrap svg {
-          left: 10px;
-          width: 14px;
-          height: 14px;
+        .songs-table col.col-pl {
+          width: 250px;
         }
+      }
 
-        .link-pill {
-          padding: 0 10px;
-          max-width: 126px;
+      /* Block Phones & Tablets (< 960px) */
+      @media (max-width: 959px) {
+        .app {
+          display: none !important;
         }
-
-        .workspace {
-          display: block;
-          min-height: 0;
-          width: 100%;
-        }
-
-        .sidebar,
-        .main-panel {
-          display: none;
-          height: 100%;
-          width: 100%;
-        }
-
-        .app[data-tab="library"] .sidebar {
-          display: flex;
-        }
-
-        .app[data-tab="songs"] .main-panel,
-        .app[data-tab="json"] .main-panel {
-          display: flex;
-        }
-
-        .panel-header {
-          min-height: 50px;
-          padding: 8px 14px;
-        }
-
-        .view-switch {
-          display: none;
-        }
-
-        .preview-deck {
-          margin: 8px 10px 4px;
-          padding: 8px 10px;
-          gap: 10px;
-        }
-
-        .preview-vol-wrap {
-          display: none;
-        }
-
-        /* Mobile card-style rows for Songs Table */
-        .songs-table thead {
-          display: none;
-        }
-
-        .songs-table,
-        .songs-table tbody,
-        .songs-table tr,
-        .songs-table td {
-          display: block;
-          width: 100%;
-        }
-
-        .songs-table tbody {
-          display: flex;
-          flex-direction: column;
-          gap: 8px;
-        }
-
-        .songs-table tbody tr {
-          position: relative;
-          padding: 10px 12px 10px 38px;
-          border-radius: 15px;
-          border: 1px solid rgba(255, 255, 255, 0.08);
-        }
-
-        .songs-table tbody tr.is-playing {
-          border-color: var(--glass-border-strong);
-        }
-
-        .songs-table tbody td {
-          padding: 2px 0;
-          border: none !important;
-          border-radius: 0 !important;
-        }
-
-        /* Keep checkbox visible on left of mobile card */
-        .songs-table tbody td:first-child {
-          position: absolute;
-          left: 12px;
-          top: 12px;
-          width: auto;
-          padding: 0;
-        }
-
-        /* Hide #ID on mobile */
-        .songs-table tbody td:nth-child(2) {
-          display: none;
-        }
-
-        .songs-table tbody td:nth-child(4),
-        .songs-table tbody td:nth-child(5) {
-          display: inline-block;
-          width: auto;
-          max-width: 100%;
-          margin-right: 8px;
-          margin-top: 4px;
-        }
-
-        .songs-table tbody td:last-child {
-          margin-top: 8px;
-          padding-top: 6px;
-          border-top: 1px solid rgba(255, 255, 255, 0.08) !important;
-        }
-
-        .row-actions {
-          justify-content: space-between;
-        }
-
-        .commit-bar {
-          padding: 8px 11px;
-          gap: 8px;
-          border-radius: 16px;
-        }
-
-        #pendingInfo {
-          display: none;
-        }
-
-        .commit-actions .glass-btn {
-          height: 32px;
-          padding: 0 11px;
-          font-size: 0.78rem;
-        }
-
-        .mobile-dock {
-          display: block;
-        }
-
-        .tab-bar {
+        .desktop-only-guard {
           display: grid;
-          grid-template-columns: repeat(3, 1fr);
-          gap: 6px;
-          padding: 5px;
-          border-radius: 17px;
-        }
-
-        .tab-btn {
-          height: 42px;
-          display: grid;
-          place-items: center;
-          border-radius: 13px;
-          border: 1px solid transparent;
-          background: transparent;
-          color: var(--text-secondary);
-          cursor: pointer;
-          transition:
-            background 0.15s,
-            color 0.15s,
-            border-color 0.15s;
-        }
-
-        .tab-btn svg {
-          width: 19px;
-          height: 19px;
-        }
-
-        .tab-btn.active {
-          background: rgba(255, 255, 255, 0.18);
-          border-color: var(--glass-border-strong);
-          color: var(--text-primary);
         }
       }
     </style>
@@ -1764,7 +1694,33 @@
       <div class="bg-scrim"></div>
     </div>
 
-    <div class="app" id="appRoot" data-tab="songs">
+    <!-- Desktop-Only Notice (Shown below 900px) -->
+    <div class="desktop-only-guard">
+      <div class="desktop-guard-card glass-panel">
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.8"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect>
+          <line x1="8" y1="21" x2="16" y2="21"></line>
+          <line x1="12" y1="17" x2="12" y2="21"></line>
+        </svg>
+        <h2>Desktop / PC Required</h2>
+        <p>
+          SD Card Manager is designed for desktop browsers. Please open this
+          page on a PC or widen your browser window.
+        </p>
+        <a href="config.html" class="glass-btn" style="text-decoration: none">
+          Back to Configuration
+        </a>
+      </div>
+    </div>
+
+    <div class="app" id="appRoot">
       <!-- Top Glass Header -->
       <header class="topbar glass-panel">
         <div class="brand">
@@ -1838,26 +1794,6 @@
               <polyline points="21 3 21 8 16 8"></polyline>
             </svg>
           </button>
-
-          <a
-            href="player.html"
-            class="icon-btn"
-            title="Open Player"
-            aria-label="Open Player"
-          >
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2.1"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            >
-              <path d="M9 18V5l12-2v13"></path>
-              <circle cx="6" cy="18" r="3"></circle>
-              <circle cx="18" cy="16" r="3"></circle>
-            </svg>
-          </a>
 
           <a
             href="config.html"
@@ -2094,7 +2030,7 @@
                   <polyline points="16 18 22 12 16 6"></polyline>
                   <polyline points="8 6 2 12 8 18"></polyline>
                 </svg>
-                <span>JSON Editor</span>
+                <span>JSON</span>
               </button>
             </div>
             <div class="panel-header-right">
@@ -2269,8 +2205,16 @@
               </div>
             </div>
 
-            <div class="table-scroll">
-              <table class="songs-table">
+            <div class="table-head-wrap">
+              <table class="songs-table songs-table-head">
+                <colgroup>
+                  <col class="col-chk" />
+                  <col class="col-id" />
+                  <col class="col-title" />
+                  <col class="col-folder" />
+                  <col class="col-pl" />
+                  <col class="col-act" />
+                </colgroup>
                 <thead>
                   <tr>
                     <th>
@@ -2289,6 +2233,19 @@
                     <th>Actions</th>
                   </tr>
                 </thead>
+              </table>
+            </div>
+
+            <div class="table-scroll">
+              <table class="songs-table songs-table-body">
+                <colgroup>
+                  <col class="col-chk" />
+                  <col class="col-id" />
+                  <col class="col-title" />
+                  <col class="col-folder" />
+                  <col class="col-pl" />
+                  <col class="col-act" />
+                </colgroup>
                 <tbody id="songTable"></tbody>
               </table>
             </div>
@@ -2348,71 +2305,6 @@
           </button>
         </div>
       </footer>
-
-      <!-- Mobile Bottom Navigation -->
-      <div class="mobile-dock">
-        <nav class="tab-bar glass-panel" aria-label="Views">
-          <button
-            class="tab-btn active"
-            data-target="songs"
-            type="button"
-            title="Songs"
-            aria-label="Songs"
-          >
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            >
-              <path d="M9 18V5l12-2v13"></path>
-              <circle cx="6" cy="18" r="3"></circle>
-              <circle cx="18" cy="16" r="3"></circle>
-            </svg>
-          </button>
-          <button
-            class="tab-btn"
-            data-target="library"
-            type="button"
-            title="Tools, Folders & Playlists"
-            aria-label="Tools, Folders & Playlists"
-          >
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            >
-              <path
-                d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"
-              ></path>
-            </svg>
-          </button>
-          <button
-            class="tab-btn"
-            data-target="json"
-            type="button"
-            title="JSON Editor"
-            aria-label="JSON Editor"
-          >
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            >
-              <polyline points="16 18 22 12 16 6"></polyline>
-              <polyline points="8 6 2 12 8 18"></polyline>
-            </svg>
-          </button>
-        </nav>
-      </div>
     </div>
 
     <!-- Custom Glass Dialog (Replaces Native Prompt / Confirm) -->
@@ -2476,7 +2368,6 @@
         spectrumFftSize: 256,
       };
 
-      const appRoot = $("appRoot");
       let appRevealed = false;
       let activePane = "songs";
       let searchQuery = "";
@@ -2721,23 +2612,8 @@
         syncBulkUI();
       }
 
-      function setMobileTab(tab) {
-        appRoot.dataset.tab = tab;
-        document.querySelectorAll(".tab-btn").forEach((b) => {
-          b.classList.toggle("active", b.dataset.target === tab);
-        });
-        if (tab === "songs" || tab === "json") setPane(tab);
-      }
-
       document.querySelectorAll(".view-tab-btn").forEach((btn) => {
-        btn.onclick = () => {
-          setPane(btn.dataset.pane);
-          if (window.innerWidth <= 768) setMobileTab(btn.dataset.pane);
-        };
-      });
-
-      document.querySelectorAll(".tab-btn").forEach((btn) => {
-        btn.onclick = () => setMobileTab(btn.dataset.target);
+        btn.onclick = () => setPane(btn.dataset.pane);
       });
 
       // === Sidebar Collapse / Expand ===
@@ -2781,11 +2657,25 @@
       }
       syncPreviewVolIcons();
 
+      function getPreviewFallbackSong() {
+        if (selectedTrackId) {
+          const match = visibleSongEntries.find(
+            (s) => s.id === selectedTrackId,
+          );
+          if (match) return match;
+        }
+        return visibleSongEntries[0] || null;
+      }
+
       function syncPreviewPlayBtn() {
         const playing = Boolean(playingId) && !previewAudio.paused;
+        const canPlay = Boolean(playingId || getPreviewFallbackSong());
         $("pvIconPlay").style.display = playing ? "none" : "block";
         $("pvIconPause").style.display = playing ? "block" : "none";
-        $("previewPlayBtn").disabled = !playingId;
+        $("previewPlayBtn").disabled = !canPlay;
+        document
+          .querySelector(".preview-deck")
+          .classList.toggle("is-active", Boolean(playingId));
       }
 
       function revokePlayingBlob() {
@@ -2831,9 +2721,29 @@
       };
 
       $("previewPlayBtn").onclick = () => {
+        if (!playingId) {
+          const next = getPreviewFallbackSong();
+          if (next) togglePlay(next.id, next.path, next.title);
+          return;
+        }
+        if (previewAudio.paused) {
+          previewAudio.play().catch((err) => {
+            log(`Audio play error: ${err.message}`, "err");
+          });
+        } else {
+          previewAudio.pause();
+        }
+      };
+
+      previewAudio.onerror = () => {
         if (!playingId) return;
-        if (previewAudio.paused) previewAudio.play().catch(() => {});
-        else previewAudio.pause();
+        const msg = rootDirHandle
+          ? "Could not read MP3 file from linked folder."
+          : 'Cannot load MP3 over HTTP — click "Link SD Folder" or check file path.';
+        log(msg, "err");
+        playingId = null;
+        syncPreviewPlayBtn();
+        renderSongs();
       };
 
       previewAudio.addEventListener("loadedmetadata", () => {
@@ -2891,11 +2801,18 @@
       };
 
       async function togglePlay(id, path, title) {
-        if (playingId === id) {
-          if (previewAudio.paused) previewAudio.play().catch(() => {});
-          else previewAudio.pause();
+        if (playingId === id && previewAudio.src && !previewAudio.error) {
+          if (previewAudio.paused) {
+            previewAudio.play().catch((err) => {
+              log(`Audio play error: ${err.message}`, "err");
+            });
+          } else {
+            previewAudio.pause();
+          }
           return;
         }
+
+        previewAudio.pause();
         revokePlayingBlob();
         playingId = id;
         selectedTrackId = id;
@@ -2908,10 +2825,14 @@
         syncPreviewPlayBtn();
         renderSongs();
 
-        let src = enc(path);
+        const cleanPath = String(path || "")
+          .replace(/\\/g, "/")
+          .replace(/^\/+/, "");
+        let src = enc(cleanPath);
+
         if (rootDirHandle) {
           try {
-            const parts = path.split("/").filter(Boolean);
+            const parts = cleanPath.split("/").filter(Boolean);
             const name = parts.pop();
             const dir = await getLocalDir(
               rootDirHandle,
@@ -2920,14 +2841,24 @@
             );
             const fh = await dir.getFileHandle(name, { create: false });
             const file = await fh.getFile();
-            playingBlobUrl = URL.createObjectURL(file);
+            const audioBlob = file.type
+              ? file
+              : new Blob([file], { type: "audio/mpeg" });
+            playingBlobUrl = URL.createObjectURL(audioBlob);
             src = playingBlobUrl;
-          } catch {}
+          } catch (err) {
+            log(`Local MP3 read failed: ${err.message}`, "err");
+          }
         }
 
         if (playingId !== id) return;
         previewAudio.src = src;
-        previewAudio.play().catch(() => {});
+        previewAudio.load();
+        previewAudio.play().catch((err) => {
+          if (err.name !== "AbortError") {
+            log(`Playback failed: ${err.message}`, "err");
+          }
+        });
       }
 
       // === Pending Change Tracking ===
@@ -4204,6 +4135,7 @@
           tr.appendChild(td);
           tb.appendChild(tr);
           syncBulkUI();
+          syncPreviewPlayBtn();
           return;
         }
 
@@ -4366,13 +4298,15 @@
           "Enter new folder name",
         );
         if (!newName || !newName.trim()) return;
-        await ensureFoldersLoaded([oldId]);
-        const oldId = f.id;
+
+        const oldId = f.id; // Moved ABOVE ensureFoldersLoaded
         const newId = slug(newName);
         if (!newId) return;
         if (newId !== oldId && draftIndex.folders.some((x) => x.id === newId)) {
           return log(`Folder "${newId}" already exists.`, "err");
         }
+
+        await ensureFoldersLoaded([oldId]);
 
         const updatedSongs = {};
         Object.entries(draftFolderSongs[oldId] || {}).forEach(([id, entry]) => {
@@ -4388,6 +4322,13 @@
 
         if (newId !== oldId) {
           delete draftFolderSongs[oldId];
+          if (selectedFolders.has(oldId)) {
+            selectedFolders.add(newId);
+          }
+          if (loadedFolders.has(oldId)) {
+            loadedFolders.delete(oldId);
+            loadedFolders.add(newId);
+          }
           fsOps.push({
             op: "renameDir",
             from: `songs/${oldId}`,
@@ -4402,6 +4343,7 @@
         f._tag = f._tag === "Unsaved" ? "Unsaved" : "Pending Rename";
         markJsonDirty(`db/songs/${newId}.json`);
         renderFolders();
+        renderSongs();
         log(`Queued rename to "${f.name}". Click Save All to apply.`, "dirty");
       }
 
@@ -4838,7 +4780,6 @@
           searchQuery = val.trim().toLowerCase();
           if (searchQuery && activePane !== "songs") {
             setPane("songs");
-            if (window.innerWidth <= 768) setMobileTab("songs");
           }
           renderSongs();
         }, 80);

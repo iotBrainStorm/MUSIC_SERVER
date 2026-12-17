@@ -1170,6 +1170,8 @@
         overflow-y: auto;
         overflow-x: hidden;
         padding: 0 14px 12px;
+        contain: layout paint;
+        transform: translateZ(0);
       }
 
       .songs-table {
@@ -1415,6 +1417,7 @@
         border: 1px solid var(--glass-border);
         background: rgba(6, 9, 18, 0.68);
         overflow: hidden;
+        contain: layout paint;
         transition:
           border-color 0.16s,
           background-color 0.16s;
@@ -1481,26 +1484,26 @@
       .jk {
         color: #7dd3fc;
         font-weight: 600;
-      } /* Keys / IDs */
+      }
       .jp {
         color: #c4b5fd;
-      } /* File Paths (songs/..., db/...) */
+      }
       .js {
         color: #86efac;
-      } /* Text Strings */
+      }
       .jn {
         color: #fcd34d;
-      } /* Numbers */
+      }
       .jb {
         color: #f9a8d4;
         font-weight: 600;
-      } /* Booleans & null */
+      }
       .jr {
         color: #94a3b8;
-      } /* Brackets & Braces */
+      }
       .jc {
         color: rgba(226, 232, 240, 0.42);
-      } /* Colons & Commas */
+      }
 
       /* === Bottom Commit / Status Footer === */
       .commit-bar {
@@ -1858,7 +1861,7 @@
       <div class="bg-scrim"></div>
     </div>
 
-    <!-- Desktop-Only Notice (Shown below 900px) -->
+    <!-- Desktop-Only Notice (Shown below 960px) -->
     <div class="desktop-only-guard">
       <div class="desktop-guard-card glass-panel">
         <svg
@@ -2295,8 +2298,8 @@
           <!-- Pane 1: Songs Manager -->
           <div id="paneSongs" class="pane active">
             <!-- Glass Audio Preview Deck -->
-            <audio id="previewAudio" preload="metadata"></audio>
-            <div class="preview-deck">
+            <audio id="previewAudio" preload="none"></audio>
+            <div class="preview-deck" id="previewDeck">
               <button
                 id="previewPlayBtn"
                 class="preview-play-btn"
@@ -2534,10 +2537,16 @@
     </div>
 
     <script>
+      "use strict";
+
       const ART_AMBIENT_KEY = "glass_player_art_ambient_v1";
+      const MAX_HIGHLIGHT_CHARS = 120000;
 
       const $ = (id) => document.getElementById(id);
-      const clone = (o) => JSON.parse(JSON.stringify(o));
+      const clone =
+        typeof structuredClone === "function"
+          ? (o) => structuredClone(o)
+          : (o) => JSON.parse(JSON.stringify(o));
       const enc = (p) => p.split("/").map(encodeURIComponent).join("/");
       const nowSec = () => Math.floor(Date.now() / 1000);
       const slug = (s) =>
@@ -2552,6 +2561,20 @@
           .replace(/\s+/g, " ")
           .trim()
           .replace(/\b\w/g, (c) => c.toUpperCase());
+
+      function safeStorageGet(key) {
+        try {
+          return localStorage.getItem(key);
+        } catch {
+          return null;
+        }
+      }
+
+      function safeStorageSet(key, val) {
+        try {
+          localStorage.setItem(key, val);
+        } catch {}
+      }
 
       const EMPTY_INDEX = () => ({
         schema: 2,
@@ -2570,6 +2593,48 @@
         spectrumEnabled: true,
         spectrumFftSize: 256,
       };
+
+      // Cached hot DOM references
+      const elStatus = $("status");
+      const elStatusDot = $("statusDot");
+      const elSongTable = $("songTable");
+      const elFolderList = $("folderList");
+      const elPlList = $("plList");
+      const elPreviewAudio = $("previewAudio");
+      const elPreviewDeck = $("previewDeck");
+      const elPreviewTitle = $("previewTitle");
+      const elPreviewPlayBtn = $("previewPlayBtn");
+      const elPvIconPlay = $("pvIconPlay");
+      const elPvIconPause = $("pvIconPause");
+      const elPvCur = $("pvCur");
+      const elPvDur = $("pvDur");
+      const elPvSeek = $("pvSeek");
+      const elPvVol = $("pvVol");
+      const elPvVolOn = $("pvVolOn");
+      const elPvVolOff = $("pvVolOff");
+      const elJsonEditor = $("jsonEditor");
+      const elJsonHighlight = $("jsonHighlight");
+      const elJsonPicker = $("jsonPicker");
+      const elJsonFileHint = $("jsonFileHint");
+      const elJsonValidBadge = $("jsonValidBadge");
+      const elPanelMeta = $("panelMeta");
+      const elBulkBar = $("bulkBar");
+      const elBulkCount = $("bulkCount");
+      const elChkAllSongs = $("chkAllSongs");
+      const elChkAllFolders = $("chkAllFolders");
+      const elPendingInfo = $("pendingInfo");
+      const elBtnSaveAll = $("btnSaveAll");
+      const elBtnDiscard = $("btnDiscard");
+      const elBtnScanDb = $("btnScanDb");
+      const elBtnFmtNames = $("btnFmtNames");
+      const elBtnRefresh = $("btnRefresh");
+      const elBtnLinkRoot = $("btnLinkRoot");
+      const elModalBackdrop = $("modalBackdrop");
+      const elModalTitle = $("modalTitle");
+      const elModalMsg = $("modalMsg");
+      const elModalInput = $("modalInput");
+      const elModalExtra = $("modalExtra");
+      const elModalOk = $("modalOk");
 
       let appRevealed = false;
       let activePane = "songs";
@@ -2590,20 +2655,78 @@
       let selectedJsonTypes = new Set(["songs", "playlists"]);
       let playingId = null;
       let playingBlobUrl = null;
+      let playReqToken = 0;
       let rootDirHandle = null;
       let fsOps = [];
       let dirtyJson = new Set();
       let deletedJson = new Set();
       let indexDirty = false;
       let jsonEditorDirty = false;
+      let jsonPaneLoadedPath = null;
       let pendingSongTags = {};
       let selectedSongs = new Set();
       let visibleSongEntries = [];
+      let visibleSongMap = new Map();
+      let rowBySongId = new Map();
+      let activePlayingRow = null;
+      let activeSelectedRow = null;
+      let activeMarqueeEl = null;
       let selectedTrackId = null;
+      let lastVisibleSongCount = 0;
+
+      // Concurrency & async lifecycle guards
+      let busyDepth = 0;
+      let loadEpoch = 0;
+      const inFlightFolders = new Map();
+      let marqueeRafId = 0;
+      let hlRafId = 0;
+      let jsonValTimer = 0;
+      let lastPvCurSec = -1;
+
+      function isBusy() {
+        return busyDepth > 0;
+      }
+
+      function syncBusyUI() {
+        const busy = busyDepth > 0;
+        elBtnScanDb.disabled = busy;
+        elBtnFmtNames.disabled = busy;
+        elBtnSaveAll.disabled = busy;
+        elBtnRefresh.disabled = busy;
+        elBtnLinkRoot.disabled = busy;
+        elBtnDiscard.disabled = busy || getPendingCount() === 0;
+      }
+
+      function enterBusy() {
+        busyDepth++;
+        syncBusyUI();
+      }
+
+      function exitBusy() {
+        busyDepth = Math.max(0, busyDepth - 1);
+        syncBusyUI();
+      }
+
+      async function runPool(items, limit, worker) {
+        if (!items.length) return;
+        const queue = items.slice();
+        const workers = Array.from(
+          { length: Math.min(limit, queue.length) },
+          async () => {
+            while (queue.length) {
+              await worker(queue.shift());
+            }
+          },
+        );
+        await Promise.all(workers);
+      }
+
+      const revealTimer = setTimeout(revealApp, 550);
 
       function revealApp() {
         if (appRevealed) return;
         appRevealed = true;
+        clearTimeout(revealTimer);
         document.documentElement.classList.remove("booting");
       }
 
@@ -2619,39 +2742,36 @@
         const max = parseFloat(el.max) || 100;
         const val = parseFloat(el.value) || 0;
         const pct = max > min ? ((val - min) / (max - min)) * 100 : 0;
-        el.style.setProperty("--pct", `${pct.toFixed(2)}%`);
+        const pctStr = `${pct.toFixed(1)}%`;
+        if (el._lastPct !== pctStr) {
+          el._lastPct = pctStr;
+          el.style.setProperty("--pct", pctStr);
+        }
       }
 
       function log(msg, tone = "neutral") {
-        $("status").textContent = msg;
-        const dot = $("statusDot");
-        dot.classList.remove("ok", "err", "dirty");
-        if (tone === "ok") dot.classList.add("ok");
-        else if (tone === "err") dot.classList.add("err");
-        else if (tone === "dirty") dot.classList.add("dirty");
+        elStatus.textContent = msg;
+        elStatusDot.classList.remove("ok", "err", "dirty");
+        if (tone === "ok") elStatusDot.classList.add("ok");
+        else if (tone === "err") elStatusDot.classList.add("err");
+        else if (tone === "dirty") elStatusDot.classList.add("dirty");
       }
 
       // === Synchronous Pre-Hydration (Zero FOUC) ===
-      try {
-        const cachedAmbient = localStorage.getItem(ART_AMBIENT_KEY);
-        if (cachedAmbient) {
-          $("bgLayerA").style.backgroundImage = `url("${cachedAmbient}")`;
-          $("bgLayerA").classList.add("active");
-        }
-      } catch {}
+      const cachedAmbient = safeStorageGet(ART_AMBIENT_KEY);
+      const bgLayer = $("bgLayerA");
+      if (cachedAmbient && bgLayer) {
+        bgLayer.style.backgroundImage = `url("${cachedAmbient}")`;
+        bgLayer.classList.add("active");
+      }
 
-      const previewAudio = $("previewAudio");
-      const pvSeek = $("pvSeek");
-      const pvVol = $("pvVol");
-      const savedVol = parseFloat(localStorage.getItem("sd_vol"));
-      previewAudio.volume = Number.isFinite(savedVol)
+      const savedVol = parseFloat(safeStorageGet("sd_vol"));
+      elPreviewAudio.volume = Number.isFinite(savedVol)
         ? Math.min(1, Math.max(0, savedVol))
         : 0.5;
-      pvVol.value = String(previewAudio.volume);
-      updateSliderFill(pvVol);
-      updateSliderFill(pvSeek);
-
-      setTimeout(revealApp, 550);
+      elPvVol.value = String(elPreviewAudio.volume);
+      updateSliderFill(elPvVol);
+      updateSliderFill(elPvSeek);
 
       // === Custom Glass Modal Helpers (Confirm / Prompt / Edit Song) ===
       let modalResolve = null;
@@ -2659,76 +2779,76 @@
       let modalCancelVal = false;
 
       function closeModal(val) {
-        $("modalBackdrop").hidden = true;
-        $("modalExtra").hidden = true;
-        $("modalExtra").innerHTML = "";
+        elModalBackdrop.hidden = true;
+        elModalExtra.hidden = true;
+        elModalExtra.replaceChildren();
         const res = modalResolve;
         modalResolve = null;
         if (res) res(val);
       }
 
+      function resetPendingModal() {
+        if (modalResolve) closeModal(modalCancelVal);
+      }
+
       function uiConfirm(title, message, danger = false) {
+        resetPendingModal();
         return new Promise((resolve) => {
           modalResolve = resolve;
           modalGetOkVal = () => true;
           modalCancelVal = false;
-          $("modalTitle").textContent = title;
-          $("modalMsg").textContent = message;
-          $("modalMsg").hidden = false;
-          $("modalInput").hidden = true;
-          $("modalExtra").hidden = true;
-          const okBtn = $("modalOk");
-          okBtn.textContent = danger ? "Delete" : "Confirm";
-          okBtn.classList.toggle("danger", danger);
-          okBtn.classList.toggle("primary", !danger);
-          $("modalBackdrop").hidden = false;
-          okBtn.focus();
+          elModalTitle.textContent = title;
+          elModalMsg.textContent = message;
+          elModalMsg.hidden = false;
+          elModalInput.hidden = true;
+          elModalExtra.hidden = true;
+          elModalOk.textContent = danger ? "Delete" : "Confirm";
+          elModalOk.classList.toggle("danger", danger);
+          elModalOk.classList.toggle("primary", !danger);
+          elModalBackdrop.hidden = false;
+          elModalOk.focus();
         });
       }
 
       function uiPrompt(title, defaultValue = "", placeholder = "") {
+        resetPendingModal();
         return new Promise((resolve) => {
           modalResolve = resolve;
-          modalGetOkVal = () => $("modalInput").value;
+          modalGetOkVal = () => elModalInput.value;
           modalCancelVal = null;
-          $("modalTitle").textContent = title;
-          $("modalMsg").hidden = true;
-          $("modalExtra").hidden = true;
-          const inp = $("modalInput");
-          inp.hidden = false;
-          inp.value = defaultValue;
-          inp.placeholder = placeholder;
-          const okBtn = $("modalOk");
-          okBtn.textContent = "Apply";
-          okBtn.classList.remove("danger");
-          okBtn.classList.add("primary");
-          $("modalBackdrop").hidden = false;
+          elModalTitle.textContent = title;
+          elModalMsg.hidden = true;
+          elModalExtra.hidden = true;
+          elModalInput.hidden = false;
+          elModalInput.value = defaultValue;
+          elModalInput.placeholder = placeholder;
+          elModalOk.textContent = "Apply";
+          elModalOk.classList.remove("danger");
+          elModalOk.classList.add("primary");
+          elModalBackdrop.hidden = false;
           requestAnimationFrame(() => {
-            inp.focus();
-            inp.select();
+            elModalInput.focus();
+            elModalInput.select();
           });
         });
       }
 
       function uiEditSongModal(songId, currentTitle) {
+        resetPendingModal();
         return new Promise((resolve) => {
           modalResolve = resolve;
           modalCancelVal = null;
-          $("modalTitle").textContent = "Edit Song & Playlists";
-          $("modalMsg").hidden = true;
+          elModalTitle.textContent = "Edit Song & Playlists";
+          elModalMsg.hidden = true;
 
-          const inp = $("modalInput");
-          inp.hidden = false;
-          inp.value = currentTitle;
-          inp.placeholder = "Enter song title";
+          elModalInput.hidden = false;
+          elModalInput.value = currentTitle;
+          elModalInput.placeholder = "Enter song title";
 
-          // Build playlist checkboxes
-          const extra = $("modalExtra");
-          extra.innerHTML = "";
+          elModalExtra.replaceChildren();
           const lbl = document.createElement("div");
           lbl.className = "modal-sublabel";
           lbl.textContent = "Linked Playlists";
-          extra.appendChild(lbl);
 
           const list = document.createElement("div");
           list.className = "modal-pl-list";
@@ -2740,6 +2860,7 @@
             empty.textContent = "No playlists available";
             list.appendChild(empty);
           } else {
+            const frag = document.createDocumentFragment();
             draftIndex.playlists.forEach((p) => {
               const item = document.createElement("label");
               item.className = "modal-pl-item";
@@ -2756,12 +2877,13 @@
               span.textContent = p.name;
 
               item.append(chk, span);
-              list.appendChild(item);
+              frag.appendChild(item);
             });
+            list.appendChild(frag);
           }
 
-          extra.appendChild(list);
-          extra.hidden = false;
+          elModalExtra.append(lbl, list);
+          elModalExtra.hidden = false;
 
           modalGetOkVal = () => {
             const checkedIds = new Set(
@@ -2769,53 +2891,62 @@
                 (c) => c.value,
               ),
             );
-            return { title: inp.value, playlistIds: checkedIds };
+            return { title: elModalInput.value, playlistIds: checkedIds };
           };
 
-          const okBtn = $("modalOk");
-          okBtn.textContent = "Apply";
-          okBtn.classList.remove("danger");
-          okBtn.classList.add("primary");
-          $("modalBackdrop").hidden = false;
+          elModalOk.textContent = "Apply";
+          elModalOk.classList.remove("danger");
+          elModalOk.classList.add("primary");
+          elModalBackdrop.hidden = false;
           requestAnimationFrame(() => {
-            inp.focus();
-            inp.select();
+            elModalInput.focus();
+            elModalInput.select();
           });
         });
       }
 
       $("modalCancel").onclick = () => closeModal(modalCancelVal);
-      $("modalOk").onclick = () => closeModal(modalGetOkVal());
-      $("modalBackdrop").addEventListener("click", (e) => {
-        if (e.target === $("modalBackdrop")) closeModal(modalCancelVal);
+      elModalOk.onclick = () => closeModal(modalGetOkVal());
+      elModalBackdrop.addEventListener("click", (e) => {
+        if (e.target === elModalBackdrop) closeModal(modalCancelVal);
       });
-      $("modalInput").addEventListener("keydown", (e) => {
+      elModalInput.addEventListener("keydown", (e) => {
         if (e.key === "Enter") {
           e.preventDefault();
-          $("modalOk").click();
+          elModalOk.click();
         }
       });
       window.addEventListener("keydown", (e) => {
-        if (e.key === "Escape" && !$("modalBackdrop").hidden) {
+        if (e.key === "Escape" && !elModalBackdrop.hidden) {
           closeModal(modalCancelVal);
         }
       });
 
       // === Navigation & View Switching ===
+      const viewTabBtns = [...document.querySelectorAll(".view-tab-btn")];
+
       function setPane(pane) {
+        if (activePane === pane) return;
         activePane = pane;
         $("paneSongs").classList.toggle("active", pane === "songs");
         $("paneJson").classList.toggle("active", pane === "json");
-        document.querySelectorAll(".view-tab-btn").forEach((b) => {
+        viewTabBtns.forEach((b) => {
           const isAct = b.dataset.pane === pane;
           b.classList.toggle("active", isAct);
           b.setAttribute("aria-selected", String(isAct));
         });
+        if (
+          pane === "json" &&
+          !jsonEditorDirty &&
+          elJsonPicker.value !== jsonPaneLoadedPath
+        ) {
+          showJsonFromSaved();
+        }
         updatePanelMeta();
         syncBulkUI();
       }
 
-      document.querySelectorAll(".view-tab-btn").forEach((btn) => {
+      viewTabBtns.forEach((btn) => {
         btn.onclick = () => setPane(btn.dataset.pane);
       });
 
@@ -2846,19 +2977,15 @@
       function formatMp3Base(raw) {
         let s = String(raw || "")
           .normalize("NFKD")
-          .replace(/[\u0300-\u036f]/g, "") // strip accents/diacritics
-          .replace(/['’`]/g, "") // Don't -> Dont (not Don_T)
-          // Strip common download tags & bitrates in brackets/parens
+          .replace(/[\u0300-\u036f]/g, "")
+          .replace(/['’`]/g, "")
           .replace(
             /[\(\[]\s*(?:official\s*(?:video|audio|music\s*video|lyric\s*video|visualizer)|lyrics?|hd|hq|full\s*(?:song|video|audio)|mp3[\s_-]*\d*k?|\d{2,3}\s*kbps|www\.[^\)\]]+)\s*[\)\]]/gi,
             " ",
           )
-          // Strip leading track numbers like "01 - ", "02. ", "03_" when title text follows
           .replace(/^\s*\d{1,3}\s*[-._)]\s*(?=[A-Za-z])/, "")
-          // Split camelCase / PascalCase boundaries
           .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
           .replace(/([A-Z]+)([A-Z][a-z])/g, "$1_$2")
-          // Replace remaining separators & symbols with underscore
           .replace(/[^A-Za-z0-9]+/g, "_")
           .replace(/_+/g, "_")
           .replace(/^_|_$/g, "");
@@ -2878,39 +3005,35 @@
       }
 
       const pinHdr = () => {
-        const pin = localStorage.getItem("esp_pin");
+        const pin = safeStorageGet("esp_pin");
         return pin ? { "X-Pin": pin } : {};
       };
 
       // === Preview Audio Deck ===
       let pvSeeking = false;
+      let switchingTrack = false;
 
       function syncPreviewVolIcons() {
-        const off = previewAudio.muted || previewAudio.volume === 0;
-        $("pvVolOn").style.display = off ? "none" : "block";
-        $("pvVolOff").style.display = off ? "block" : "none";
+        const off = elPreviewAudio.muted || elPreviewAudio.volume === 0;
+        elPvVolOn.style.display = off ? "none" : "block";
+        elPvVolOff.style.display = off ? "block" : "none";
       }
       syncPreviewVolIcons();
 
       function getPreviewFallbackSong() {
-        if (selectedTrackId) {
-          const match = visibleSongEntries.find(
-            (s) => s.id === selectedTrackId,
-          );
-          if (match) return match;
+        if (selectedTrackId && visibleSongMap.has(selectedTrackId)) {
+          return visibleSongMap.get(selectedTrackId);
         }
         return visibleSongEntries[0] || null;
       }
 
       function syncPreviewPlayBtn() {
-        const playing = Boolean(playingId) && !previewAudio.paused;
+        const playing = Boolean(playingId) && !elPreviewAudio.paused;
         const canPlay = Boolean(playingId || getPreviewFallbackSong());
-        $("pvIconPlay").style.display = playing ? "none" : "block";
-        $("pvIconPause").style.display = playing ? "block" : "none";
-        $("previewPlayBtn").disabled = !canPlay;
-        document
-          .querySelector(".preview-deck")
-          .classList.toggle("is-active", Boolean(playingId));
+        elPvIconPlay.style.display = playing ? "none" : "block";
+        elPvIconPause.style.display = playing ? "block" : "none";
+        elPreviewPlayBtn.disabled = !canPlay;
+        elPreviewDeck.classList.toggle("is-active", Boolean(playingId));
       }
 
       function revokePlayingBlob() {
@@ -2921,57 +3044,60 @@
       }
 
       function stopPreview() {
-        previewAudio.pause();
-        previewAudio.removeAttribute("src");
-        previewAudio.load();
+        playReqToken++;
+        switchingTrack = false;
+        elPreviewAudio.pause();
+        elPreviewAudio.removeAttribute("src");
+        elPreviewAudio.load();
         revokePlayingBlob();
         playingId = null;
-        $("previewTitle").textContent = "Idle";
-        $("previewTitle").classList.add("idle");
-        $("pvCur").textContent = "0:00";
-        $("pvDur").textContent = "0:00";
-        pvSeek.value = 0;
-        updateSliderFill(pvSeek);
+        lastPvCurSec = -1;
+        elPreviewTitle.textContent = "Idle";
+        elPreviewTitle.classList.add("idle");
+        elPvCur.textContent = "0:00";
+        elPvDur.textContent = "0:00";
+        elPvSeek.value = 0;
+        updateSliderFill(elPvSeek);
         syncPreviewPlayBtn();
         syncSongPlayStates(false);
       }
 
-      previewAudio.onvolumechange = () => {
-        localStorage.setItem("sd_vol", String(previewAudio.volume));
-        pvVol.value = String(previewAudio.volume);
-        updateSliderFill(pvVol);
+      elPreviewAudio.onvolumechange = () => {
+        safeStorageSet("sd_vol", String(elPreviewAudio.volume));
+        elPvVol.value = String(elPreviewAudio.volume);
+        updateSliderFill(elPvVol);
         syncPreviewVolIcons();
       };
 
-      pvVol.addEventListener("input", () => {
-        const v = parseFloat(pvVol.value);
-        previewAudio.volume = v;
-        previewAudio.muted = v === 0;
-        updateSliderFill(pvVol);
+      elPvVol.addEventListener("input", () => {
+        const v = parseFloat(elPvVol.value);
+        elPreviewAudio.volume = v;
+        elPreviewAudio.muted = v === 0;
+        updateSliderFill(elPvVol);
         syncPreviewVolIcons();
       });
 
       $("pvMuteBtn").onclick = () => {
-        previewAudio.muted = !previewAudio.muted;
+        elPreviewAudio.muted = !elPreviewAudio.muted;
         syncPreviewVolIcons();
       };
 
-      $("previewPlayBtn").onclick = () => {
+      elPreviewPlayBtn.onclick = () => {
         if (!playingId) {
           const next = getPreviewFallbackSong();
           if (next) togglePlay(next.id, next.path, next.title);
           return;
         }
-        if (previewAudio.paused) {
-          previewAudio.play().catch((err) => {
+        if (elPreviewAudio.paused) {
+          elPreviewAudio.play().catch((err) => {
             log(`Audio play error: ${err.message}`, "err");
           });
         } else {
-          previewAudio.pause();
+          elPreviewAudio.pause();
         }
       };
 
-      previewAudio.onerror = () => {
+      elPreviewAudio.onerror = () => {
         if (!playingId || switchingTrack) return;
         const msg = rootDirHandle
           ? "Could not read MP3 file from linked folder."
@@ -2982,109 +3108,126 @@
         syncSongPlayStates(false);
       };
 
-      previewAudio.addEventListener("loadedmetadata", () => {
-        const dur = Number.isFinite(previewAudio.duration)
-          ? previewAudio.duration
+      elPreviewAudio.addEventListener("loadedmetadata", () => {
+        const dur = Number.isFinite(elPreviewAudio.duration)
+          ? elPreviewAudio.duration
           : 100;
-        pvSeek.max = dur;
-        $("pvDur").textContent = fmtTime(dur);
-        updateSliderFill(pvSeek);
+        elPvSeek.max = dur;
+        elPvDur.textContent = fmtTime(dur);
+        updateSliderFill(elPvSeek);
       });
 
-      previewAudio.addEventListener("timeupdate", () => {
+      elPreviewAudio.addEventListener("timeupdate", () => {
         if (pvSeeking) return;
-        const cur = previewAudio.currentTime || 0;
-        pvSeek.value = cur;
-        $("pvCur").textContent = fmtTime(cur);
-        updateSliderFill(pvSeek);
+        const cur = elPreviewAudio.currentTime || 0;
+        elPvSeek.value = cur;
+        updateSliderFill(elPvSeek);
+        const sec = Math.floor(cur);
+        if (sec !== lastPvCurSec) {
+          lastPvCurSec = sec;
+          elPvCur.textContent = fmtTime(cur);
+        }
       });
 
-      pvSeek.addEventListener("pointerdown", () => (pvSeeking = true));
-      pvSeek.addEventListener("input", () => {
+      elPvSeek.addEventListener("pointerdown", () => (pvSeeking = true), {
+        passive: true,
+      });
+      elPvSeek.addEventListener("input", () => {
         pvSeeking = true;
-        $("pvCur").textContent = fmtTime(parseFloat(pvSeek.value));
-        updateSliderFill(pvSeek);
+        const val = parseFloat(elPvSeek.value);
+        lastPvCurSec = Math.floor(val);
+        elPvCur.textContent = fmtTime(val);
+        updateSliderFill(elPvSeek);
       });
       const commitPvSeek = () => {
         if (!pvSeeking) return;
         pvSeeking = false;
-        const target = parseFloat(pvSeek.value);
-        if (Number.isFinite(target) && previewAudio.src) {
-          previewAudio.currentTime = target;
+        const target = parseFloat(elPvSeek.value);
+        if (Number.isFinite(target) && elPreviewAudio.src) {
+          elPreviewAudio.currentTime = target;
         }
       };
-      pvSeek.addEventListener("pointerup", commitPvSeek);
-      pvSeek.addEventListener("pointercancel", commitPvSeek);
-      pvSeek.addEventListener("change", commitPvSeek);
+      elPvSeek.addEventListener("pointerup", commitPvSeek, { passive: true });
+      elPvSeek.addEventListener("pointercancel", commitPvSeek, {
+        passive: true,
+      });
+      elPvSeek.addEventListener("change", commitPvSeek);
 
-      let switchingTrack = false;
-
-      function syncSongPlayStates(forcePlaying = null) {
-        const isActuallyPlaying =
-          forcePlaying !== null ? forcePlaying : !previewAudio.paused;
-
-        $("songTable")
-          .querySelectorAll("tr[data-song-id]")
-          .forEach((tr) => {
-            const isCurrent = tr.dataset.songId === playingId;
-            const isPlaying = isCurrent && isActuallyPlaying;
-            tr.classList.toggle("is-playing", isCurrent);
-
-            const btn = tr.querySelector(".row-play-btn");
-            if (btn) {
-              btn.classList.toggle("playing", isPlaying);
-              btn.title = isPlaying ? "Pause" : "Play";
-              btn.setAttribute("aria-label", isPlaying ? "Pause" : "Play");
-            }
-          });
+      function setRowPlayingState(tr, isCurrent, isPlaying) {
+        if (!tr) return;
+        tr.classList.toggle("is-playing", isCurrent);
+        const btn = tr.querySelector(".row-play-btn");
+        if (btn) {
+          btn.classList.toggle("playing", isPlaying);
+          btn.title = isPlaying ? "Pause" : "Play";
+          btn.setAttribute("aria-label", isPlaying ? "Pause" : "Play");
+        }
       }
 
-      previewAudio.onplay = () => {
+      // O(1) play state update (touches at most 2 rows)
+      function syncSongPlayStates(forcePlaying = null) {
+        const isActuallyPlaying =
+          forcePlaying !== null ? forcePlaying : !elPreviewAudio.paused;
+        const nextRow = playingId ? rowBySongId.get(playingId) || null : null;
+
+        if (activePlayingRow && activePlayingRow !== nextRow) {
+          setRowPlayingState(activePlayingRow, false, false);
+        }
+        if (nextRow) {
+          setRowPlayingState(nextRow, true, isActuallyPlaying);
+        }
+        activePlayingRow = nextRow;
+      }
+
+      elPreviewAudio.onplay = () => {
         switchingTrack = false;
         syncPreviewPlayBtn();
         syncSongPlayStates(true);
       };
-      previewAudio.onpause = () => {
+      elPreviewAudio.onpause = () => {
         if (switchingTrack) return;
         syncPreviewPlayBtn();
         syncSongPlayStates(false);
       };
-      previewAudio.onended = () => {
+      elPreviewAudio.onended = () => {
         playingId = null;
-        $("previewTitle").textContent = "Idle";
-        $("previewTitle").classList.add("idle");
-        pvSeek.value = 0;
-        $("pvCur").textContent = "0:00";
-        updateSliderFill(pvSeek);
+        lastPvCurSec = -1;
+        elPreviewTitle.textContent = "Idle";
+        elPreviewTitle.classList.add("idle");
+        elPvSeek.value = 0;
+        elPvCur.textContent = "0:00";
+        updateSliderFill(elPvSeek);
         syncPreviewPlayBtn();
         syncSongPlayStates(false);
       };
 
       async function togglePlay(id, path, title) {
-        if (playingId === id && previewAudio.src && !previewAudio.error) {
-          if (previewAudio.paused) {
+        if (playingId === id && elPreviewAudio.src && !elPreviewAudio.error) {
+          if (elPreviewAudio.paused) {
             syncSongPlayStates(true);
-            previewAudio.play().catch((err) => {
+            elPreviewAudio.play().catch((err) => {
               syncSongPlayStates(false);
               log(`Audio play error: ${err.message}`, "err");
             });
           } else {
-            previewAudio.pause();
+            elPreviewAudio.pause();
           }
           return;
         }
 
+        const token = ++playReqToken;
         switchingTrack = true;
-        previewAudio.pause();
+        elPreviewAudio.pause();
         revokePlayingBlob();
         playingId = id;
         selectedTrackId = id;
-        $("previewTitle").textContent = title;
-        $("previewTitle").classList.remove("idle");
-        $("pvCur").textContent = "0:00";
-        $("pvDur").textContent = "0:00";
-        pvSeek.value = 0;
-        updateSliderFill(pvSeek);
+        lastPvCurSec = -1;
+        elPreviewTitle.textContent = title;
+        elPreviewTitle.classList.remove("idle");
+        elPvCur.textContent = "0:00";
+        elPvDur.textContent = "0:00";
+        elPvSeek.value = 0;
+        updateSliderFill(elPvSeek);
         syncPreviewPlayBtn();
         syncSongPlayStates(true);
         applyMarqueeSelection();
@@ -3105,20 +3248,23 @@
             );
             const fh = await dir.getFileHandle(name, { create: false });
             const file = await fh.getFile();
+            if (token !== playReqToken) return;
             const audioBlob = file.type
               ? file
               : new Blob([file], { type: "audio/mpeg" });
             playingBlobUrl = URL.createObjectURL(audioBlob);
             src = playingBlobUrl;
           } catch (err) {
+            if (token !== playReqToken) return;
             log(`Local MP3 read failed: ${err.message}`, "err");
           }
         }
 
-        if (playingId !== id) return;
-        previewAudio.src = src;
-        previewAudio.load();
-        previewAudio.play().catch((err) => {
+        if (token !== playReqToken) return;
+        elPreviewAudio.src = src;
+        elPreviewAudio.load();
+        elPreviewAudio.play().catch((err) => {
+          if (token !== playReqToken) return;
           switchingTrack = false;
           if (err.name !== "AbortError") {
             syncSongPlayStates(false);
@@ -3126,6 +3272,9 @@
           }
         });
       }
+
+      // Clean up audio & blob URLs on page navigation/close
+      window.addEventListener("pagehide", stopPreview);
 
       // === Pending Change Tracking ===
       function getPendingCount() {
@@ -3154,16 +3303,16 @@
 
       function updatePendingUI() {
         const total = getPendingCount();
-        const saveBtn = $("btnSaveAll");
-        saveBtn.textContent = total ? `Save All (${total})` : "Save All";
-        saveBtn.classList.toggle("primary", total > 0);
-        $("btnDiscard").disabled = total === 0;
-        const info = $("pendingInfo");
-        info.textContent = total ? `${total} unsaved change(s)` : "All saved";
-        info.classList.toggle("has-changes", total > 0);
-        if (total > 0 && !$("statusDot").classList.contains("err")) {
-          $("statusDot").classList.remove("ok");
-          $("statusDot").classList.add("dirty");
+        elBtnSaveAll.textContent = total ? `Save All (${total})` : "Save All";
+        elBtnSaveAll.classList.toggle("primary", total > 0);
+        elBtnDiscard.disabled = isBusy() || total === 0;
+        elPendingInfo.textContent = total
+          ? `${total} unsaved change(s)`
+          : "All saved";
+        elPendingInfo.classList.toggle("has-changes", total > 0);
+        if (total > 0 && !elStatusDot.classList.contains("err")) {
+          elStatusDot.classList.remove("ok");
+          elStatusDot.classList.add("dirty");
         }
       }
 
@@ -3179,21 +3328,23 @@
       }
 
       // === Local Disk Helpers (File System Access API — Zero Scripts) ===
-      $("btnLinkRoot").onclick = async () => {
+      elBtnLinkRoot.onclick = async () => {
+        if (isBusy()) return;
         if (!window.showDirectoryPicker) {
           return log("Use Chrome or Edge to link a local/SD folder.", "err");
         }
+        let handle;
         try {
-          rootDirHandle = await window.showDirectoryPicker({
-            mode: "readwrite",
-          });
+          handle = await window.showDirectoryPicker({ mode: "readwrite" });
         } catch {
           return log("Folder link canceled.");
         }
 
+        enterBusy();
         try {
+          rootDirHandle = handle;
           $("rootState").textContent = `${rootDirHandle.name}/`;
-          $("btnLinkRoot").classList.add("linked");
+          elBtnLinkRoot.classList.add("linked");
           const hasDb = await localFileExists(rootDirHandle, "db/index.json");
           if (!hasDb) {
             log(
@@ -3206,6 +3357,8 @@
           }
         } catch (err) {
           log(`Link/load error: ${err.message}`, "err");
+        } finally {
+          exitBusy();
         }
       };
 
@@ -3322,7 +3475,12 @@
         try {
           const headers = pinHdr();
           if (contentType) headers["Content-Type"] = contentType;
-          const res = await fetch(url, { method, headers, body });
+          const res = await fetch(url, {
+            method,
+            headers,
+            body,
+            cache: "no-store",
+          });
           return res.ok;
         } catch {
           return false;
@@ -3412,8 +3570,8 @@
 
       async function scanAndBuildDb() {
         stopPreview();
-        $("btnScanDb").disabled = true;
-        $("btnRefresh").classList.add("spinning");
+        enterBusy();
+        elBtnRefresh.classList.add("spinning");
         log("Scanning songs/ and building all JSON files...");
 
         try {
@@ -3555,12 +3713,14 @@
         } catch (err) {
           log(`Scan error: ${err.message}`, "err");
         } finally {
-          $("btnScanDb").disabled = false;
-          $("btnRefresh").classList.remove("spinning");
+          elBtnRefresh.classList.remove("spinning");
+          exitBusy();
         }
       }
 
-      $("btnScanDb").onclick = scanAndBuildDb;
+      elBtnScanDb.onclick = () => {
+        if (!isBusy()) scanAndBuildDb();
+      };
 
       // === AUTO TOOL 2: Format MP3 Filenames Purely in JS ===
       async function renameApiFile(fid, oldName, newName) {
@@ -3588,7 +3748,8 @@
         );
       }
 
-      $("btnFmtNames").onclick = async () => {
+      elBtnFmtNames.onclick = async () => {
+        if (isBusy()) return;
         const target = $("fmtTarget").value;
         if (!target) return log("No folders available to format.", "err");
 
@@ -3622,7 +3783,6 @@
           return log("Selected folder was not found on disk.", "err");
         }
 
-        // Build exact rename plan first (handles duplicates cleanly)
         const plan = [];
         for (const fid of folderIds) {
           const files = scan.folders[fid] || [];
@@ -3657,8 +3817,7 @@
         if (!okConfirm) return;
 
         stopPreview();
-        $("btnFmtNames").disabled = true;
-        $("btnScanDb").disabled = true;
+        enterBusy();
         let renamedCount = 0;
         let failedCount = 0;
 
@@ -3685,7 +3844,6 @@
                 if (!ok) throw new Error("ESP32 rename failed");
               }
 
-              // Preserve Song ID & playlists by updating savedFolderSongs before rebuild
               const folderMap = savedFolderSongs[fid] || {};
               const oldPathLower = `songs/${fid}/${oldName}`.toLowerCase();
               Object.values(folderMap).forEach((entry) => {
@@ -3724,8 +3882,7 @@
         } catch (err) {
           log(`Format error: ${err.message}`, "err");
         } finally {
-          $("btnFmtNames").disabled = false;
-          $("btnScanDb").disabled = false;
+          exitBusy();
         }
       };
 
@@ -3742,40 +3899,71 @@
       }
 
       async function ensureFoldersLoaded(folderIds) {
-        const toLoad = folderIds.filter(
+        const epoch = loadEpoch;
+        const needed = folderIds.filter(
           (fid) =>
             !loadedFolders.has(fid) &&
             savedIndex.folders.some((f) => f.id === fid),
         );
-        if (!toLoad.length) return;
-        log(`Loading ${toLoad.length} folder(s)...`);
-        await Promise.all(
-          toLoad.map(async (fid) => {
-            try {
-              savedFolderSongs[fid] = await readJsonFromSource(
-                `db/songs/${fid}.json`,
-              );
-            } catch {
-              savedFolderSongs[fid] = {};
-            }
-            if (!dirtyJson.has(`db/songs/${fid}.json`)) {
-              draftFolderSongs[fid] = clone(savedFolderSongs[fid]);
-            }
-            loadedFolders.add(fid);
-          }),
-        );
-        log("Selected folder(s) loaded.", "ok");
+        if (!needed.length) return;
+
+        const fresh = [];
+        const existingPromises = [];
+
+        for (const fid of needed) {
+          if (inFlightFolders.has(fid)) {
+            existingPromises.push(inFlightFolders.get(fid));
+          } else {
+            fresh.push(fid);
+          }
+        }
+
+        if (fresh.length) {
+          log(`Loading ${fresh.length} folder(s)...`);
+          const limit = rootDirHandle ? 4 : 2;
+          await runPool(fresh, limit, async (fid) => {
+            const p = (async () => {
+              let data;
+              try {
+                data = await readJsonFromSource(`db/songs/${fid}.json`);
+              } catch {
+                data = {};
+              }
+              if (epoch !== loadEpoch) return;
+              savedFolderSongs[fid] = data;
+              if (!dirtyJson.has(`db/songs/${fid}.json`)) {
+                draftFolderSongs[fid] = clone(data);
+              }
+              loadedFolders.add(fid);
+            })().finally(() => {
+              inFlightFolders.delete(fid);
+            });
+            inFlightFolders.set(fid, p);
+            await p;
+          });
+        }
+
+        if (existingPromises.length) {
+          await Promise.all(existingPromises);
+        }
+
+        if (epoch === loadEpoch && fresh.length) {
+          log("Selected folder(s) loaded.", "ok");
+        }
       }
 
       async function loadFromRoot(keepSelection = false) {
-        $("btnRefresh").classList.add("spinning");
+        const epoch = ++loadEpoch;
+        elBtnRefresh.classList.add("spinning");
+        enterBusy();
         const prevSelected = new Set(selectedFolders);
-        const prevJsonPath = $("jsonPicker").value;
+        const prevJsonPath = elJsonPicker.value;
 
         try {
           try {
             savedIndex = await readJsonFromSource("db/index.json");
           } catch {
+            if (epoch !== loadEpoch) return;
             savedIndex = EMPTY_INDEX();
             savedFolderSongs = {};
             savedPlaylistData = {};
@@ -3784,6 +3972,7 @@
             draftFolderSongs = {};
             draftPlaylistData = {};
             selectedFolders = new Set();
+            jsonPaneLoadedPath = null;
             clearPending();
             renderAll();
             log(
@@ -3792,11 +3981,11 @@
             return;
           }
 
+          if (epoch !== loadEpoch) return;
           savedFolderSongs = {};
           savedPlaylistData = {};
           loadedFolders = new Set();
 
-          // Keep previously selected folders on refresh; on first load select NONE
           if (keepSelection) {
             selectedFolders = new Set(
               savedIndex.folders
@@ -3807,32 +3996,38 @@
             selectedFolders = new Set();
           }
 
-          // Load lightweight playlists + ONLY currently selected folders
-          await Promise.all([
-            ...[...selectedFolders].map(async (fid) => {
+          const limit = rootDirHandle ? 4 : 2;
+          const tasks = [
+            ...[...selectedFolders].map((fid) => async () => {
+              let data;
               try {
-                savedFolderSongs[fid] = await readJsonFromSource(
-                  `db/songs/${fid}.json`,
-                );
+                data = await readJsonFromSource(`db/songs/${fid}.json`);
               } catch {
-                savedFolderSongs[fid] = {};
+                data = {};
               }
+              if (epoch !== loadEpoch) return;
+              savedFolderSongs[fid] = data;
               loadedFolders.add(fid);
             }),
-            ...savedIndex.playlists.map(async (p) => {
+            ...savedIndex.playlists.map((p) => async () => {
+              let data;
               try {
-                savedPlaylistData[p.id] = await readJsonFromSource(
-                  `db/playlists/${p.id}.json`,
-                );
+                data = await readJsonFromSource(`db/playlists/${p.id}.json`);
               } catch {
-                savedPlaylistData[p.id] = [];
+                data = [];
               }
+              if (epoch !== loadEpoch) return;
+              savedPlaylistData[p.id] = data;
             }),
-          ]);
+          ];
+
+          await runPool(tasks, limit, (fn) => fn());
+          if (epoch !== loadEpoch) return;
 
           draftIndex = clone(savedIndex);
           draftFolderSongs = clone(savedFolderSongs);
           draftPlaylistData = clone(savedPlaylistData);
+          jsonPaneLoadedPath = null;
 
           clearPending();
           renderAll(prevJsonPath);
@@ -3843,12 +4038,14 @@
             "ok",
           );
         } finally {
-          $("btnRefresh").classList.remove("spinning");
+          elBtnRefresh.classList.remove("spinning");
+          exitBusy();
           revealApp();
         }
       }
 
-      $("btnRefresh").onclick = async () => {
+      elBtnRefresh.onclick = async () => {
+        if (isBusy()) return;
         if (getPendingCount() > 0) {
           const ok = await uiConfirm(
             "Reload Library?",
@@ -3895,14 +4092,19 @@
         };
       }
 
-      function linkedPlaylists(songId) {
-        const sid = String(songId);
-        const names = draftIndex.playlists
-          .filter((p) =>
-            (draftPlaylistData[p.id] || []).some((x) => String(x) === sid),
-          )
-          .map((p) => p.name);
-        return names.length ? names.join(", ") : "-";
+      // O(TotalPlaylistEntries) lookup table instead of O(Songs * Playlists * Items)
+      function buildSongPlaylistMap() {
+        const map = new Map();
+        for (const p of draftIndex.playlists) {
+          const ids = draftPlaylistData[p.id];
+          if (!ids || !ids.length) continue;
+          for (let i = 0; i < ids.length; i++) {
+            const sid = String(ids[i]);
+            const prev = map.get(sid);
+            map.set(sid, prev ? `${prev}, ${p.name}` : p.name);
+          }
+        }
+        return map;
       }
 
       // === SVG Icons ===
@@ -3910,20 +4112,15 @@
       const SVG_PLAYLIST = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"></line><line x1="8" y1="12" x2="21" y2="12"></line><line x1="8" y1="18" x2="21" y2="18"></line><line x1="3" y1="6" x2="3.01" y2="6"></line><line x1="3" y1="12" x2="3.01" y2="12"></line><line x1="3" y1="18" x2="3.01" y2="18"></line></svg>`;
       const SVG_EDIT = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg>`;
       const SVG_TRASH = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path></svg>`;
-      const SVG_PLAY = `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"></path></svg>`;
-      const SVG_PAUSE = `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h4v14H6zm8 0h4v14h-4z"></path></svg>`;
       const SVG_DL = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>`;
+      const SVG_ROW_PLAY = `<svg class="ic-play" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"></path></svg><svg class="ic-pause" viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h4v14H6zm8 0h4v14h-4z"></path></svg>`;
 
       // === Render Functions ===
-      let lastVisibleSongCount = 0;
-
       function updatePanelMeta() {
         if (activePane === "songs") {
-          $("panelMeta").textContent =
-            `${lastVisibleSongCount} ${lastVisibleSongCount === 1 ? "song" : "songs"}`;
+          elPanelMeta.textContent = `${lastVisibleSongCount} ${lastVisibleSongCount === 1 ? "song" : "songs"}`;
         } else {
-          const p = $("jsonPicker").value;
-          $("panelMeta").textContent = p || "No file";
+          elPanelMeta.textContent = elJsonPicker.value || "No file";
         }
       }
 
@@ -3939,47 +4136,48 @@
       function renderFmtTargets() {
         const sel = $("fmtTarget");
         const prev = sel.value;
-        sel.innerHTML = "";
+        const frag = document.createDocumentFragment();
 
         const optAll = document.createElement("option");
         optAll.value = "-all";
         optAll.textContent = "All Folders";
-        sel.appendChild(optAll);
+        frag.appendChild(optAll);
 
         savedIndex.folders.forEach((f) => {
           const opt = document.createElement("option");
           opt.value = f.id;
           opt.textContent = `${f.name} (${f.count})`;
-          sel.appendChild(opt);
+          frag.appendChild(opt);
         });
 
+        sel.replaceChildren(frag);
         if (prev && [...sel.options].some((o) => o.value === prev)) {
           sel.value = prev;
         }
       }
 
       function buildEntityRow(
+        id,
         name,
         count,
         tag,
         iconSvg,
-        onRename,
-        onDelete,
-        checkboxOpt = null,
+        withCheckbox = false,
+        checked = false,
       ) {
         const li = document.createElement("li");
         li.className = "entity-item";
+        li.dataset.entityId = id;
 
         const main = document.createElement("div");
         main.className = "entity-main";
 
-        if (checkboxOpt) {
+        if (withCheckbox) {
           const chk = document.createElement("input");
           chk.type = "checkbox";
-          chk.className = "glass-chk";
-          chk.checked = checkboxOpt.checked;
+          chk.className = "glass-chk folder-chk";
+          chk.checked = checked;
           chk.setAttribute("aria-label", `Filter folder ${name}`);
-          chk.onchange = () => checkboxOpt.onChange(chk.checked);
           main.appendChild(chk);
         }
 
@@ -4016,36 +4214,81 @@
         const btnRen = document.createElement("button");
         btnRen.type = "button";
         btnRen.className = "mini-action";
+        btnRen.dataset.action = "rename";
         btnRen.title = "Rename";
         btnRen.setAttribute("aria-label", `Rename ${name}`);
         btnRen.innerHTML = SVG_EDIT;
-        btnRen.onclick = onRename;
 
         const btnDel = document.createElement("button");
         btnDel.type = "button";
         btnDel.className = "mini-action danger";
+        btnDel.dataset.action = "delete";
         btnDel.title = "Delete";
         btnDel.setAttribute("aria-label", `Delete ${name}`);
         btnDel.innerHTML = SVG_TRASH;
-        btnDel.onclick = onDelete;
 
         acts.append(btnRen, btnDel);
         li.append(main, acts);
         return li;
       }
 
+      // Event Delegation for Folders Sidebar
+      elFolderList.addEventListener("change", async (e) => {
+        const chk = e.target.closest(".folder-chk");
+        if (!chk) return;
+        const li = chk.closest("li[data-entity-id]");
+        if (!li) return;
+        const fid = li.dataset.entityId;
+        if (chk.checked) {
+          selectedFolders.add(fid);
+          syncAllFoldersCheckbox();
+          await ensureFoldersLoaded([fid]);
+        } else {
+          selectedFolders.delete(fid);
+          Object.keys(savedFolderSongs[fid] || {}).forEach((id) =>
+            selectedSongs.delete(id),
+          );
+          syncAllFoldersCheckbox();
+        }
+        renderSongs();
+      });
+
+      elFolderList.addEventListener("click", (e) => {
+        const btn = e.target.closest("button[data-action]");
+        if (!btn) return;
+        const li = btn.closest("li[data-entity-id]");
+        if (!li) return;
+        const f = draftIndex.folders.find((x) => x.id === li.dataset.entityId);
+        if (!f) return;
+        if (btn.dataset.action === "rename") renameFolder(f);
+        else if (btn.dataset.action === "delete") deleteFolder(f);
+      });
+
+      // Event Delegation for Playlists Sidebar
+      elPlList.addEventListener("click", (e) => {
+        const btn = e.target.closest("button[data-action]");
+        if (!btn) return;
+        const li = btn.closest("li[data-entity-id]");
+        if (!li) return;
+        const p = draftIndex.playlists.find(
+          (x) => x.id === li.dataset.entityId,
+        );
+        if (!p) return;
+        if (btn.dataset.action === "rename") renamePlaylist(p);
+        else if (btn.dataset.action === "delete") deletePlaylist(p);
+      });
+
       function syncAllFoldersCheckbox() {
-        const chkAll = $("chkAllFolders");
         const ids = draftIndex.folders.map((f) => f.id);
         const allChecked =
           ids.length > 0 && ids.every((id) => selectedFolders.has(id));
         const someChecked = ids.some((id) => selectedFolders.has(id));
-        chkAll.checked = allChecked;
-        chkAll.indeterminate = !allChecked && someChecked;
-        chkAll.disabled = ids.length === 0;
+        elChkAllFolders.checked = allChecked;
+        elChkAllFolders.indeterminate = !allChecked && someChecked;
+        elChkAllFolders.disabled = ids.length === 0;
       }
 
-      $("chkAllFolders").onchange = async (e) => {
+      elChkAllFolders.onchange = async (e) => {
         if (e.target.checked) {
           const allIds = draftIndex.folders.map((f) => f.id);
           selectedFolders = new Set(allIds);
@@ -4060,71 +4303,48 @@
       };
 
       function renderFolders() {
-        const ul = $("folderList");
-        ul.innerHTML = "";
         $("folderTotal").textContent = String(draftIndex.folders.length);
         syncAllFoldersCheckbox();
         if (!draftIndex.folders.length) {
           const li = document.createElement("li");
           li.className = "empty-hint";
           li.textContent = "No folders yet";
-          ul.appendChild(li);
+          elFolderList.replaceChildren(li);
           return;
         }
+        const frag = document.createDocumentFragment();
         draftIndex.folders.forEach((f) => {
-          ul.appendChild(
+          frag.appendChild(
             buildEntityRow(
+              f.id,
               f.name,
               f.count,
               f._tag,
               SVG_FOLDER,
-              () => renameFolder(f),
-              () => deleteFolder(f),
-              {
-                checked: selectedFolders.has(f.id),
-                onChange: async (isChecked) => {
-                  if (isChecked) {
-                    selectedFolders.add(f.id);
-                    syncAllFoldersCheckbox();
-                    await ensureFoldersLoaded([f.id]);
-                  } else {
-                    selectedFolders.delete(f.id);
-                    Object.keys(savedFolderSongs[f.id] || {}).forEach((id) =>
-                      selectedSongs.delete(id),
-                    );
-                    syncAllFoldersCheckbox();
-                  }
-                  renderSongs();
-                },
-              },
+              true,
+              selectedFolders.has(f.id),
             ),
           );
         });
+        elFolderList.replaceChildren(frag);
       }
 
       function renderPlaylists() {
-        const ul = $("plList");
-        ul.innerHTML = "";
         $("plTotal").textContent = String(draftIndex.playlists.length);
         if (!draftIndex.playlists.length) {
           const li = document.createElement("li");
           li.className = "empty-hint";
           li.textContent = "No playlists yet";
-          ul.appendChild(li);
+          elPlList.replaceChildren(li);
           return;
         }
+        const frag = document.createDocumentFragment();
         draftIndex.playlists.forEach((p) => {
-          ul.appendChild(
-            buildEntityRow(
-              p.name,
-              p.count,
-              p._tag,
-              SVG_PLAYLIST,
-              () => renamePlaylist(p),
-              () => deletePlaylist(p),
-            ),
+          frag.appendChild(
+            buildEntityRow(p.id, p.name, p.count, p._tag, SVG_PLAYLIST, false),
           );
         });
+        elPlList.replaceChildren(frag);
       }
 
       function buildFilterChip(labelText, checked, indeterminate, onChange) {
@@ -4146,51 +4366,58 @@
       }
 
       function applyMarqueeSelection() {
-        const tb = $("songTable");
-        tb.querySelectorAll("tr.is-selected").forEach((r) =>
-          r.classList.remove("is-selected"),
-        );
-        tb.querySelectorAll(".pl-marquee.is-scrolling").forEach((el) => {
-          el.classList.remove("is-scrolling");
-          el.style.removeProperty("--scroll-dist");
-          el.style.removeProperty("--scroll-dur");
-        });
+        cancelAnimationFrame(marqueeRafId);
+
+        if (activeSelectedRow) {
+          activeSelectedRow.classList.remove("is-selected");
+          activeSelectedRow = null;
+        }
+        if (activeMarqueeEl) {
+          activeMarqueeEl.classList.remove("is-scrolling");
+          activeMarqueeEl.style.removeProperty("--scroll-dist");
+          activeMarqueeEl.style.removeProperty("--scroll-dur");
+          activeMarqueeEl = null;
+        }
 
         if (!selectedTrackId) return;
-        const row = tb.querySelector(`tr[data-song-id="${selectedTrackId}"]`);
+        const row = rowBySongId.get(selectedTrackId);
         if (!row) return;
         row.classList.add("is-selected");
+        activeSelectedRow = row;
 
         const wrap = row.querySelector(".pl-marquee");
         const txt = row.querySelector(".pl-marquee-text");
         if (!wrap || !txt) return;
 
-        // Measure once on click — pure CSS handles the scrolling
-        const overflow = txt.scrollWidth - wrap.clientWidth;
-        if (overflow > 2) {
-          const dur = Math.max(3.5, overflow / 32).toFixed(2);
-          wrap.style.setProperty("--scroll-dist", `-${overflow}px`);
-          wrap.style.setProperty("--scroll-dur", `${dur}s`);
-          wrap.classList.add("is-scrolling");
-        }
+        // Defer layout read to rAF to avoid forced synchronous reflow
+        marqueeRafId = requestAnimationFrame(() => {
+          if (activeSelectedRow !== row) return;
+          const overflow = txt.scrollWidth - wrap.clientWidth;
+          if (overflow > 2) {
+            const dur = Math.max(3.5, overflow / 32).toFixed(2);
+            wrap.style.setProperty("--scroll-dist", `-${overflow}px`);
+            wrap.style.setProperty("--scroll-dur", `${dur}s`);
+            wrap.classList.add("is-scrolling");
+            activeMarqueeEl = wrap;
+          }
+        });
       }
 
       function syncBulkUI() {
-        const visibleIds = visibleSongEntries.map((s) => s.id);
-        const chkAll = $("chkAllSongs");
-        const checkedVisible = visibleIds.filter((id) =>
-          selectedSongs.has(id),
-        ).length;
+        const visibleCount = visibleSongEntries.length;
+        let checkedVisible = 0;
+        for (let i = 0; i < visibleCount; i++) {
+          if (selectedSongs.has(visibleSongEntries[i].id)) checkedVisible++;
+        }
 
-        chkAll.disabled = visibleIds.length === 0;
-        chkAll.checked =
-          visibleIds.length > 0 && checkedVisible === visibleIds.length;
-        chkAll.indeterminate =
-          checkedVisible > 0 && checkedVisible < visibleIds.length;
+        elChkAllSongs.disabled = visibleCount === 0;
+        elChkAllSongs.checked =
+          visibleCount > 0 && checkedVisible === visibleCount;
+        elChkAllSongs.indeterminate =
+          checkedVisible > 0 && checkedVisible < visibleCount;
 
-        const bar = $("bulkBar");
-        bar.hidden = selectedSongs.size === 0 || activePane !== "songs";
-        $("bulkCount").textContent = `${selectedSongs.size} selected`;
+        elBulkBar.hidden = selectedSongs.size === 0 || activePane !== "songs";
+        elBulkCount.textContent = `${selectedSongs.size} selected`;
       }
 
       async function downloadSongFile(path) {
@@ -4207,7 +4434,7 @@
           document.body.appendChild(a);
           a.click();
           a.remove();
-          setTimeout(() => URL.revokeObjectURL(blobUrl), 3000);
+          setTimeout(() => URL.revokeObjectURL(blobUrl), 10000);
         } else {
           const a = document.createElement("a");
           a.href = enc(path);
@@ -4218,13 +4445,13 @@
         }
       }
 
-      $("chkAllSongs").onchange = (e) => {
+      elChkAllSongs.onchange = (e) => {
         const check = e.target.checked;
         visibleSongEntries.forEach(({ id }) => {
           if (check) selectedSongs.add(id);
           else selectedSongs.delete(id);
         });
-        $("songTable")
+        elSongTable
           .querySelectorAll(".song-chk")
           .forEach((c) => (c.checked = check));
         syncBulkUI();
@@ -4232,7 +4459,7 @@
 
       $("btnBulkClear").onclick = () => {
         selectedSongs.clear();
-        $("songTable")
+        elSongTable
           .querySelectorAll(".song-chk")
           .forEach((c) => (c.checked = false));
         syncBulkUI();
@@ -4247,20 +4474,21 @@
         if (!targets.length)
           return log("No downloadable songs selected.", "err");
 
-        $("btnBulkDownload").disabled = true;
+        const btn = $("btnBulkDownload");
+        btn.disabled = true;
         try {
           for (let i = 0; i < targets.length; i++) {
             log(`Downloading ${i + 1}/${targets.length}: ${targets[i].title}`);
             await downloadSongFile(targets[i].path);
             if (i < targets.length - 1) {
-              await new Promise((r) => setTimeout(r, 350)); // prevents browser throttle
+              await new Promise((r) => setTimeout(r, 350));
             }
           }
           log(`Started download for ${targets.length} song(s).`, "ok");
         } catch (err) {
           log(`Bulk download error: ${err.message}`, "err");
         } finally {
-          $("btnBulkDownload").disabled = false;
+          btn.disabled = false;
         }
       };
 
@@ -4314,42 +4542,111 @@
         );
       };
 
+      // Event Delegation for Songs Table (2 listeners total instead of 6*N)
+      elSongTable.addEventListener("change", (e) => {
+        const chk = e.target.closest(".song-chk");
+        if (!chk) return;
+        const tr = chk.closest("tr[data-song-id]");
+        if (!tr) return;
+        const id = tr.dataset.songId;
+        if (chk.checked) selectedSongs.add(id);
+        else selectedSongs.delete(id);
+        syncBulkUI();
+      });
+
+      elSongTable.addEventListener("click", (e) => {
+        const tr = e.target.closest("tr[data-song-id]");
+        if (!tr) return;
+        const entry = visibleSongMap.get(tr.dataset.songId);
+        if (!entry) return;
+
+        const playBtn = e.target.closest(".row-play-btn");
+        if (playBtn) {
+          togglePlay(entry.id, entry.path, entry.title);
+          return;
+        }
+
+        const dlLink = e.target.closest(".row-dl-btn");
+        if (dlLink) {
+          if (rootDirHandle) {
+            e.preventDefault();
+            downloadSongFile(entry.path).catch((err) =>
+              log(`Download failed: ${err.message}`, "err"),
+            );
+          }
+          return;
+        }
+
+        const editBtn = e.target.closest(".row-edit-btn");
+        if (editBtn) {
+          renameSong(entry.fid, entry.id, entry.title);
+          return;
+        }
+
+        const delBtn = e.target.closest(".row-del-btn");
+        if (delBtn) {
+          deleteSong(entry.fid, entry.id, entry.path, entry.title);
+          return;
+        }
+
+        if (e.target.closest("button, a, input, label")) return;
+        selectedTrackId = selectedTrackId === entry.id ? null : entry.id;
+        applyMarqueeSelection();
+      });
+
       function renderSongs() {
-        const tb = $("songTable");
-        tb.innerHTML = "";
         visibleSongEntries = [];
+        visibleSongMap.clear();
+        rowBySongId.clear();
+        activePlayingRow = null;
+        activeSelectedRow = null;
+        activeMarqueeEl = null;
+
         const frag = document.createDocumentFragment();
-        const tokens = searchQuery ? searchQuery.split(/\s+/) : [];
+        const tokens = searchQuery ? searchQuery.split(/\s+/) : null;
+        const plMap = buildSongPlaylistMap();
+        const isPaused = elPreviewAudio.paused;
         let count = 0;
 
         savedIndex.folders.forEach((f) => {
           if (!selectedFolders.has(f.id)) return;
           const map = savedFolderSongs[f.id] || {};
-          Object.entries(map).forEach(([id, [path, title, artist, folder]]) => {
-            const plText = linkedPlaylists(id);
-            if (tokens.length) {
+          for (const [id, [path, title, artist, folder]] of Object.entries(
+            map,
+          )) {
+            const plText = plMap.get(id) || "-";
+            if (tokens) {
               const hay =
                 `${id} ${title} ${artist || ""} ${folder} ${plText}`.toLowerCase();
-              if (!tokens.every((t) => hay.includes(t))) return;
+              let match = true;
+              for (let i = 0; i < tokens.length; i++) {
+                if (!hay.includes(tokens[i])) {
+                  match = false;
+                  break;
+                }
+              }
+              if (!match) continue;
             }
 
             count++;
-            visibleSongEntries.push({ fid: f.id, id, path, title });
-            const isPlaying = playingId === id && !previewAudio.paused;
+            const entry = { fid: f.id, id, path, title };
+            visibleSongEntries.push(entry);
+            visibleSongMap.set(id, entry);
+
+            const isCurrent = playingId === id;
+            const isPlaying = isCurrent && !isPaused;
             const pendingNote = pendingSongTags[id] || "";
 
             const tr = document.createElement("tr");
             tr.dataset.songId = id;
-            if (playingId === id) tr.classList.add("is-playing");
-            if (pendingNote === "Pending Delete")
+            if (isCurrent) {
+              tr.classList.add("is-playing");
+              activePlayingRow = tr;
+            }
+            if (pendingNote === "Pending Delete") {
               tr.classList.add("pending-del");
-
-            // Clicking the row selects the track & triggers smooth playlist marquee
-            tr.onclick = (e) => {
-              if (e.target.closest("button, a, input, label")) return;
-              selectedTrackId = selectedTrackId === id ? null : id;
-              applyMarqueeSelection();
-            };
+            }
+            rowBySongId.set(id, tr);
 
             // Col 1: Select Checkbox
             const tdChk = document.createElement("td");
@@ -4358,11 +4655,6 @@
             chk.className = "glass-chk song-chk";
             chk.checked = selectedSongs.has(id);
             chk.setAttribute("aria-label", `Select ${title}`);
-            chk.onchange = () => {
-              if (chk.checked) selectedSongs.add(id);
-              else selectedSongs.delete(id);
-              syncBulkUI();
-            };
             tdChk.appendChild(chk);
 
             // Col 2: ID
@@ -4399,7 +4691,7 @@
             fBadge.title = folder;
             tdFolder.appendChild(fBadge);
 
-            // Col 5: Playlists (Ellipsis by default, smooth L-R scroll when row selected)
+            // Col 5: Playlists
             const tdPl = document.createElement("td");
             tdPl.className = "pl-cell";
             tdPl.title = plText;
@@ -4418,51 +4710,41 @@
 
             const btnPlay = document.createElement("button");
             btnPlay.type = "button";
-            btnPlay.className = "mini-action row-play-btn";
-            if (isPlaying) btnPlay.classList.add("playing");
+            btnPlay.className = isPlaying
+              ? "mini-action row-play-btn playing"
+              : "mini-action row-play-btn";
             btnPlay.title = isPlaying ? "Pause" : "Play";
             btnPlay.setAttribute("aria-label", isPlaying ? "Pause" : "Play");
-            btnPlay.innerHTML = `<svg class="ic-play" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"></path></svg><svg class="ic-pause" viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h4v14H6zm8 0h4v14h-4z"></path></svg>`;
-            btnPlay.onclick = () => togglePlay(id, path, title);
+            btnPlay.innerHTML = SVG_ROW_PLAY;
 
             const lnkDl = document.createElement("a");
             lnkDl.href = enc(path);
             lnkDl.download = path.split("/").pop() || "";
-            lnkDl.className = "mini-action";
+            lnkDl.className = "mini-action row-dl-btn";
             lnkDl.title = "Download";
             lnkDl.setAttribute("aria-label", `Download ${title}`);
             lnkDl.innerHTML = SVG_DL;
-            if (rootDirHandle) {
-              lnkDl.onclick = async (e) => {
-                e.preventDefault();
-                try {
-                  await downloadSongFile(path);
-                } catch {}
-              };
-            }
 
             const btnRen = document.createElement("button");
             btnRen.type = "button";
-            btnRen.className = "mini-action";
+            btnRen.className = "mini-action row-edit-btn";
             btnRen.title = "Edit Title & Playlists";
             btnRen.setAttribute("aria-label", `Edit ${title}`);
             btnRen.innerHTML = SVG_EDIT;
-            btnRen.onclick = () => renameSong(f.id, id, title);
 
             const btnDel = document.createElement("button");
             btnDel.type = "button";
-            btnDel.className = "mini-action danger";
+            btnDel.className = "mini-action danger row-del-btn";
             btnDel.title = "Delete";
             btnDel.setAttribute("aria-label", `Delete ${title}`);
             btnDel.innerHTML = SVG_TRASH;
-            btnDel.onclick = () => deleteSong(f.id, id, path, title);
 
             actWrap.append(btnPlay, lnkDl, btnRen, btnDel);
             tdAct.appendChild(actWrap);
 
             tr.append(tdChk, tdId, tdTitle, tdFolder, tdPl, tdAct);
             frag.appendChild(tr);
-          });
+          }
         });
 
         lastVisibleSongCount = count;
@@ -4471,7 +4753,7 @@
         if (!count) {
           const tr = document.createElement("tr");
           const td = document.createElement("td");
-          td.colSpan = 6; // updated from 5 to 6
+          td.colSpan = 6;
           td.className = "table-empty-cell";
           td.textContent = !selectedFolders.size
             ? "Select a folder on the left to load its songs"
@@ -4479,13 +4761,13 @@
               ? "No matching songs found"
               : "No songs in selected folder(s)";
           tr.appendChild(td);
-          tb.appendChild(tr);
+          elSongTable.replaceChildren(tr);
           syncBulkUI();
           syncPreviewPlayBtn();
           return;
         }
 
-        tb.appendChild(frag);
+        elSongTable.replaceChildren(frag);
         syncBulkUI();
         applyMarqueeSelection();
         syncPreviewPlayBtn();
@@ -4493,7 +4775,7 @@
 
       function renderJsonFilters() {
         const box = $("jsonFilters");
-        box.innerHTML = "";
+        const frag = document.createDocumentFragment();
 
         const types = [
           { id: "songs", label: "Songs" },
@@ -4502,7 +4784,7 @@
         const allChecked = types.every((t) => selectedJsonTypes.has(t.id));
         const someChecked = types.some((t) => selectedJsonTypes.has(t.id));
 
-        box.appendChild(
+        frag.appendChild(
           buildFilterChip(
             "All",
             allChecked,
@@ -4518,7 +4800,7 @@
         );
 
         types.forEach((t) => {
-          box.appendChild(
+          frag.appendChild(
             buildFilterChip(
               t.label,
               selectedJsonTypes.has(t.id),
@@ -4532,11 +4814,12 @@
             ),
           );
         });
+
+        box.replaceChildren(frag);
       }
 
       function renderJsonPicker(keepPath = null) {
-        const picker = $("jsonPicker");
-        const prev = keepPath || picker.value;
+        const prev = keepPath || elJsonPicker.value;
         const files = [];
         if (selectedJsonTypes.has("songs")) {
           files.push(...savedIndex.folders.map((f) => `db/songs/${f.id}.json`));
@@ -4547,16 +4830,23 @@
           );
         }
 
-        picker.innerHTML = "";
+        const frag = document.createDocumentFragment();
         files.forEach((f) => {
           const opt = document.createElement("option");
           opt.value = f;
           opt.textContent = f;
-          picker.appendChild(opt);
+          frag.appendChild(opt);
         });
 
-        if (files.includes(prev)) picker.value = prev;
-        showJsonFromSaved();
+        elJsonPicker.replaceChildren(frag);
+        if (files.includes(prev)) elJsonPicker.value = prev;
+
+        // Only load & highlight JSON when the JSON pane is actually visible
+        if (activePane === "json") {
+          showJsonFromSaved();
+        } else {
+          jsonPaneLoadedPath = null;
+        }
       }
 
       function escHtml(s) {
@@ -4566,24 +4856,31 @@
           .replace(/>/g, "&gt;");
       }
 
+      const JSON_TOKEN_RE =
+        /("(?:\\u[a-fA-F0-9]{4}|\\[^u]|[^\\"])*"(\s*:)?|\b(?:true|false|null)\b|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|[{}\[\]]|[:,])/g;
+
       function renderJsonHighlight() {
-        const raw = $("jsonEditor").value;
-        const pre = $("jsonHighlight");
+        hlRafId = 0;
+        const raw = elJsonEditor.value;
         if (!raw) {
-          pre.innerHTML = "";
+          elJsonHighlight.textContent = "";
           return;
         }
-        const safe = escHtml(raw);
-        const tokenRe =
-          /("(?:\\u[a-fA-F0-9]{4}|\\[^u]|[^\\"])*"(\s*:)?|\b(?:true|false|null)\b|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|[{}\[\]]|[:,])/g;
 
-        const html = safe.replace(tokenRe, (match, _g1, isKey) => {
+        // Prevent DOM freeze on massive JSON files (> 120 KB)
+        if (raw.length > MAX_HIGHLIGHT_CHARS) {
+          elJsonHighlight.textContent = raw.endsWith("\n") ? raw + " " : raw;
+          elJsonHighlight.scrollTop = elJsonEditor.scrollTop;
+          elJsonHighlight.scrollLeft = elJsonEditor.scrollLeft;
+          return;
+        }
+
+        const safe = escHtml(raw);
+        const html = safe.replace(JSON_TOKEN_RE, (match, _g1, isKey) => {
           if (match.startsWith('"')) {
             if (isKey) {
               const colonIdx = match.lastIndexOf(":");
-              const keyPart = match.slice(0, colonIdx);
-              const colonPart = match.slice(colonIdx);
-              return `<span class="jk">${keyPart}</span><span class="jc">${colonPart}</span>`;
+              return `<span class="jk">${match.slice(0, colonIdx)}</span><span class="jc">${match.slice(colonIdx)}</span>`;
             }
             if (/^"(?:songs|db)\//.test(match)) {
               return `<span class="jp">${match}</span>`;
@@ -4593,7 +4890,12 @@
           if (match === "true" || match === "false" || match === "null") {
             return `<span class="jb">${match}</span>`;
           }
-          if (/^[{}\[\]]$/.test(match)) {
+          if (
+            match === "{" ||
+            match === "}" ||
+            match === "[" ||
+            match === "]"
+          ) {
             return `<span class="jr">${match}</span>`;
           }
           if (match === ":" || match === ",") {
@@ -4602,40 +4904,58 @@
           return `<span class="jn">${match}</span>`;
         });
 
-        // Trailing newline ensures last blank line aligns cleanly on scroll
-        pre.innerHTML = raw.endsWith("\n") ? html + " " : html;
-        pre.scrollTop = $("jsonEditor").scrollTop;
-        pre.scrollLeft = $("jsonEditor").scrollLeft;
+        elJsonHighlight.innerHTML = raw.endsWith("\n") ? html + " " : html;
+        elJsonHighlight.scrollTop = elJsonEditor.scrollTop;
+        elJsonHighlight.scrollLeft = elJsonEditor.scrollLeft;
+      }
+
+      function scheduleJsonHighlight() {
+        if (!hlRafId) {
+          hlRafId = requestAnimationFrame(renderJsonHighlight);
+        }
       }
 
       function setJsonEditorValue(text) {
-        $("jsonEditor").value = text;
+        cancelAnimationFrame(hlRafId);
+        hlRafId = 0;
+        clearTimeout(jsonValTimer);
+        elJsonEditor.value = text;
         renderJsonHighlight();
       }
 
       function validateJsonBadge() {
-        const badge = $("jsonValidBadge");
-        const p = $("jsonPicker").value;
+        clearTimeout(jsonValTimer);
+        const p = elJsonPicker.value;
         if (!p) {
-          badge.hidden = true;
+          elJsonValidBadge.hidden = true;
           return;
         }
-        badge.hidden = false;
+        elJsonValidBadge.hidden = false;
         try {
-          JSON.parse($("jsonEditor").value);
-          badge.textContent = jsonEditorDirty ? "Valid (Modified)" : "Valid";
-          badge.className = jsonEditorDirty ? "tag-pill" : "tag-pill ok";
+          JSON.parse(elJsonEditor.value);
+          elJsonValidBadge.textContent = jsonEditorDirty
+            ? "Valid (Modified)"
+            : "Valid";
+          elJsonValidBadge.className = jsonEditorDirty
+            ? "tag-pill"
+            : "tag-pill ok";
         } catch {
-          badge.textContent = "Syntax Error";
-          badge.className = "tag-pill danger";
+          elJsonValidBadge.textContent = "Syntax Error";
+          elJsonValidBadge.className = "tag-pill danger";
         }
       }
 
+      function scheduleJsonValidation() {
+        clearTimeout(jsonValTimer);
+        jsonValTimer = setTimeout(validateJsonBadge, 180);
+      }
+
       async function showJsonFromSaved() {
-        const p = $("jsonPicker").value;
+        const p = elJsonPicker.value;
         jsonEditorDirty = false;
-        $("jsonFileHint").textContent = p || "No file selected";
+        elJsonFileHint.textContent = p || "No file selected";
         if (!p) {
+          jsonPaneLoadedPath = "";
           setJsonEditorValue("");
           validateJsonBadge();
           updatePendingUI();
@@ -4645,16 +4965,18 @@
         if (p.startsWith("db/songs/")) {
           const fid = p.slice(9, -5);
           await ensureFoldersLoaded([fid]);
-          if ($("jsonPicker").value !== p) return;
+          if (elJsonPicker.value !== p) return;
           const data = dirtyJson.has(p)
             ? draftFolderSongs[fid]
             : savedFolderSongs[fid];
+          jsonPaneLoadedPath = p;
           setJsonEditorValue(JSON.stringify(data || {}, null, 2));
         } else if (p.startsWith("db/playlists/")) {
           const pid = p.slice(13, -5);
           const data = dirtyJson.has(p)
             ? draftPlaylistData[pid]
             : savedPlaylistData[pid];
+          jsonPaneLoadedPath = p;
           setJsonEditorValue(JSON.stringify(data || [], null, 2));
         }
         validateJsonBadge();
@@ -4700,7 +5022,7 @@
         );
         if (!newName || !newName.trim()) return;
 
-        const oldId = f.id; // Moved ABOVE ensureFoldersLoaded
+        const oldId = f.id;
         const newId = slug(newName);
         if (!newId) return;
         if (newId !== oldId && draftIndex.folders.some((x) => x.id === newId)) {
@@ -4886,7 +5208,6 @@
         let titleChanged = false;
         let plChanged = false;
 
-        // 1. Apply Title Change
         const nextTitle = result.title.trim();
         if (nextTitle && nextTitle !== currentTitle) {
           draftFolderSongs[fid][songId][1] = nextTitle;
@@ -4894,7 +5215,6 @@
           titleChanged = true;
         }
 
-        // 2. Apply Playlist Link / Unlink Checkboxes
         const sid = String(songId);
         const storedId = Number.isNaN(Number(songId)) ? songId : Number(songId);
         draftIndex.playlists.forEach((p) => {
@@ -4966,39 +5286,46 @@
       }
 
       // === JSON Editor Actions ===
-      $("jsonPicker").onchange = showJsonFromSaved;
-      $("jsonEditor").oninput = () => {
+      elJsonPicker.onchange = showJsonFromSaved;
+      elJsonEditor.oninput = () => {
         jsonEditorDirty = true;
-        renderJsonHighlight();
-        validateJsonBadge();
+        scheduleJsonHighlight();
+        scheduleJsonValidation();
         updatePendingUI();
       };
 
-      $("jsonEditor").addEventListener("scroll", () => {
-        $("jsonHighlight").scrollTop = $("jsonEditor").scrollTop;
-        $("jsonHighlight").scrollLeft = $("jsonEditor").scrollLeft;
-      });
+      elJsonEditor.addEventListener(
+        "scroll",
+        () => {
+          elJsonHighlight.scrollTop = elJsonEditor.scrollTop;
+          elJsonHighlight.scrollLeft = elJsonEditor.scrollLeft;
+        },
+        { passive: true },
+      );
 
       // Tab inserts 2 spaces inside JSON editor
-      $("jsonEditor").addEventListener("keydown", (e) => {
+      elJsonEditor.addEventListener("keydown", (e) => {
         if (e.key !== "Tab") return;
         e.preventDefault();
-        const el = e.target;
-        const start = el.selectionStart;
-        const end = el.selectionEnd;
-        el.value = el.value.slice(0, start) + "  " + el.value.slice(end);
-        el.selectionStart = el.selectionEnd = start + 2;
+        const start = elJsonEditor.selectionStart;
+        const end = elJsonEditor.selectionEnd;
+        elJsonEditor.value =
+          elJsonEditor.value.slice(0, start) +
+          "  " +
+          elJsonEditor.value.slice(end);
+        elJsonEditor.selectionStart = elJsonEditor.selectionEnd = start + 2;
         jsonEditorDirty = true;
-        renderJsonHighlight();
-        validateJsonBadge();
+        scheduleJsonHighlight();
+        scheduleJsonValidation();
         updatePendingUI();
       });
 
       $("btnLoad").onclick = async () => {
-        const p = $("jsonPicker").value;
+        const p = elJsonPicker.value;
         if (!p) return;
         try {
           const parsed = await readJsonFromSource(p);
+          jsonPaneLoadedPath = p;
           setJsonEditorValue(JSON.stringify(parsed, null, 2));
           jsonEditorDirty = false;
           validateJsonBadge();
@@ -5010,9 +5337,9 @@
       };
 
       $("btnPrettyJson").onclick = () => {
-        if (!$("jsonPicker").value) return;
+        if (!elJsonPicker.value) return;
         try {
-          const parsed = JSON.parse($("jsonEditor").value);
+          const parsed = JSON.parse(elJsonEditor.value);
           setJsonEditorValue(JSON.stringify(parsed, null, 2));
           validateJsonBadge();
         } catch (e) {
@@ -5021,11 +5348,11 @@
       };
 
       function applyJsonEditor() {
-        const p = $("jsonPicker").value;
+        const p = elJsonPicker.value;
         if (!p || !jsonEditorDirty) return true;
         let parsed;
         try {
-          parsed = JSON.parse($("jsonEditor").value);
+          parsed = JSON.parse(elJsonEditor.value);
         } catch (e) {
           log(`Invalid JSON in ${p}: ${e.message}`, "err");
           return false;
@@ -5049,10 +5376,12 @@
         }
       };
 
-      $("btnDiscard").onclick = () => {
+      elBtnDiscard.onclick = () => {
+        if (isBusy()) return;
         draftIndex = clone(savedIndex);
         draftFolderSongs = clone(savedFolderSongs);
         draftPlaylistData = clone(savedPlaylistData);
+        jsonPaneLoadedPath = null;
         clearPending();
         renderAll();
         log("Discarded unsaved changes.", "ok");
@@ -5067,7 +5396,8 @@
         return null;
       }
 
-      $("btnSaveAll").onclick = async () => {
+      elBtnSaveAll.onclick = async () => {
+        if (isBusy()) return;
         if (!applyJsonEditor()) return;
         if (
           !fsOps.length &&
@@ -5079,10 +5409,8 @@
         }
 
         stopPreview();
-
         const finalIndex = cleanIndexForSave();
-        $("btnSaveAll").disabled = true;
-        $("btnDiscard").disabled = true;
+        enterBusy();
         log("Saving changes to root...");
 
         try {
@@ -5174,7 +5502,7 @@
         } catch (err) {
           log(`Save error: ${err.message}`, "err");
         } finally {
-          $("btnSaveAll").disabled = false;
+          exitBusy();
           updatePendingUI();
         }
       };

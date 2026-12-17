@@ -384,12 +384,12 @@
         padding: 0 11px;
         border-radius: 11px;
         border: 1px solid var(--glass-border);
-        background: rgba(255, 255, 255, 0.08);
+        background-color: rgba(255, 255, 255, 0.08);
         color: var(--text-primary);
         font-size: 0.82rem;
         min-width: 0;
         transition:
-          background 0.16s,
+          background-color 0.16s,
           border-color 0.16s;
       }
 
@@ -399,13 +399,13 @@
 
       .glass-input:focus,
       .glass-select:focus {
-        background: rgba(255, 255, 255, 0.13);
+        background-color: rgba(255, 255, 255, 0.13);
         border-color: var(--glass-border-strong);
       }
 
       .glass-select {
         cursor: pointer;
-        padding-right: 26px;
+        padding-right: 28px;
         appearance: none;
         -webkit-appearance: none;
         background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23e2e8f0' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
@@ -538,6 +538,44 @@
         display: flex;
         flex-direction: column;
         gap: 8px;
+      }
+
+      .tool-card {
+        padding: 10px 11px;
+        border-radius: var(--radius-md);
+        background: rgba(255, 255, 255, 0.045);
+        border: 1px solid rgba(255, 255, 255, 0.09);
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+      }
+
+      .tool-card-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+
+      .tool-card-title {
+        font-size: 0.78rem;
+        font-weight: 600;
+        color: var(--text-primary);
+      }
+
+      .tool-card-desc {
+        font-size: 0.72rem;
+        line-height: 1.4;
+        color: var(--text-muted);
+      }
+
+      .tool-card-desc code {
+        font-family:
+          ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 0.69rem;
+        padding: 1px 5px;
+        border-radius: 5px;
+        background: rgba(255, 255, 255, 0.08);
+        color: var(--text-secondary);
       }
 
       .tool-row {
@@ -696,6 +734,48 @@
       .mini-action svg {
         width: 15px;
         height: 15px;
+      }
+
+      .row-play-btn {
+        position: relative;
+        transition:
+          background 0.2s ease,
+          color 0.2s ease,
+          transform 0.14s ease,
+          box-shadow 0.2s ease;
+      }
+
+      .row-play-btn svg {
+        position: absolute;
+        inset: 0;
+        margin: auto;
+        transition:
+          opacity 0.18s ease,
+          transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+      }
+
+      .row-play-btn .ic-play {
+        opacity: 1;
+        transform: scale(1);
+      }
+
+      .row-play-btn .ic-pause {
+        opacity: 0;
+        transform: scale(0.65);
+      }
+
+      .row-play-btn.playing .ic-play {
+        opacity: 0;
+        transform: scale(0.65);
+      }
+
+      .row-play-btn.playing .ic-pause {
+        opacity: 1;
+        transform: scale(1);
+      }
+
+      .row-play-btn.playing {
+        box-shadow: 0 0 12px rgba(255, 255, 255, 0.32);
       }
 
       .empty-hint {
@@ -982,14 +1062,14 @@
         min-width: 0;
         display: flex;
         flex-direction: column;
-        gap: 6px;
+        gap: 10px;
       }
 
       .preview-top {
         display: flex;
         align-items: center;
         justify-content: space-between;
-        gap: 12px;
+        gap: 14px;
       }
 
       #previewTitle {
@@ -1145,37 +1225,6 @@
         text-align: right;
       }
 
-      /* Column 1: Checkbox */
-      .songs-table thead th:first-child {
-        border-radius: 12px 0 0 12px;
-        border-left: 1px solid var(--glass-border);
-        width: 42px;
-        text-align: center;
-      }
-
-      /* Column 2: ID */
-      .songs-table thead th:nth-child(2) {
-        width: 62px;
-      }
-
-      /* Column 4: Folder */
-      .songs-table thead th:nth-child(4) {
-        width: 144px;
-      }
-
-      /* Column 5: Playlists */
-      .songs-table thead th:nth-child(5) {
-        width: 190px;
-      }
-
-      /* Column 6: Actions */
-      .songs-table thead th:last-child {
-        border-radius: 0 12px 12px 0;
-        border-right: 1px solid var(--glass-border);
-        width: 142px;
-        text-align: right;
-      }
-
       .songs-table tbody tr {
         background: rgba(255, 255, 255, 0.035);
         transition: background 0.12s ease;
@@ -1315,28 +1364,143 @@
         color: var(--text-muted);
       }
 
-      #jsonEditor {
+      .json-meta-right {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+
+      .json-legend {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font-size: 0.7rem;
+        color: var(--text-muted);
+      }
+
+      .json-legend span {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+      }
+
+      .lg-dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        display: inline-block;
+      }
+
+      .lg-key {
+        background: #7dd3fc;
+      }
+      .lg-path {
+        background: #c4b5fd;
+      }
+      .lg-str {
+        background: #86efac;
+      }
+      .lg-num {
+        background: #fcd34d;
+      }
+      .lg-bool {
+        background: #f9a8d4;
+      }
+
+      .json-code-box {
+        position: relative;
         flex: 1;
         min-height: 0;
-        width: 100%;
-        resize: none;
-        padding: 14px 16px;
         border-radius: 16px;
         border: 1px solid var(--glass-border);
-        background: rgba(6, 9, 18, 0.65);
-        color: #e2e8f0;
+        background: rgba(6, 9, 18, 0.68);
+        overflow: hidden;
+        transition:
+          border-color 0.16s,
+          background-color 0.16s;
+      }
+
+      .json-code-box:focus-within {
+        border-color: var(--glass-border-strong);
+        background: rgba(6, 9, 18, 0.8);
+      }
+
+      .json-highlight,
+      #jsonEditor {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        padding: 14px 16px;
+        border: none;
+        border-radius: 0;
         font-family:
           ui-monospace, SFMono-Regular, "SF Mono", Menlo, Monaco, Consolas,
           monospace;
         font-size: 0.82rem;
         line-height: 1.55;
         tab-size: 2;
+        white-space: pre;
+        word-wrap: normal;
+        overflow: auto;
+        scrollbar-width: none;
+        -ms-overflow-style: none;
       }
 
-      #jsonEditor:focus {
-        border-color: var(--glass-border-strong);
-        background: rgba(6, 9, 18, 0.78);
+      .json-highlight::-webkit-scrollbar,
+      #jsonEditor::-webkit-scrollbar {
+        display: none;
       }
+
+      .json-highlight {
+        z-index: 1;
+        pointer-events: none;
+        color: rgba(226, 232, 240, 0.72);
+      }
+
+      #jsonEditor {
+        z-index: 2;
+        resize: none;
+        background: transparent;
+        color: transparent;
+        -webkit-text-fill-color: transparent;
+        caret-color: #ffffff;
+      }
+
+      #jsonEditor::placeholder {
+        color: var(--text-muted);
+        -webkit-text-fill-color: var(--text-muted);
+      }
+
+      #jsonEditor::selection {
+        background: rgba(125, 211, 252, 0.28);
+      }
+
+      /* JSON Syntax Categories */
+      .jk {
+        color: #7dd3fc;
+        font-weight: 600;
+      } /* Keys / IDs */
+      .jp {
+        color: #c4b5fd;
+      } /* File Paths (songs/..., db/...) */
+      .js {
+        color: #86efac;
+      } /* Text Strings */
+      .jn {
+        color: #fcd34d;
+      } /* Numbers */
+      .jb {
+        color: #f9a8d4;
+        font-weight: 600;
+      } /* Booleans & null */
+      .jr {
+        color: #94a3b8;
+      } /* Brackets & Braces */
+      .jc {
+        color: rgba(226, 232, 240, 0.42);
+      } /* Colons & Commas */
 
       /* === Bottom Commit / Status Footer === */
       .commit-bar {
@@ -1826,41 +1990,23 @@
           <section class="side-block">
             <div class="section-head">
               <span class="section-label">Auto Tools</span>
-              <span class="section-count">No scripts</span>
+              <span class="section-count">Browser-run</span>
             </div>
             <div class="tool-stack">
-              <button
-                id="btnScanDb"
-                class="glass-btn"
-                type="button"
-                style="width: 100%"
-              >
-                <svg
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                >
-                  <ellipse cx="12" cy="5" rx="9" ry="3"></ellipse>
-                  <path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"></path>
-                  <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path>
-                </svg>
-                <span>Scan &amp; Build DB</span>
-              </button>
-
-              <div class="tool-row">
-                <select
-                  id="fmtTarget"
-                  class="glass-select"
-                  aria-label="Folder to format MP3 names"
-                ></select>
+              <!-- Tool 1: Library Sync -->
+              <div class="tool-card">
+                <div class="tool-card-head">
+                  <span class="tool-card-title">1. Sync Library DB</span>
+                </div>
+                <p class="tool-card-desc">
+                  Scans all <code>songs/</code> folders and rebuilds index &amp;
+                  song JSON files.
+                </p>
                 <button
-                  id="btnFmtNames"
+                  id="btnScanDb"
                   class="glass-btn"
                   type="button"
-                  title="Format MP3 Filenames to Title_Case_With_Underscores.mp3"
+                  style="width: 100%"
                 >
                   <svg
                     viewBox="0 0 24 24"
@@ -1870,13 +2016,51 @@
                     stroke-linecap="round"
                     stroke-linejoin="round"
                   >
-                    <path d="M12 20h9"></path>
-                    <path
-                      d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"
-                    ></path>
+                    <ellipse cx="12" cy="5" rx="9" ry="3"></ellipse>
+                    <path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"></path>
+                    <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path>
                   </svg>
-                  <span>Format</span>
+                  <span>Scan &amp; Build DB</span>
                 </button>
+              </div>
+
+              <!-- Tool 2: Filename Formatter -->
+              <div class="tool-card">
+                <div class="tool-card-head">
+                  <span class="tool-card-title">2. Clean MP3 Filenames</span>
+                </div>
+                <p class="tool-card-desc">
+                  Formats messy names to <code>Title_Case.mp3</code> while
+                  keeping playlist links intact.
+                </p>
+                <div class="tool-row">
+                  <select
+                    id="fmtTarget"
+                    class="glass-select"
+                    aria-label="Folder to format MP3 names"
+                  ></select>
+                  <button
+                    id="btnFmtNames"
+                    class="glass-btn"
+                    type="button"
+                    title="Format MP3 filenames and refresh DB"
+                  >
+                    <svg
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    >
+                      <path d="M12 20h9"></path>
+                      <path
+                        d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"
+                      ></path>
+                    </svg>
+                    <span>Format</span>
+                  </button>
+                </div>
               </div>
             </div>
           </section>
@@ -2275,15 +2459,34 @@
             <div class="json-editor-wrap">
               <div class="json-meta-row">
                 <span id="jsonFileHint">No file selected</span>
-                <span id="jsonValidBadge" class="tag-pill ok" hidden
-                  >Valid</span
-                >
+                <div class="json-meta-right">
+                  <div class="json-legend" aria-hidden="true">
+                    <span><i class="lg-dot lg-key"></i>Key</span>
+                    <span><i class="lg-dot lg-path"></i>Path</span>
+                    <span><i class="lg-dot lg-str"></i>Text</span>
+                    <span><i class="lg-dot lg-num"></i>Number</span>
+                    <span><i class="lg-dot lg-bool"></i>Bool</span>
+                  </div>
+                  <span id="jsonValidBadge" class="tag-pill ok" hidden
+                    >Valid</span
+                  >
+                </div>
               </div>
-              <textarea
-                id="jsonEditor"
-                spellcheck="false"
-                placeholder="Select a JSON file to inspect or edit..."
-              ></textarea>
+              <div class="json-code-box">
+                <pre
+                  id="jsonHighlight"
+                  class="json-highlight"
+                  aria-hidden="true"
+                ></pre>
+                <textarea
+                  id="jsonEditor"
+                  spellcheck="false"
+                  autocomplete="off"
+                  autocorrect="off"
+                  autocapitalize="off"
+                  placeholder="Select a JSON file to inspect or edit..."
+                ></textarea>
+              </div>
             </div>
           </div>
         </section>
@@ -2624,21 +2827,53 @@
         };
       });
 
-      // === Same Normalization Rule as rename.ps1 -> Title_Case_With_Underscores ===
+      const KEEP_ACRONYMS = new Set([
+        "DJ",
+        "EDM",
+        "OST",
+        "VIP",
+        "HD",
+        "HQ",
+        "LOFI",
+        "SFX",
+        "BGM",
+        "TV",
+        "II",
+        "III",
+        "IV",
+      ]);
+
       function formatMp3Base(raw) {
-        const s = raw
+        let s = String(raw || "")
+          .normalize("NFKD")
+          .replace(/[\u0300-\u036f]/g, "") // strip accents/diacritics
+          .replace(/['’`]/g, "") // Don't -> Dont (not Don_T)
+          // Strip common download tags & bitrates in brackets/parens
+          .replace(
+            /[\(\[]\s*(?:official\s*(?:video|audio|music\s*video|lyric\s*video|visualizer)|lyrics?|hd|hq|full\s*(?:song|video|audio)|mp3[\s_-]*\d*k?|\d{2,3}\s*kbps|www\.[^\)\]]+)\s*[\)\]]/gi,
+            " ",
+          )
+          // Strip leading track numbers like "01 - ", "02. ", "03_" when title text follows
+          .replace(/^\s*\d{1,3}\s*[-._)]\s*(?=[A-Za-z])/, "")
+          // Split camelCase / PascalCase boundaries
           .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
           .replace(/([A-Z]+)([A-Z][a-z])/g, "$1_$2")
+          // Replace remaining separators & symbols with underscore
           .replace(/[^A-Za-z0-9]+/g, "_")
+          .replace(/_+/g, "_")
           .replace(/^_|_$/g, "");
+
         if (!s) return "Track";
+
         return s
           .split("_")
-          .map((w) =>
-            /^[A-Z]{2,4}$/.test(w)
-              ? w
-              : w[0].toUpperCase() + w.slice(1).toLowerCase(),
-          )
+          .filter(Boolean)
+          .map((w) => {
+            const up = w.toUpperCase();
+            if (KEEP_ACRONYMS.has(up)) return up;
+            if (/^\d+$/.test(w)) return w;
+            return w[0].toUpperCase() + w.slice(1).toLowerCase();
+          })
           .join("_");
       }
 
@@ -2698,6 +2933,7 @@
         pvSeek.value = 0;
         updateSliderFill(pvSeek);
         syncPreviewPlayBtn();
+        syncSongPlayStates(false);
       }
 
       previewAudio.onvolumechange = () => {
@@ -2736,14 +2972,14 @@
       };
 
       previewAudio.onerror = () => {
-        if (!playingId) return;
+        if (!playingId || switchingTrack) return;
         const msg = rootDirHandle
           ? "Could not read MP3 file from linked folder."
           : 'Cannot load MP3 over HTTP — click "Link SD Folder" or check file path.';
         log(msg, "err");
         playingId = null;
         syncPreviewPlayBtn();
-        renderSongs();
+        syncSongPlayStates(false);
       };
 
       previewAudio.addEventListener("loadedmetadata", () => {
@@ -2781,13 +3017,37 @@
       pvSeek.addEventListener("pointercancel", commitPvSeek);
       pvSeek.addEventListener("change", commitPvSeek);
 
+      let switchingTrack = false;
+
+      function syncSongPlayStates(forcePlaying = null) {
+        const isActuallyPlaying =
+          forcePlaying !== null ? forcePlaying : !previewAudio.paused;
+
+        $("songTable")
+          .querySelectorAll("tr[data-song-id]")
+          .forEach((tr) => {
+            const isCurrent = tr.dataset.songId === playingId;
+            const isPlaying = isCurrent && isActuallyPlaying;
+            tr.classList.toggle("is-playing", isCurrent);
+
+            const btn = tr.querySelector(".row-play-btn");
+            if (btn) {
+              btn.classList.toggle("playing", isPlaying);
+              btn.title = isPlaying ? "Pause" : "Play";
+              btn.setAttribute("aria-label", isPlaying ? "Pause" : "Play");
+            }
+          });
+      }
+
       previewAudio.onplay = () => {
+        switchingTrack = false;
         syncPreviewPlayBtn();
-        renderSongs();
+        syncSongPlayStates(true);
       };
       previewAudio.onpause = () => {
+        if (switchingTrack) return;
         syncPreviewPlayBtn();
-        renderSongs();
+        syncSongPlayStates(false);
       };
       previewAudio.onended = () => {
         playingId = null;
@@ -2797,13 +3057,15 @@
         $("pvCur").textContent = "0:00";
         updateSliderFill(pvSeek);
         syncPreviewPlayBtn();
-        renderSongs();
+        syncSongPlayStates(false);
       };
 
       async function togglePlay(id, path, title) {
         if (playingId === id && previewAudio.src && !previewAudio.error) {
           if (previewAudio.paused) {
+            syncSongPlayStates(true);
             previewAudio.play().catch((err) => {
+              syncSongPlayStates(false);
               log(`Audio play error: ${err.message}`, "err");
             });
           } else {
@@ -2812,6 +3074,7 @@
           return;
         }
 
+        switchingTrack = true;
         previewAudio.pause();
         revokePlayingBlob();
         playingId = id;
@@ -2823,7 +3086,8 @@
         pvSeek.value = 0;
         updateSliderFill(pvSeek);
         syncPreviewPlayBtn();
-        renderSongs();
+        syncSongPlayStates(true);
+        applyMarqueeSelection();
 
         const cleanPath = String(path || "")
           .replace(/\\/g, "/")
@@ -2855,7 +3119,9 @@
         previewAudio.src = src;
         previewAudio.load();
         previewAudio.play().catch((err) => {
+          switchingTrack = false;
           if (err.name !== "AbortError") {
+            syncSongPlayStates(false);
             log(`Playback failed: ${err.message}`, "err");
           }
         });
@@ -3297,89 +3563,169 @@
       $("btnScanDb").onclick = scanAndBuildDb;
 
       // === AUTO TOOL 2: Format MP3 Filenames Purely in JS ===
+      async function renameApiFile(fid, oldName, newName) {
+        const fromPath = `songs/${fid}/${oldName}`;
+        const toPath = `songs/${fid}/${newName}`;
+        const isCaseOnly = oldName.toLowerCase() === newName.toLowerCase();
+
+        if (isCaseOnly) {
+          const tmpName = `__tmp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.mp3`;
+          const tmpPath = `songs/${fid}/${tmpName}`;
+          const step1 = await apiCall(
+            "POST",
+            `/api/rename?from=${encodeURIComponent(fromPath)}&to=${encodeURIComponent(tmpPath)}`,
+          );
+          if (!step1) return false;
+          return await apiCall(
+            "POST",
+            `/api/rename?from=${encodeURIComponent(tmpPath)}&to=${encodeURIComponent(toPath)}`,
+          );
+        }
+
+        return await apiCall(
+          "POST",
+          `/api/rename?from=${encodeURIComponent(fromPath)}&to=${encodeURIComponent(toPath)}`,
+        );
+      }
+
       $("btnFmtNames").onclick = async () => {
         const target = $("fmtTarget").value;
         if (!target) return log("No folders available to format.", "err");
-        if (!rootDirHandle) {
-          const probe = await scanRawFilesystem();
-          if (!probe) {
-            return log(
-              'Click "Link SD Folder" first to rename real MP3 files.',
-              "err",
-            );
+
+        if (getPendingCount() > 0) {
+          const okDiscard = await uiConfirm(
+            "Unsaved Changes",
+            "Formatting rebuilds the DB immediately and will discard unsaved staged edits. Continue?",
+          );
+          if (!okDiscard) return;
+        }
+
+        const scan = await scanRawFilesystem();
+        if (!scan) {
+          return log(
+            'Click "Link SD Folder" first to rename real MP3 files.',
+            "err",
+          );
+        }
+
+        const diskFolders = Object.keys(scan.folders || {}).sort((a, b) =>
+          a.localeCompare(b),
+        );
+        const folderIds =
+          target === "-all"
+            ? diskFolders
+            : diskFolders.includes(target)
+              ? [target]
+              : [];
+
+        if (!folderIds.length) {
+          return log("Selected folder was not found on disk.", "err");
+        }
+
+        // Build exact rename plan first (handles duplicates cleanly)
+        const plan = [];
+        for (const fid of folderIds) {
+          const files = scan.folders[fid] || [];
+          const taken = new Set(files.map((n) => n.toLowerCase()));
+
+          for (const oldName of files) {
+            const base = oldName.replace(/\.mp3$/i, "");
+            const formattedBase = formatMp3Base(base);
+            let newName = `${formattedBase}.mp3`;
+            if (oldName === newName) continue;
+
+            taken.delete(oldName.toLowerCase());
+            let n = 2;
+            while (taken.has(newName.toLowerCase())) {
+              newName = `${formattedBase}_${n}.mp3`;
+              n++;
+            }
+            taken.add(newName.toLowerCase());
+            plan.push({ fid, oldName, newName });
           }
         }
 
-        const folderIds =
-          target === "-all" ? savedIndex.folders.map((f) => f.id) : [target];
+        if (!plan.length) {
+          return log("All MP3 filenames are already cleanly formatted.", "ok");
+        }
 
+        const scopeLabel = target === "-all" ? "ALL folders" : `"${target}"`;
         const okConfirm = await uiConfirm(
           "Format MP3 Filenames",
-          `Rename all MP3 files to Title_Case_With_Underscores.mp3 in ${target === "-all" ? "ALL folders" : `"${target}"`} and rebuild DB?`,
+          `Rename ${plan.length} MP3 file(s) in ${scopeLabel} to Title_Case.mp3 and sync the database?`,
         );
         if (!okConfirm) return;
 
         stopPreview();
         $("btnFmtNames").disabled = true;
+        $("btnScanDb").disabled = true;
         let renamedCount = 0;
-        log("Formatting MP3 filenames...");
+        let failedCount = 0;
 
         try {
           await ensureFoldersLoaded(folderIds);
-          const scan = await scanRawFilesystem();
-          for (const fid of folderIds) {
-            const files = (scan && scan.folders && scan.folders[fid]) || [];
-            const taken = new Set(files.map((n) => n.toLowerCase()));
-            const folderMap = savedFolderSongs[fid] || {};
-            const dirHandle = rootDirHandle
-              ? await getLocalDir(rootDirHandle, `songs/${fid}`, false)
-              : null;
+          const dirCache = {};
 
-            for (const oldName of files) {
-              const base = oldName.replace(/\.mp3$/i, "");
-              const formattedBase = formatMp3Base(base);
-              let newName = `${formattedBase}.mp3`;
-              if (oldName === newName) continue;
+          for (let i = 0; i < plan.length; i++) {
+            const { fid, oldName, newName } = plan[i];
+            log(`Formatting ${i + 1}/${plan.length}: ${newName}`);
 
-              taken.delete(oldName.toLowerCase());
-              let n = 2;
-              while (taken.has(newName.toLowerCase())) {
-                newName = `${formattedBase}_${n}.mp3`;
-                n++;
-              }
-              taken.add(newName.toLowerCase());
-
-              if (dirHandle) {
-                await moveFileInDir(dirHandle, oldName, newName);
+            try {
+              if (rootDirHandle) {
+                if (!dirCache[fid]) {
+                  dirCache[fid] = await getLocalDir(
+                    rootDirHandle,
+                    `songs/${fid}`,
+                    false,
+                  );
+                }
+                await moveFileInDir(dirCache[fid], oldName, newName);
               } else {
-                const ok = await apiCall(
-                  "POST",
-                  `/api/rename?from=${encodeURIComponent(`songs/${fid}/${oldName}`)}&to=${encodeURIComponent(`songs/${fid}/${newName}`)}`,
-                );
-                if (!ok) throw new Error(`Failed to rename ${oldName}`);
+                const ok = await renameApiFile(fid, oldName, newName);
+                if (!ok) throw new Error("ESP32 rename failed");
               }
 
-              const oldPath = `songs/${fid}/${oldName}`.toLowerCase();
+              // Preserve Song ID & playlists by updating savedFolderSongs before rebuild
+              const folderMap = savedFolderSongs[fid] || {};
+              const oldPathLower = `songs/${fid}/${oldName}`.toLowerCase();
               Object.values(folderMap).forEach((entry) => {
-                if (entry[0].toLowerCase() === oldPath) {
+                if (
+                  entry &&
+                  entry[0] &&
+                  entry[0].toLowerCase() === oldPathLower
+                ) {
                   entry[0] = `songs/${fid}/${newName}`;
                   entry[1] = newName.replace(/\.mp3$/i, "").replace(/_/g, " ");
                 }
               });
 
               renamedCount++;
+            } catch (fileErr) {
+              failedCount++;
+              console.warn(`Failed to rename ${fid}/${oldName}:`, fileErr);
             }
           }
 
-          await scanAndBuildDb();
-          log(
-            `Formatted ${renamedCount} MP3 file(s) and updated all JSONs.`,
-            "ok",
-          );
+          if (renamedCount > 0) {
+            await scanAndBuildDb();
+          }
+
+          if (failedCount > 0) {
+            log(
+              `Formatted ${renamedCount} file(s), ${failedCount} failed. DB synced.`,
+              "err",
+            );
+          } else {
+            log(
+              `Formatted ${renamedCount} MP3 file(s) and synced all JSONs.`,
+              "ok",
+            );
+          }
         } catch (err) {
           log(`Format error: ${err.message}`, "err");
         } finally {
           $("btnFmtNames").disabled = false;
+          $("btnScanDb").disabled = false;
         }
       };
 
@@ -4072,11 +4418,11 @@
 
             const btnPlay = document.createElement("button");
             btnPlay.type = "button";
-            btnPlay.className = "mini-action";
+            btnPlay.className = "mini-action row-play-btn";
             if (isPlaying) btnPlay.classList.add("playing");
             btnPlay.title = isPlaying ? "Pause" : "Play";
             btnPlay.setAttribute("aria-label", isPlaying ? "Pause" : "Play");
-            btnPlay.innerHTML = isPlaying ? SVG_PAUSE : SVG_PLAY;
+            btnPlay.innerHTML = `<svg class="ic-play" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"></path></svg><svg class="ic-pause" viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h4v14H6zm8 0h4v14h-4z"></path></svg>`;
             btnPlay.onclick = () => togglePlay(id, path, title);
 
             const lnkDl = document.createElement("a");
@@ -4142,6 +4488,7 @@
         tb.appendChild(frag);
         syncBulkUI();
         applyMarqueeSelection();
+        syncPreviewPlayBtn();
       }
 
       function renderJsonFilters() {
@@ -4212,6 +4559,60 @@
         showJsonFromSaved();
       }
 
+      function escHtml(s) {
+        return s
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;");
+      }
+
+      function renderJsonHighlight() {
+        const raw = $("jsonEditor").value;
+        const pre = $("jsonHighlight");
+        if (!raw) {
+          pre.innerHTML = "";
+          return;
+        }
+        const safe = escHtml(raw);
+        const tokenRe =
+          /("(?:\\u[a-fA-F0-9]{4}|\\[^u]|[^\\"])*"(\s*:)?|\b(?:true|false|null)\b|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|[{}\[\]]|[:,])/g;
+
+        const html = safe.replace(tokenRe, (match, _g1, isKey) => {
+          if (match.startsWith('"')) {
+            if (isKey) {
+              const colonIdx = match.lastIndexOf(":");
+              const keyPart = match.slice(0, colonIdx);
+              const colonPart = match.slice(colonIdx);
+              return `<span class="jk">${keyPart}</span><span class="jc">${colonPart}</span>`;
+            }
+            if (/^"(?:songs|db)\//.test(match)) {
+              return `<span class="jp">${match}</span>`;
+            }
+            return `<span class="js">${match}</span>`;
+          }
+          if (match === "true" || match === "false" || match === "null") {
+            return `<span class="jb">${match}</span>`;
+          }
+          if (/^[{}\[\]]$/.test(match)) {
+            return `<span class="jr">${match}</span>`;
+          }
+          if (match === ":" || match === ",") {
+            return `<span class="jc">${match}</span>`;
+          }
+          return `<span class="jn">${match}</span>`;
+        });
+
+        // Trailing newline ensures last blank line aligns cleanly on scroll
+        pre.innerHTML = raw.endsWith("\n") ? html + " " : html;
+        pre.scrollTop = $("jsonEditor").scrollTop;
+        pre.scrollLeft = $("jsonEditor").scrollLeft;
+      }
+
+      function setJsonEditorValue(text) {
+        $("jsonEditor").value = text;
+        renderJsonHighlight();
+      }
+
       function validateJsonBadge() {
         const badge = $("jsonValidBadge");
         const p = $("jsonPicker").value;
@@ -4235,7 +4636,7 @@
         jsonEditorDirty = false;
         $("jsonFileHint").textContent = p || "No file selected";
         if (!p) {
-          $("jsonEditor").value = "";
+          setJsonEditorValue("");
           validateJsonBadge();
           updatePendingUI();
           updatePanelMeta();
@@ -4248,13 +4649,13 @@
           const data = dirtyJson.has(p)
             ? draftFolderSongs[fid]
             : savedFolderSongs[fid];
-          $("jsonEditor").value = JSON.stringify(data || {}, null, 2);
+          setJsonEditorValue(JSON.stringify(data || {}, null, 2));
         } else if (p.startsWith("db/playlists/")) {
           const pid = p.slice(13, -5);
           const data = dirtyJson.has(p)
             ? draftPlaylistData[pid]
             : savedPlaylistData[pid];
-          $("jsonEditor").value = JSON.stringify(data || [], null, 2);
+          setJsonEditorValue(JSON.stringify(data || [], null, 2));
         }
         validateJsonBadge();
         updatePendingUI();
@@ -4568,9 +4969,15 @@
       $("jsonPicker").onchange = showJsonFromSaved;
       $("jsonEditor").oninput = () => {
         jsonEditorDirty = true;
+        renderJsonHighlight();
         validateJsonBadge();
         updatePendingUI();
       };
+
+      $("jsonEditor").addEventListener("scroll", () => {
+        $("jsonHighlight").scrollTop = $("jsonEditor").scrollTop;
+        $("jsonHighlight").scrollLeft = $("jsonEditor").scrollLeft;
+      });
 
       // Tab inserts 2 spaces inside JSON editor
       $("jsonEditor").addEventListener("keydown", (e) => {
@@ -4582,6 +4989,7 @@
         el.value = el.value.slice(0, start) + "  " + el.value.slice(end);
         el.selectionStart = el.selectionEnd = start + 2;
         jsonEditorDirty = true;
+        renderJsonHighlight();
         validateJsonBadge();
         updatePendingUI();
       });
@@ -4591,7 +4999,7 @@
         if (!p) return;
         try {
           const parsed = await readJsonFromSource(p);
-          $("jsonEditor").value = JSON.stringify(parsed, null, 2);
+          setJsonEditorValue(JSON.stringify(parsed, null, 2));
           jsonEditorDirty = false;
           validateJsonBadge();
           updatePendingUI();
@@ -4605,7 +5013,7 @@
         if (!$("jsonPicker").value) return;
         try {
           const parsed = JSON.parse($("jsonEditor").value);
-          $("jsonEditor").value = JSON.stringify(parsed, null, 2);
+          setJsonEditorValue(JSON.stringify(parsed, null, 2));
           validateJsonBadge();
         } catch (e) {
           log(`Cannot prettify invalid JSON: ${e.message}`, "err");

@@ -17,6 +17,11 @@
   ],
   "shortcuts": [
     {
+      "name": "Upload Songs",
+      "short_name": "Upload",
+      "url": "./songUpload.html"
+    },
+    {
       "name": "SD Card Manager",
       "short_name": "SD Card",
       "url": "./sdCard.html"

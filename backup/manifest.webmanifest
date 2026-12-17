@@ -19,12 +19,26 @@
     {
       "name": "Upload Songs",
       "short_name": "Upload",
-      "url": "./songUpload.html"
+      "url": "./songUpload.html",
+      "icons": [
+        {
+          "src": "upload.svg",
+          "sizes": "any",
+          "type": "image/svg+xml"
+        }
+      ]
     },
     {
       "name": "SD Card Manager",
       "short_name": "SD Card",
-      "url": "./sdCard.html"
+      "url": "./sdCard.html",
+      "icons": [
+        {
+          "src": "sdCard.svg",
+          "sizes": "any",
+          "type": "image/svg+xml"
+        }
+      ]
     },
     {
       "name": "Configuration",

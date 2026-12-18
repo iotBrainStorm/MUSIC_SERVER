@@ -1,139 +1,5481 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="booting" style="background: #070910; color: #f8fafc">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Config</title>
-  </head>
-  <body>
-    <nav>
-      <a href="player.html">← Player</a> | <strong>Config</strong> |
-      <a href="songUpload.html">Upload</a> |
-      <a href="sdCard.html">SD Card</a>
-    </nav>
-    <hr />
-
-    <form id="cfgForm">
-      <fieldset>
-        <legend>System</legend>
-        <p>
-          <label>Name <input id="deviceName" type="text" /></label>
-        </p>
-        <p>
-          <label>mDNS <input id="mdns" type="text" /></label>
-        </p>
-        <p>
-          <label
-            >Wi-Fi
-            <select id="wifiMode">
-              <option value="STA_AP_FALLBACK">STA + AP</option>
-              <option value="STA_ONLY">STA</option>
-              <option value="AP_ONLY">AP</option>
-            </select>
-          </label>
-        </p>
-        <p>
-          <label><input id="requirePin" type="checkbox" /> PIN Lock</label>
-        </p>
-      </fieldset>
-
-      <fieldset>
-        <legend>Player</legend>
-        <p>
-          <label
-            >Repeat
-            <select id="defaultRepeat">
-              <option value="all">All</option>
-              <option value="one">One</option>
-              <option value="none">None</option>
-            </select>
-          </label>
-        </p>
-        <p>
-          <label><input id="spectrumEnabled" type="checkbox" /> Spectrum</label>
-        </p>
-        <p>
-          <label
-            >FFT
-            <select id="spectrumFftSize">
-              <option value="128">128</option>
-              <option value="256">256</option>
-              <option value="512">512</option>
-            </select>
-          </label>
-        </p>
-        <p>
-          <label
-            >Shard Limit
-            <input id="shardSizeLimit" type="number" min="100" max="1000"
-          /></label>
-        </p>
-      </fieldset>
-
-      <fieldset>
-        <legend>Local</legend>
-        <p>
-          <label>PIN <input id="localPin" type="password" /></label>
-        </p>
-        <button type="button" id="btnClear">Clear Cache</button>
-      </fieldset>
-
-      <p><button type="submit">Save</button></p>
-    </form>
-
-    <textarea id="jsonOut" rows="9" cols="55" readonly></textarea>
-    <div id="status"></div>
-
-    <script>
-      const keys = [
-        "deviceName",
-        "mdns",
-        "wifiMode",
-        "requirePin",
-        "defaultRepeat",
-        "spectrumEnabled",
-        "spectrumFftSize",
-        "shardSizeLimit",
-      ];
-      const $ = (id) => document.getElementById(id);
-
-      async function load() {
-        const cfg = await (
-          await fetch("db/settings.json", { cache: "no-store" })
-        ).json();
-        keys.forEach((k) => {
-          const el = $(k);
-          if (el.type === "checkbox") el.checked = !!cfg[k];
-          else el.value = cfg[k];
-        });
-        $("localPin").value = localStorage.getItem("esp_pin") || "";
-        $("jsonOut").value = JSON.stringify(cfg, null, 2);
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#070910" />
+    <meta name="color-scheme" content="dark" />
+    <title>Configuration • MPlayer</title>
+    <link rel="icon" type="image/svg+xml" href="config.svg" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <style>
+      :root {
+        color-scheme: dark;
+        --glass-bg: rgba(14, 18, 30, 0.48);
+        --glass-card: rgba(255, 255, 255, 0.075);
+        --glass-card-hover: rgba(255, 255, 255, 0.14);
+        --glass-border: rgba(255, 255, 255, 0.15);
+        --glass-border-strong: rgba(255, 255, 255, 0.28);
+        --text-primary: #f8fafc;
+        --text-secondary: rgba(241, 245, 249, 0.76);
+        --text-muted: rgba(226, 232, 240, 0.52);
+        --accent-ok: #86efac;
+        --accent-warn: #fde68a;
+        --accent-danger: #fecaca;
+        --accent-info: #bae6fd;
+        --radius-xl: 24px;
+        --radius-lg: 18px;
+        --radius-md: 13px;
+        --radius-pill: 999px;
+        --shadow-glass:
+          0 20px 50px rgba(0, 0, 0, 0.38),
+          inset 0 1px 0 rgba(255, 255, 255, 0.18);
       }
 
-      $("cfgForm").onsubmit = (e) => {
-        e.preventDefault();
-        const out = {};
-        keys.forEach((k) => {
-          const el = $(k);
-          out[k] =
-            el.type === "checkbox"
-              ? el.checked
-              : el.type === "number" || k === "spectrumFftSize"
-                ? Number(el.value)
-                : el.value.trim();
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+        -webkit-tap-highlight-color: transparent;
+      }
+
+      html,
+      body {
+        height: 100%;
+        font-family:
+          -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter",
+          "Segoe UI", Roboto, sans-serif;
+        color: var(--text-primary);
+        background: #070910;
+        overflow: hidden;
+        -webkit-font-smoothing: antialiased;
+        overscroll-behavior: none;
+      }
+
+      /* Strict FOUC Guard */
+      html.booting .app {
+        opacity: 0;
+        visibility: hidden;
+        pointer-events: none;
+      }
+
+      html.booting .bg-art-layer {
+        transition: none !important;
+      }
+
+      button,
+      a,
+      input,
+      select,
+      textarea,
+      label {
+        font: inherit;
+        color: inherit;
+        outline: none;
+        touch-action: manipulation;
+      }
+
+      button:focus-visible,
+      a:focus-visible,
+      input:focus-visible,
+      select:focus-visible,
+      textarea:focus-visible,
+      .range-slider:focus-visible {
+        box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.55);
+      }
+
+      /* Hide ALL scrollbars while preserving mouse & touch scrolling */
+      .scroll-area,
+      .sidebar,
+      .pane-scroll,
+      .table-scroll {
+        scrollbar-width: none;
+        -ms-overflow-style: none;
+      }
+
+      .scroll-area::-webkit-scrollbar,
+      .sidebar::-webkit-scrollbar,
+      .pane-scroll::-webkit-scrollbar,
+      .table-scroll::-webkit-scrollbar {
+        display: none;
+        width: 0;
+        height: 0;
+      }
+
+      .scroll-area {
+        overflow-y: auto;
+        -webkit-overflow-scrolling: touch;
+      }
+
+      /* === GPU-Free Ambient Backdrop (Shares Player Cache) === */
+      .bg-stage {
+        position: fixed;
+        inset: 0;
+        z-index: 0;
+        overflow: hidden;
+        pointer-events: none;
+        contain: strict;
+        background:
+          radial-gradient(
+            circle at 18% 18%,
+            rgba(76, 118, 224, 0.44),
+            transparent 54%
+          ),
+          radial-gradient(
+            circle at 82% 80%,
+            rgba(168, 72, 214, 0.38),
+            transparent 58%
+          ),
+          #070910;
+      }
+
+      .bg-art-layer {
+        position: absolute;
+        inset: -8%;
+        background-position: center;
+        background-size: cover;
+        opacity: 0;
+        transform: translateZ(0);
+        transition: opacity 1.1s cubic-bezier(0.22, 1, 0.36, 1);
+      }
+
+      .bg-art-layer.active {
+        opacity: 0.92;
+      }
+
+      .bg-scrim {
+        position: absolute;
+        inset: 0;
+        background:
+          radial-gradient(
+            circle at 50% 20%,
+            rgba(12, 15, 25, 0.2),
+            rgba(6, 8, 16, 0.64) 86%
+          ),
+          linear-gradient(
+            180deg,
+            rgba(10, 12, 22, 0.26) 0%,
+            rgba(6, 8, 16, 0.58) 100%
+          );
+      }
+
+      /* === App Shell === */
+      .app {
+        position: relative;
+        z-index: 1;
+        height: 100vh;
+        height: 100dvh;
+        max-width: 1760px;
+        margin: 0 auto;
+        padding: clamp(10px, 1.3vw, 20px);
+        display: grid;
+        grid-template-rows: auto 1fr auto;
+        gap: clamp(10px, 1vw, 16px);
+        opacity: 1;
+        visibility: visible;
+        transition: opacity 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+      }
+
+      .glass-panel {
+        background: var(--glass-bg);
+        backdrop-filter: blur(18px) saturate(155%);
+        -webkit-backdrop-filter: blur(18px) saturate(155%);
+        border: 1px solid var(--glass-border);
+        border-radius: var(--radius-xl);
+        box-shadow: var(--shadow-glass);
+      }
+
+      /* === Top Navigation Bar === */
+      .topbar {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 9px 16px;
+        border-radius: var(--radius-lg);
+      }
+
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-weight: 700;
+        font-size: 0.96rem;
+        letter-spacing: 0.01em;
+        white-space: nowrap;
+        flex-shrink: 0;
+      }
+
+      .brand-dot {
+        width: 24px;
+        height: 24px;
+        display: grid;
+        place-items: center;
+        color: #ffffff;
+        filter: drop-shadow(0 0 8px rgba(255, 255, 255, 0.32));
+      }
+
+      .brand-dot svg {
+        width: 20px;
+        height: 20px;
+      }
+
+      .search-wrap {
+        flex: 1;
+        max-width: 460px;
+        min-width: 0;
+        margin: 0 auto;
+        position: relative;
+        display: flex;
+        align-items: center;
+      }
+
+      .search-wrap svg {
+        position: absolute;
+        left: 13px;
+        width: 15px;
+        height: 15px;
+        color: rgba(241, 245, 249, 0.65);
+        pointer-events: none;
+      }
+
+      #searchBox {
+        width: 100%;
+        padding: 9px 14px 9px 38px;
+        border-radius: var(--radius-pill);
+        border: 1px solid var(--glass-border);
+        background: rgba(255, 255, 255, 0.08);
+        color: var(--text-primary);
+        font-size: 0.87rem;
+        transition:
+          background 0.18s,
+          border-color 0.18s,
+          box-shadow 0.18s;
+      }
+
+      #searchBox::placeholder {
+        color: var(--text-muted);
+      }
+
+      #searchBox:focus {
+        background: rgba(255, 255, 255, 0.13);
+        border-color: var(--glass-border-strong);
+        box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.08);
+      }
+
+      .top-actions {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-shrink: 0;
+      }
+
+      .link-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        height: 34px;
+        padding: 0 13px;
+        border-radius: var(--radius-pill);
+        border: 1px solid var(--glass-border);
+        background: rgba(255, 255, 255, 0.09);
+        color: var(--text-primary);
+        font-size: 0.8rem;
+        font-weight: 600;
+        cursor: pointer;
+        white-space: nowrap;
+        max-width: 220px;
+        transition:
+          background 0.16s,
+          border-color 0.16s,
+          transform 0.12s;
+      }
+
+      .link-pill:hover {
+        background: rgba(255, 255, 255, 0.16);
+        border-color: var(--glass-border-strong);
+      }
+
+      .link-pill:active {
+        transform: scale(0.96);
+      }
+
+      .link-pill.linked {
+        background: rgba(34, 197, 94, 0.16);
+        border-color: rgba(134, 239, 172, 0.4);
+      }
+
+      .link-dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: rgba(255, 255, 255, 0.42);
+        flex-shrink: 0;
+      }
+
+      .link-pill.linked .link-dot {
+        background: #4ade80;
+        box-shadow: 0 0 8px rgba(74, 222, 128, 0.85);
+      }
+
+      #rootState {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-size: 0.78rem;
+        font-weight: 600;
+      }
+
+      .icon-btn {
+        width: 34px;
+        height: 34px;
+        border-radius: 8px;
+        border: none;
+        background: transparent;
+        color: rgba(255, 255, 255, 0.92);
+        display: grid;
+        place-items: center;
+        text-decoration: none;
+        cursor: pointer;
+        flex-shrink: 0;
+        transition:
+          transform 0.14s ease,
+          color 0.16s ease,
+          filter 0.16s ease;
+      }
+
+      .icon-btn:hover {
+        color: #ffffff;
+        transform: scale(1.08);
+        filter: drop-shadow(0 0 8px rgba(255, 255, 255, 0.45));
+      }
+
+      .icon-btn:active {
+        transform: scale(0.9);
+      }
+
+      .icon-btn svg {
+        width: 19px;
+        height: 19px;
+      }
+
+      .icon-btn.spinning svg {
+        animation: spinIcon 0.7s linear infinite;
+      }
+
+      @keyframes spinIcon {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+
+      /* === Shared Inputs, Selects, Buttons & Toggles === */
+      .glass-input,
+      .glass-select {
+        height: 36px;
+        padding: 0 11px;
+        border-radius: 11px;
+        border: 1px solid var(--glass-border);
+        background-color: rgba(255, 255, 255, 0.08);
+        color: var(--text-primary);
+        font-size: 0.82rem;
+        min-width: 0;
+        width: 100%;
+        transition:
+          background-color 0.16s,
+          border-color 0.16s;
+      }
+
+      .glass-input::placeholder {
+        color: var(--text-muted);
+      }
+
+      .glass-input:focus,
+      .glass-select:focus {
+        background-color: rgba(255, 255, 255, 0.13);
+        border-color: var(--glass-border-strong);
+      }
+
+      .glass-input:disabled,
+      .glass-select:disabled {
+        opacity: 0.48;
+        cursor: not-allowed;
+      }
+
+      .glass-select {
+        cursor: pointer;
+        padding-right: 28px;
+        appearance: none;
+        -webkit-appearance: none;
+        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23e2e8f0' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
+        background-repeat: no-repeat;
+        background-position: right 9px center;
+      }
+
+      .glass-select option {
+        background: #101524;
+        color: #f8fafc;
+      }
+
+      .glass-btn {
+        height: 35px;
+        padding: 0 13px;
+        border-radius: 11px;
+        border: 1px solid var(--glass-border);
+        background: rgba(255, 255, 255, 0.1);
+        color: var(--text-primary);
+        font-size: 0.81rem;
+        font-weight: 600;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 7px;
+        cursor: pointer;
+        white-space: nowrap;
+        flex-shrink: 0;
+        text-decoration: none;
+        transition:
+          background 0.14s,
+          border-color 0.14s,
+          transform 0.12s,
+          opacity 0.14s;
+      }
+
+      .glass-btn:hover:not(:disabled) {
+        background: rgba(255, 255, 255, 0.17);
+        border-color: var(--glass-border-strong);
+      }
+
+      .glass-btn:active:not(:disabled) {
+        transform: scale(0.96);
+      }
+
+      .glass-btn:disabled {
+        opacity: 0.42;
+        cursor: not-allowed;
+      }
+
+      .glass-btn svg {
+        width: 15px;
+        height: 15px;
+        flex-shrink: 0;
+      }
+
+      .glass-btn.primary {
+        background: #ffffff;
+        color: #0b0f19;
+        border-color: #ffffff;
+        box-shadow: 0 6px 20px rgba(255, 255, 255, 0.22);
+      }
+
+      .glass-btn.primary:hover:not(:disabled) {
+        background: #f1f5f9;
+        border-color: #f1f5f9;
+      }
+
+      .glass-btn.danger {
+        background: rgba(239, 68, 68, 0.2);
+        border-color: rgba(239, 68, 68, 0.44);
+        color: var(--accent-danger);
+      }
+
+      .glass-btn.danger:hover:not(:disabled) {
+        background: rgba(239, 68, 68, 0.3);
+        border-color: rgba(248, 113, 113, 0.65);
+      }
+
+      .glass-btn.warn {
+        background: rgba(245, 158, 11, 0.18);
+        border-color: rgba(253, 230, 138, 0.4);
+        color: var(--accent-warn);
+      }
+
+      .glass-btn.warn:hover:not(:disabled) {
+        background: rgba(245, 158, 11, 0.28);
+        border-color: rgba(253, 230, 138, 0.65);
+      }
+
+      .glass-btn.sm {
+        height: 30px;
+        padding: 0 10px;
+        font-size: 0.75rem;
+        border-radius: 9px;
+      }
+
+      .tag-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        font-size: 0.66rem;
+        font-weight: 700;
+        padding: 3px 8px;
+        border-radius: var(--radius-pill);
+        letter-spacing: 0.02em;
+        white-space: nowrap;
+        flex-shrink: 0;
+        background: rgba(251, 191, 36, 0.18);
+        border: 1px solid rgba(253, 230, 138, 0.36);
+        color: var(--accent-warn);
+      }
+
+      .tag-pill.danger {
+        background: rgba(239, 68, 68, 0.2);
+        border-color: rgba(248, 113, 113, 0.44);
+        color: var(--accent-danger);
+      }
+
+      .tag-pill.info {
+        background: rgba(56, 189, 248, 0.18);
+        border-color: rgba(125, 211, 252, 0.4);
+        color: var(--accent-info);
+      }
+
+      .tag-pill.ok {
+        background: rgba(34, 197, 94, 0.18);
+        border-color: rgba(134, 239, 172, 0.4);
+        color: var(--accent-ok);
+      }
+
+      .tag-pill.neutral {
+        background: rgba(255, 255, 255, 0.1);
+        border-color: rgba(255, 255, 255, 0.16);
+        color: var(--text-secondary);
+      }
+
+      /* Custom Glass Switch */
+      .switch {
+        position: relative;
+        display: inline-flex;
+        align-items: center;
+        width: 42px;
+        height: 24px;
+        flex-shrink: 0;
+        cursor: pointer;
+      }
+
+      .switch input {
+        opacity: 0;
+        width: 0;
+        height: 0;
+        position: absolute;
+      }
+
+      .switch-track {
+        position: absolute;
+        inset: 0;
+        border-radius: var(--radius-pill);
+        background: rgba(255, 255, 255, 0.14);
+        border: 1px solid var(--glass-border);
+        transition:
+          background 0.18s ease,
+          border-color 0.18s ease;
+      }
+
+      .switch-track::after {
+        content: "";
+        position: absolute;
+        top: 2px;
+        left: 2px;
+        width: 18px;
+        height: 18px;
+        border-radius: 50%;
+        background: #ffffff;
+        box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+        transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+      }
+
+      .switch input:checked + .switch-track {
+        background: rgba(74, 222, 128, 0.42);
+        border-color: rgba(134, 239, 172, 0.65);
+      }
+
+      .switch input:checked + .switch-track::after {
+        transform: translateX(18px);
+      }
+
+      .switch input:focus-visible + .switch-track {
+        box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.55);
+      }
+
+      .range-slider {
+        --pct: 0%;
+        -webkit-appearance: none;
+        appearance: none;
+        width: 100%;
+        height: 5px;
+        border-radius: 99px;
+        background: linear-gradient(
+          to right,
+          rgba(255, 255, 255, 0.94) var(--pct),
+          rgba(255, 255, 255, 0.18) var(--pct)
+        );
+        cursor: pointer;
+        touch-action: none;
+      }
+
+      .range-slider::-webkit-slider-thumb {
+        -webkit-appearance: none;
+        appearance: none;
+        width: 13px;
+        height: 13px;
+        border-radius: 50%;
+        background: #ffffff;
+        box-shadow: 0 0 8px rgba(255, 255, 255, 0.65);
+        cursor: pointer;
+      }
+
+      .range-slider::-moz-range-thumb {
+        width: 13px;
+        height: 13px;
+        border: none;
+        border-radius: 50%;
+        background: #ffffff;
+        box-shadow: 0 0 8px rgba(255, 255, 255, 0.65);
+        cursor: pointer;
+      }
+
+      /* === Main 2-Column Workspace === */
+      .workspace {
+        min-height: 0;
+        display: grid;
+        grid-template-columns: clamp(265px, 21vw, 330px) minmax(0, 1fr);
+        gap: clamp(10px, 1vw, 16px);
+      }
+
+      /* === Left Sidebar === */
+      .sidebar {
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+        padding: 15px 13px;
+        min-height: 0;
+        contain: layout style;
+      }
+
+      .side-block {
+        display: flex;
+        flex-direction: column;
+        gap: 9px;
+      }
+
+      .side-block + .side-block {
+        padding-top: 14px;
+        border-top: 1px solid rgba(255, 255, 255, 0.1);
+      }
+
+      .section-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0 4px;
+      }
+
+      .section-label {
+        font-size: 0.67rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.12em;
+        color: var(--text-muted);
+      }
+
+      .section-count {
+        font-size: 0.7rem;
+        color: var(--text-muted);
+        font-variant-numeric: tabular-nums;
+      }
+
+      .nav-list {
+        list-style: none;
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+      }
+
+      .nav-item-btn {
+        width: 100%;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 10px 11px;
+        border-radius: var(--radius-md);
+        border: 1px solid transparent;
+        background: rgba(255, 255, 255, 0.04);
+        color: var(--text-secondary);
+        font-size: 0.85rem;
+        font-weight: 600;
+        cursor: pointer;
+        text-align: left;
+        transition:
+          background 0.15s,
+          border-color 0.15s,
+          color 0.15s,
+          transform 0.12s;
+      }
+
+      .nav-item-btn:hover {
+        background: var(--glass-card-hover);
+        color: var(--text-primary);
+      }
+
+      .nav-item-btn.active {
+        background: rgba(255, 255, 255, 0.16);
+        border-color: var(--glass-border-strong);
+        color: #ffffff;
+        box-shadow: 0 8px 20px rgba(0, 0, 0, 0.18);
+      }
+
+      .nav-item-left {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-width: 0;
+      }
+
+      .nav-item-left svg {
+        width: 16px;
+        height: 16px;
+        flex-shrink: 0;
+      }
+
+      .nav-badge {
+        font-size: 0.68rem;
+        padding: 2px 7px;
+        border-radius: var(--radius-pill);
+        background: rgba(255, 255, 255, 0.1);
+        color: var(--text-secondary);
+        font-variant-numeric: tabular-nums;
+      }
+
+      .tool-card {
+        padding: 11px 12px;
+        border-radius: var(--radius-md);
+        background: rgba(255, 255, 255, 0.045);
+        border: 1px solid rgba(255, 255, 255, 0.09);
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+
+      .kv-list {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+
+      .kv-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        font-size: 0.77rem;
+      }
+
+      .kv-key {
+        color: var(--text-muted);
+      }
+
+      .kv-val {
+        color: var(--text-primary);
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+        text-align: right;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      /* === Right Main Panel === */
+      .main-panel {
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+        overflow: hidden;
+        contain: layout style;
+      }
+
+      .panel-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        height: 52px;
+        padding: 0 18px;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+        flex-shrink: 0;
+      }
+
+      .panel-title-wrap {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-width: 0;
+      }
+
+      .panel-title {
+        font-size: 0.95rem;
+        font-weight: 700;
+        color: var(--text-primary);
+        white-space: nowrap;
+      }
+
+      .panel-subtitle {
+        font-size: 0.76rem;
+        color: var(--text-muted);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .panel-header-right {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-shrink: 0;
+      }
+
+      .pane-scroll {
+        flex: 1;
+        min-height: 0;
+        overflow-y: auto;
+        padding: 16px 18px 20px;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+
+      .pane {
+        display: none;
+        flex-direction: column;
+        gap: 14px;
+      }
+
+      .pane.active {
+        display: flex;
+      }
+
+      /* === Config Cards & Grids === */
+      .cfg-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 14px;
+      }
+
+      .cfg-grid.cols-3 {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+
+      .cfg-grid.cols-4 {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+      }
+
+      .cfg-card {
+        padding: 15px 16px;
+        border-radius: var(--radius-lg);
+        background: linear-gradient(
+          135deg,
+          rgba(255, 255, 255, 0.08),
+          rgba(255, 255, 255, 0.038)
+        );
+        border: 1px solid var(--glass-border);
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+
+      .cfg-card.span-2 {
+        grid-column: span 2;
+      }
+
+      .cfg-card.danger-zone {
+        border-color: rgba(239, 68, 68, 0.34);
+        background: linear-gradient(
+          135deg,
+          rgba(239, 68, 68, 0.1),
+          rgba(255, 255, 255, 0.03)
+        );
+      }
+
+      .cfg-card-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+      }
+
+      .cfg-card-title-wrap {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+      }
+
+      .cfg-card-title-wrap svg {
+        width: 17px;
+        height: 17px;
+        color: var(--text-secondary);
+        flex-shrink: 0;
+      }
+
+      .cfg-card-title {
+        font-size: 0.88rem;
+        font-weight: 700;
+        color: var(--text-primary);
+      }
+
+      .cfg-card-desc {
+        font-size: 0.76rem;
+        line-height: 1.45;
+        color: var(--text-muted);
+      }
+
+      .field-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px 12px;
+      }
+
+      .field-grid.cols-3 {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+
+      .field {
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+        min-width: 0;
+      }
+
+      .field.span-2 {
+        grid-column: span 2;
+      }
+
+      .field-label {
+        font-size: 0.72rem;
+        font-weight: 600;
+        color: var(--text-secondary);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+      }
+
+      .field-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .field-row .glass-input,
+      .field-row .glass-select {
+        flex: 1;
+      }
+
+      .toggle-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 9px 11px;
+        border-radius: 12px;
+        background: rgba(255, 255, 255, 0.045);
+        border: 1px solid rgba(255, 255, 255, 0.08);
+      }
+
+      .toggle-info {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        min-width: 0;
+      }
+
+      .toggle-title {
+        font-size: 0.82rem;
+        font-weight: 600;
+        color: var(--text-primary);
+      }
+
+      .toggle-sub {
+        font-size: 0.72rem;
+        color: var(--text-muted);
+      }
+
+      /* Segmented Control (DHCP/Static, etc.) */
+      .segmented {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 3px;
+        border-radius: var(--radius-pill);
+        background: rgba(255, 255, 255, 0.06);
+        border: 1px solid rgba(255, 255, 255, 0.12);
+      }
+
+      .seg-btn {
+        height: 28px;
+        padding: 0 13px;
+        border-radius: var(--radius-pill);
+        border: 1px solid transparent;
+        background: transparent;
+        color: var(--text-secondary);
+        font-size: 0.77rem;
+        font-weight: 600;
+        cursor: pointer;
+        transition:
+          background 0.15s,
+          color 0.15s,
+          border-color 0.15s;
+      }
+
+      .seg-btn.active {
+        background: rgba(255, 255, 255, 0.2);
+        border-color: var(--glass-border-strong);
+        color: #ffffff;
+      }
+
+      /* === Storage & Telemetry Meters === */
+      .metric-box {
+        padding: 13px 14px;
+        border-radius: 14px;
+        background: rgba(255, 255, 255, 0.045);
+        border: 1px solid rgba(255, 255, 255, 0.09);
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+
+      .metric-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+
+      .metric-label {
+        font-size: 0.74rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: var(--text-muted);
+      }
+
+      .metric-big {
+        font-size: 1.32rem;
+        font-weight: 700;
+        font-variant-numeric: tabular-nums;
+        color: var(--text-primary);
+        letter-spacing: -0.01em;
+      }
+
+      .metric-sub {
+        font-size: 0.74rem;
+        color: var(--text-secondary);
+        font-variant-numeric: tabular-nums;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+
+      .meter-track {
+        width: 100%;
+        height: 7px;
+        border-radius: 99px;
+        background: rgba(255, 255, 255, 0.12);
+        overflow: hidden;
+      }
+
+      .meter-fill {
+        height: 100%;
+        width: 0%;
+        border-radius: 99px;
+        background: linear-gradient(90deg, #60a5fa, #a78bfa);
+        transition:
+          width 0.35s cubic-bezier(0.22, 1, 0.36, 1),
+          background 0.25s ease;
+      }
+
+      .meter-fill.ok {
+        background: linear-gradient(90deg, #4ade80, #22d3ee);
+      }
+
+      .meter-fill.warn {
+        background: linear-gradient(90deg, #fbbf24, #fb923c);
+      }
+
+      .meter-fill.danger {
+        background: linear-gradient(90deg, #f87171, #ef4444);
+      }
+
+      /* === Glass Data Tables (WiFi Scan, Users, Clients) === */
+      .table-wrap {
+        border-radius: 14px;
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        background: rgba(255, 255, 255, 0.03);
+        overflow: hidden;
+      }
+
+      .table-scroll {
+        max-height: 240px;
+        overflow-y: auto;
+      }
+
+      .glass-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 0.81rem;
+      }
+
+      .glass-table thead th {
+        padding: 9px 12px;
+        text-align: left;
+        font-size: 0.66rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.1em;
+        color: var(--text-muted);
+        background: rgba(255, 255, 255, 0.06);
+        border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+        position: sticky;
+        top: 0;
+        backdrop-filter: blur(12px);
+      }
+
+      .glass-table thead th:last-child,
+      .glass-table tbody td:last-child {
+        text-align: right;
+      }
+
+      .glass-table tbody tr {
+        border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+        transition: background 0.12s;
+      }
+
+      .glass-table tbody tr:last-child {
+        border-bottom: none;
+      }
+
+      .glass-table tbody tr:hover {
+        background: rgba(255, 255, 255, 0.06);
+      }
+
+      .glass-table tbody td {
+        padding: 9px 12px;
+        vertical-align: middle;
+        color: var(--text-primary);
+      }
+
+      .table-empty {
+        padding: 20px 12px !important;
+        text-align: center !important;
+        color: var(--text-muted) !important;
+      }
+
+      /* Signal Bars */
+      .sig-wrap {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .sig-bars {
+        display: inline-flex;
+        align-items: flex-end;
+        gap: 2px;
+        height: 13px;
+      }
+
+      .sig-bars i {
+        width: 3px;
+        border-radius: 2px;
+        background: rgba(255, 255, 255, 0.2);
+        display: block;
+      }
+
+      .sig-bars i:nth-child(1) {
+        height: 4px;
+      }
+      .sig-bars i:nth-child(2) {
+        height: 7px;
+      }
+      .sig-bars i:nth-child(3) {
+        height: 10px;
+      }
+      .sig-bars i:nth-child(4) {
+        height: 13px;
+      }
+
+      .sig-bars.l1 i:nth-child(-n + 1),
+      .sig-bars.l2 i:nth-child(-n + 2),
+      .sig-bars.l3 i:nth-child(-n + 3),
+      .sig-bars.l4 i:nth-child(-n + 4) {
+        background: #4ade80;
+      }
+
+      .sig-bars.l1 i:nth-child(1) {
+        background: #f87171;
+      }
+
+      .sig-bars.l2 i:nth-child(-n + 2) {
+        background: #fbbf24;
+      }
+
+      /* Password Input Eye Button */
+      .pass-wrap {
+        position: relative;
+        display: flex;
+        align-items: center;
+      }
+
+      .pass-wrap .glass-input {
+        padding-right: 36px;
+      }
+
+      .pass-eye {
+        position: absolute;
+        right: 6px;
+        width: 26px;
+        height: 26px;
+        border-radius: 7px;
+        border: none;
+        background: transparent;
+        color: var(--text-muted);
+        display: grid;
+        place-items: center;
+        cursor: pointer;
+      }
+
+      .pass-eye:hover {
+        color: var(--text-primary);
+      }
+
+      .pass-eye svg {
+        width: 15px;
+        height: 15px;
+      }
+
+      /* Live Speed Sparkline */
+      .spark-box {
+        width: 100%;
+        height: 92px;
+        border-radius: 12px;
+        background: rgba(6, 9, 18, 0.55);
+        border: 1px solid rgba(255, 255, 255, 0.09);
+        padding: 8px;
+        overflow: hidden;
+      }
+
+      .spark-svg {
+        width: 100%;
+        height: 100%;
+        display: block;
+      }
+
+      .spark-legend {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        font-size: 0.74rem;
+        color: var(--text-secondary);
+        font-variant-numeric: tabular-nums;
+      }
+
+      .spark-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        display: inline-block;
+        margin-right: 5px;
+      }
+
+      /* Backup Dropzone */
+      .dropzone {
+        padding: 18px 14px;
+        border-radius: 14px;
+        border: 1.5px dashed var(--glass-border-strong);
+        background: rgba(255, 255, 255, 0.035);
+        text-align: center;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 8px;
+        cursor: pointer;
+        transition:
+          background 0.16s,
+          border-color 0.16s;
+      }
+
+      .dropzone:hover,
+      .dropzone.dragover {
+        background: rgba(255, 255, 255, 0.1);
+        border-color: #ffffff;
+      }
+
+      .dropzone svg {
+        width: 24px;
+        height: 24px;
+        color: var(--text-secondary);
+      }
+
+      .action-stack {
+        display: flex;
+        flex-direction: column;
+        gap: 9px;
+      }
+
+      .action-row-card {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 11px 13px;
+        border-radius: 13px;
+        background: rgba(255, 255, 255, 0.045);
+        border: 1px solid rgba(255, 255, 255, 0.09);
+      }
+
+      /* Search highlight mode */
+      .cfg-card.search-hidden {
+        display: none;
+      }
+
+      .search-banner {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 9px 13px;
+        border-radius: 12px;
+        background: rgba(56, 189, 248, 0.14);
+        border: 1px solid rgba(125, 211, 252, 0.34);
+        font-size: 0.79rem;
+        color: var(--accent-info);
+      }
+
+      .search-banner[hidden] {
+        display: none;
+      }
+
+      /* === Bottom Commit / Status Footer === */
+      .commit-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 10px 16px;
+        border-radius: var(--radius-lg);
+      }
+
+      .status-area {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-width: 0;
+        flex: 1;
+      }
+
+      .status-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: rgba(255, 255, 255, 0.45);
+        flex-shrink: 0;
+      }
+
+      .status-dot.dirty {
+        background: #fbbf24;
+        box-shadow: 0 0 8px rgba(251, 191, 36, 0.75);
+      }
+
+      .status-dot.ok {
+        background: #4ade80;
+        box-shadow: 0 0 8px rgba(74, 222, 128, 0.75);
+      }
+
+      .status-dot.err {
+        background: #f87171;
+        box-shadow: 0 0 8px rgba(248, 113, 113, 0.8);
+      }
+
+      #status {
+        font-size: 0.82rem;
+        color: var(--text-secondary);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .commit-actions {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-shrink: 0;
+      }
+
+      #pendingInfo {
+        font-size: 0.77rem;
+        font-weight: 600;
+        color: var(--text-muted);
+        white-space: nowrap;
+      }
+
+      #pendingInfo.has-changes {
+        color: var(--accent-warn);
+      }
+
+      /* === Custom Glass Dialog Modal === */
+      .modal-backdrop {
+        position: fixed;
+        inset: 0;
+        z-index: 50;
+        display: grid;
+        place-items: center;
+        padding: 18px;
+        background: rgba(4, 6, 12, 0.65);
+        backdrop-filter: blur(8px);
+        -webkit-backdrop-filter: blur(8px);
+      }
+
+      .modal-backdrop[hidden] {
+        display: none;
+      }
+
+      .modal-card {
+        width: min(430px, 100%);
+        padding: 20px;
+        border-radius: 22px;
+        background: rgba(15, 20, 34, 0.94);
+        backdrop-filter: blur(22px) saturate(165%);
+        -webkit-backdrop-filter: blur(22px) saturate(165%);
+        border: 1px solid var(--glass-border-strong);
+        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+
+      .modal-title {
+        font-size: 1rem;
+        font-weight: 700;
+        color: var(--text-primary);
+      }
+
+      .modal-msg {
+        font-size: 0.85rem;
+        line-height: 1.48;
+        color: var(--text-secondary);
+      }
+
+      .modal-input {
+        width: 100%;
+        height: 40px;
+        padding: 0 13px;
+        border-radius: 12px;
+        border: 1px solid var(--glass-border-strong);
+        background: rgba(255, 255, 255, 0.08);
+        color: var(--text-primary);
+        font-size: 0.9rem;
+      }
+
+      .modal-actions {
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 8px;
+        margin-top: 2px;
+      }
+
+      /* === Responsive Adaptation (Tablet & Phone Friendly for WiFi Config) === */
+      @media (max-width: 1200px) {
+        .cfg-grid.cols-4 {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        .cfg-grid.cols-3 {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+      }
+
+      @media (max-width: 959px) {
+        .workspace {
+          grid-template-columns: 1fr;
+          grid-template-rows: auto 1fr;
+        }
+        .sidebar {
+          padding: 10px 12px;
+          gap: 10px;
+          overflow: visible;
+        }
+        .sidebar .side-block + .side-block {
+          display: none;
+        }
+        .nav-list {
+          flex-direction: row;
+          overflow-x: auto;
+          scrollbar-width: none;
+        }
+        .nav-list::-webkit-scrollbar {
+          display: none;
+        }
+        .nav-item-btn {
+          width: auto;
+          white-space: nowrap;
+          padding: 8px 12px;
+        }
+        .nav-badge {
+          display: none;
+        }
+        .cfg-grid,
+        .cfg-grid.cols-3,
+        .cfg-grid.cols-4,
+        .field-grid,
+        .field-grid.cols-3 {
+          grid-template-columns: 1fr;
+        }
+        .cfg-card.span-2,
+        .field.span-2 {
+          grid-column: span 1;
+        }
+        .search-wrap {
+          display: none;
+        }
+        .link-pill {
+          display: none;
+        }
+        .panel-subtitle {
+          display: none;
+        }
+      }
+    </style>
+  </head>
+  <body style="background: #070910; color: #f8fafc">
+    <!-- Ambient Backdrop (Inherits Player Cache) -->
+    <div class="bg-stage" aria-hidden="true">
+      <div id="bgLayerA" class="bg-art-layer"></div>
+      <div class="bg-scrim"></div>
+    </div>
+
+    <div class="app" id="appRoot">
+      <!-- Top Glass Header -->
+      <header class="topbar glass-panel">
+        <div class="brand">
+          <div class="brand-dot" aria-hidden="true">
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <circle cx="12" cy="12" r="3"></circle>
+              <path
+                d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l-.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"
+              ></path>
+            </svg>
+          </div>
+          <span>Configuration</span>
+        </div>
+
+        <div class="search-wrap">
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <circle cx="11" cy="11" r="8"></circle>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+          </svg>
+          <input
+            id="searchBox"
+            type="search"
+            placeholder="Search settings"
+            autocomplete="off"
+          />
+        </div>
+
+        <nav class="top-actions">
+          <button
+            id="btnLinkRoot"
+            class="link-pill"
+            type="button"
+            title="Link Local SD Folder (Offline Mode)"
+          >
+            <span class="link-dot" aria-hidden="true"></span>
+            <span id="rootState">Link SD Folder</span>
+          </button>
+
+          <button
+            id="btnRefresh"
+            class="icon-btn"
+            type="button"
+            title="Reload Configuration & Telemetry"
+            aria-label="Reload Configuration & Telemetry"
+          >
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2.1"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"></path>
+              <polyline points="21 3 21 8 16 8"></polyline>
+            </svg>
+          </button>
+
+          <a
+            href="sdCard.html"
+            class="icon-btn"
+            title="SD Card Manager"
+            aria-label="SD Card Manager"
+          >
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2.1"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path
+                d="M6 2h9l5 5v13a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z"
+              ></path>
+              <line x1="9" y1="6" x2="9" y2="10"></line>
+              <line x1="12" y1="6" x2="12" y2="10"></line>
+              <line x1="15" y1="6" x2="15" y2="10"></line>
+            </svg>
+          </a>
+
+          <a
+            href="songUpload.html"
+            class="icon-btn"
+            title="Song Uploader"
+            aria-label="Song Uploader"
+          >
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2.1"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="17 8 12 3 7 8"></polyline>
+              <line x1="12" y1="3" x2="12" y2="15"></line>
+            </svg>
+          </a>
+
+          <a
+            href="player.html"
+            class="icon-btn"
+            title="Back to Music Player"
+            aria-label="Back to Music Player"
+          >
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2.1"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M9 18V5l12-2v13"></path>
+              <circle cx="6" cy="18" r="3"></circle>
+              <circle cx="18" cy="16" r="3"></circle>
+            </svg>
+          </a>
+        </nav>
+      </header>
+
+      <!-- Main Workspace -->
+      <main class="workspace">
+        <!-- Left Sidebar: Categories & Live Device Pulse -->
+        <aside class="sidebar glass-panel scroll-area">
+          <section class="side-block">
+            <div class="section-head">
+              <span class="section-label">Categories</span>
+              <span id="deviceModeBadge" class="tag-pill info">Checking</span>
+            </div>
+            <ul class="nav-list" id="navList" role="tablist">
+              <li>
+                <button
+                  class="nav-item-btn active"
+                  type="button"
+                  data-pane="network"
+                  role="tab"
+                  aria-selected="true"
+                >
+                  <span class="nav-item-left">
+                    <svg
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    >
+                      <path d="M5 12.55a11 11 0 0 1 14.08 0"></path>
+                      <path d="M1.42 9a16 16 0 0 1 21.16 0"></path>
+                      <path d="M8.53 16.11a6 6 0 0 1 6.95 0"></path>
+                      <line x1="12" y1="20" x2="12.01" y2="20"></line>
+                    </svg>
+                    <span>Network</span>
+                  </span>
+                  <span id="navBadgeNet" class="nav-badge">--</span>
+                </button>
+              </li>
+              <li>
+                <button
+                  class="nav-item-btn"
+                  type="button"
+                  data-pane="storage"
+                  role="tab"
+                  aria-selected="false"
+                >
+                  <span class="nav-item-left">
+                    <svg
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    >
+                      <ellipse cx="12" cy="5" rx="9" ry="3"></ellipse>
+                      <path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"></path>
+                      <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path>
+                    </svg>
+                    <span>Storage</span>
+                  </span>
+                  <span id="navBadgeStorage" class="nav-badge">--</span>
+                </button>
+              </li>
+              <li>
+                <button
+                  class="nav-item-btn"
+                  type="button"
+                  data-pane="admin"
+                  role="tab"
+                  aria-selected="false"
+                >
+                  <span class="nav-item-left">
+                    <svg
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    >
+                      <path
+                        d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"
+                      ></path>
+                    </svg>
+                    <span>Administrator</span>
+                  </span>
+                  <span id="navBadgeUsers" class="nav-badge">1</span>
+                </button>
+              </li>
+              <li>
+                <button
+                  class="nav-item-btn"
+                  type="button"
+                  data-pane="performance"
+                  role="tab"
+                  aria-selected="false"
+                >
+                  <span class="nav-item-left">
+                    <svg
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    >
+                      <polyline
+                        points="22 12 18 12 15 21 9 3 6 12 2 12"
+                      ></polyline>
+                    </svg>
+                    <span>Performance</span>
+                  </span>
+                  <span id="navBadgeTemp" class="nav-badge">--°C</span>
+                </button>
+              </li>
+              <li>
+                <button
+                  class="nav-item-btn"
+                  type="button"
+                  data-pane="backup"
+                  role="tab"
+                  aria-selected="false"
+                >
+                  <span class="nav-item-left">
+                    <svg
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    >
+                      <path
+                        d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"
+                      ></path>
+                      <polyline points="7 10 12 15 17 10"></polyline>
+                      <line x1="12" y1="15" x2="12" y2="3"></line>
+                    </svg>
+                    <span>Backup</span>
+                  </span>
+                  <span class="nav-badge">JSON</span>
+                </button>
+              </li>
+              <li>
+                <button
+                  class="nav-item-btn"
+                  type="button"
+                  data-pane="others"
+                  role="tab"
+                  aria-selected="false"
+                >
+                  <span class="nav-item-left">
+                    <svg
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    >
+                      <line x1="4" y1="21" x2="4" y2="14"></line>
+                      <line x1="4" y1="10" x2="4" y2="3"></line>
+                      <line x1="12" y1="21" x2="12" y2="12"></line>
+                      <line x1="12" y1="8" x2="12" y2="3"></line>
+                      <line x1="20" y1="21" x2="20" y2="16"></line>
+                      <line x1="20" y1="12" x2="20" y2="3"></line>
+                      <line x1="1" y1="14" x2="7" y2="14"></line>
+                      <line x1="9" y1="8" x2="15" y2="8"></line>
+                      <line x1="17" y1="16" x2="23" y2="16"></line>
+                    </svg>
+                    <span>Others</span>
+                  </span>
+                  <span class="nav-badge">App</span>
+                </button>
+              </li>
+            </ul>
+          </section>
+
+          <!-- Live Snapshot Card -->
+          <section class="side-block">
+            <div class="section-head">
+              <span class="section-label">Device Snapshot</span>
+              <span id="sideClock" class="section-count">--:--</span>
+            </div>
+            <div class="tool-card">
+              <div class="kv-list">
+                <div class="kv-row">
+                  <span class="kv-key">WiFi</span>
+                  <span id="sideSsid" class="kv-val">--</span>
+                </div>
+                <div class="kv-row">
+                  <span class="kv-key">IP Address</span>
+                  <span id="sideIp" class="kv-val">--</span>
+                </div>
+                <div class="kv-row">
+                  <span class="kv-key">mDNS</span>
+                  <span id="sideMdns" class="kv-val">mplayer.local</span>
+                </div>
+                <div class="kv-row">
+                  <span class="kv-key">Signal</span>
+                  <span id="sideSignal" class="kv-val">--</span>
+                </div>
+                <div class="kv-row">
+                  <span class="kv-key">Uptime</span>
+                  <span id="sideUptime" class="kv-val">--</span>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Quick Actions -->
+          <section class="side-block">
+            <div class="section-head">
+              <span class="section-label">Quick Actions</span>
+            </div>
+            <div class="tool-card">
+              <a href="sdCard.html" class="glass-btn" style="width: 100%">
+                Open SD Card Manager
+              </a>
+              <button
+                id="btnSideRestart"
+                class="glass-btn warn"
+                type="button"
+                style="width: 100%"
+              >
+                Restart Device
+              </button>
+            </div>
+          </section>
+        </aside>
+
+        <!-- Right Main Panel -->
+        <section class="main-panel glass-panel">
+          <div class="panel-header">
+            <div class="panel-title-wrap">
+              <h1 id="panelTitle" class="panel-title">Network</h1>
+              <span id="panelSubtitle" class="panel-subtitle"
+                >WiFi, IP Assignment, mDNS &amp; Connection Status</span
+              >
+            </div>
+            <div class="panel-header-right">
+              <div id="perfControls" class="field-row" hidden>
+                <select
+                  id="perfInterval"
+                  class="glass-select"
+                  style="width: auto; height: 30px; font-size: 0.75rem"
+                  aria-label="Telemetry refresh interval"
+                >
+                  <option value="2000">Live: 2s</option>
+                  <option value="5000" selected>Live: 5s</option>
+                  <option value="10000">Live: 10s</option>
+                  <option value="0">Manual</option>
+                </select>
+                <button id="btnPerfNow" class="glass-btn sm" type="button">
+                  Poll Now
+                </button>
+              </div>
+              <span id="panelMeta" class="tag-pill ok">Online</span>
+            </div>
+          </div>
+
+          <div class="pane-scroll" id="paneScroll">
+            <div id="searchBanner" class="search-banner" hidden>
+              <span id="searchBannerText">Showing matching settings</span>
+              <button id="btnClearSearch" class="glass-btn sm" type="button">
+                Clear Search
+              </button>
+            </div>
+
+            <!-- ==================== PANE 1: NETWORK ==================== -->
+            <div id="paneNetwork" class="pane active" data-pane-name="network">
+              <div class="cfg-grid">
+                <!-- Network Status -->
+                <div
+                  class="cfg-card span-2"
+                  data-search="network status connected wifi ssid ip address signal strength dbm percentage mac"
+                >
+                  <div class="cfg-card-head">
+                    <div class="cfg-card-title-wrap">
+                      <svg
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2"
+                      >
+                        <path d="M5 12.55a11 11 0 0 1 14.08 0"></path>
+                        <path d="M1.42 9a16 16 0 0 1 21.16 0"></path>
+                        <path d="M8.53 16.11a6 6 0 0 1 6.95 0"></path>
+                        <line x1="12" y1="20" x2="12.01" y2="20"></line>
+                      </svg>
+                      <span class="cfg-card-title">Connection Status</span>
+                    </div>
+                    <div class="field-row">
+                      <span id="netConnBadge" class="tag-pill ok"
+                        >Connected</span
+                      >
+                      <button
+                        id="btnForgetCurrentWifi"
+                        class="glass-btn danger sm"
+                        type="button"
+                      >
+                        Forget WiFi
+                      </button>
+                    </div>
+                  </div>
+
+                  <div class="cfg-grid cols-4">
+                    <div class="metric-box">
+                      <span class="metric-label">Connected WiFi</span>
+                      <span id="netStatusSsid" class="metric-big">--</span>
+                      <span id="netStatusMode" class="metric-sub"
+                        >STA Mode</span
+                      >
+                    </div>
+                    <div class="metric-box">
+                      <span class="metric-label">IP Address</span>
+                      <span id="netStatusIp" class="metric-big">--</span>
+                      <span id="netStatusAssign" class="metric-sub"
+                        >DHCP Assigned</span
+                      >
+                    </div>
+                    <div class="metric-box">
+                      <span class="metric-label">Signal Strength</span>
+                      <div class="sig-wrap">
+                        <span id="netStatusSigPct" class="metric-big">--%</span>
+                        <span id="netStatusSigBars" class="sig-bars"
+                          ><i></i><i></i><i></i><i></i
+                        ></span>
+                      </div>
+                      <span id="netStatusSigDbm" class="metric-sub"
+                        >-- dBm</span
+                      >
+                    </div>
+                    <div class="metric-box">
+                      <span class="metric-label">mDNS &amp; MAC</span>
+                      <span
+                        id="netStatusMdns"
+                        class="metric-big"
+                        style="font-size: 1.02rem"
+                        >mplayer.local</span
+                      >
+                      <span id="netStatusMac" class="metric-sub"
+                        >MAC: --:--:--</span
+                      >
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Connect WiFi -->
+                <div
+                  class="cfg-card"
+                  data-search="connect wifi scan ssid password network wireless"
+                >
+                  <div class="cfg-card-head">
+                    <div class="cfg-card-title-wrap">
+                      <svg
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2"
+                      >
+                        <circle cx="12" cy="12" r="10"></circle>
+                        <line x1="2" y1="12" x2="22" y2="12"></line>
+                        <path
+                          d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"
+                        ></path>
+                      </svg>
+                      <span class="cfg-card-title">Connect WiFi</span>
+                    </div>
+                    <button id="btnScanWifi" class="glass-btn sm" type="button">
+                      Scan Networks
+                    </button>
+                  </div>
+
+                  <div class="field-grid">
+                    <div class="field span-2">
+                      <label class="field-label" for="wifiSsid"
+                        >Network SSID</label
+                      >
+                      <input
+                        id="wifiSsid"
+                        class="glass-input"
+                        type="text"
+                        placeholder="Select from scan or enter SSID"
+                        autocomplete="off"
+                      />
+                    </div>
+                    <div class="field span-2">
+                      <label class="field-label" for="wifiPass"
+                        >WiFi Password</label
+                      >
+                      <div class="pass-wrap">
+                        <input
+                          id="wifiPass"
+                          class="glass-input"
+                          type="password"
+                          placeholder="Leave blank for open network"
+                          autocomplete="new-password"
+                        />
+                        <button
+                          type="button"
+                          class="pass-eye"
+                          data-toggle-pass="wifiPass"
+                          aria-label="Toggle password visibility"
+                        >
+                          <svg
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="2"
+                          >
+                            <path
+                              d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"
+                            ></path>
+                            <circle cx="12" cy="12" r="3"></circle>
+                          </svg>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="field-row" style="justify-content: flex-end">
+                    <button
+                      id="btnConnectWifi"
+                      class="glass-btn primary"
+                      type="button"
+                    >
+                      Connect
+                    </button>
+                  </div>
+
+                  <div class="table-wrap">
+                    <div class="table-scroll" style="max-height: 175px">
+                      <table class="glass-table">
+                        <thead>
+                          <tr>
+                            <th>Nearby SSID</th>
+                            <th>Signal</th>
+                            <th>Action</th>
+                          </tr>
+                        </thead>
+                        <tbody id="wifiScanTable">
+                          <tr>
+                            <td colspan="3" class="table-empty">
+                              Click "Scan Networks" to discover nearby WiFi
+                            </td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Forget / Saved WiFi + mDNS -->
+                <div
+                  class="cfg-card"
+                  data-search="forget wifi saved networks mdns enable disable default mplayer.local hostname edit"
+                >
+                  <div class="cfg-card-head">
+                    <div class="cfg-card-title-wrap">
+                      <svg
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2"
+                      >
+                        <rect
+                          x="2"
+                          y="2"
+                          width="20"
+                          height="8"
+                          rx="2"
+                          ry="2"
+                        ></rect>
+                        <rect
+                          x="2"
+                          y="14"
+                          width="20"
+                          height="8"
+                          rx="2"
+                          ry="2"
+                        ></rect>
+                        <line x1="6" y1="6" x2="6.01" y2="6"></line>
+                        <line x1="6" y1="18" x2="6.01" y2="18"></line>
+                      </svg>
+                      <span class="cfg-card-title"
+                        >mDNS &amp; Saved Networks</span
+                      >
+                    </div>
+                    <span id="mdnsStatePill" class="tag-pill ok">Enabled</span>
+                  </div>
+
+                  <div class="toggle-row">
+                    <div class="toggle-info">
+                      <span class="toggle-title">Enable mDNS Discovery</span>
+                      <span class="toggle-sub"
+                        >Access device via local hostname without typing
+                        IP</span
+                      >
+                    </div>
+                    <label class="switch">
+                      <input id="mdnsEnabled" type="checkbox" checked />
+                      <span class="switch-track"></span>
+                    </label>
+                  </div>
+
+                  <div class="field">
+                    <label class="field-label" for="mdnsHost">
+                      <span>mDNS Hostname</span>
+                      <span style="color: var(--text-muted)"
+                        >Default: mplayer.local</span
+                      >
+                    </label>
+                    <div class="field-row">
+                      <input
+                        id="mdnsHost"
+                        class="glass-input"
+                        type="text"
+                        value="mplayer.local"
+                        placeholder="mplayer.local"
+                        autocomplete="off"
+                      />
+                      <button
+                        id="btnMdnsDefault"
+                        class="glass-btn sm"
+                        type="button"
+                        title="Reset to mplayer.local"
+                      >
+                        Default
+                      </button>
+                    </div>
+                  </div>
+
+                  <div class="section-head" style="margin-top: 4px">
+                    <span class="section-label">Saved WiFi Profiles</span>
+                    <span id="savedWifiCount" class="section-count">0</span>
+                  </div>
+
+                  <div class="table-wrap">
+                    <div class="table-scroll" style="max-height: 135px">
+                      <table class="glass-table">
+                        <thead>
+                          <tr>
+                            <th>SSID</th>
+                            <th>Status</th>
+                            <th>Action</th>
+                          </tr>
+                        </thead>
+                        <tbody id="savedWifiTable"></tbody>
+                      </table>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- IP Assignment (DHCP / Static) -->
+                <div
+                  class="cfg-card span-2"
+                  data-search="ip assignment dhcp static subnet mask gateway dns primary secondary"
+                >
+                  <div class="cfg-card-head">
+                    <div class="cfg-card-title-wrap">
+                      <svg
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2"
+                      >
+                        <rect x="3" y="3" width="18" height="18" rx="2"></rect>
+                        <path d="M9 9h6v6H9z"></path>
+                      </svg>
+                      <span class="cfg-card-title">IP Assignment</span>
+                    </div>
+                    <div class="segmented" role="group" aria-label="IP Mode">
+                      <button
+                        id="btnIpDhcp"
+                        class="seg-btn active"
+                        type="button"
+                        data-ip-mode="dhcp"
+                      >
+                        DHCP
+                      </button>
+                      <button
+                        id="btnIpStatic"
+                        class="seg-btn"
+                        type="button"
+                        data-ip-mode="static"
+                      >
+                        Static IP
+                      </button>
+                    </div>
+                  </div>
+
+                  <p class="cfg-card-desc" id="ipModeHint">
+                    DHCP automatically obtains an IP address, gateway, and DNS
+                    from your router.
+                  </p>
+
+                  <div id="staticIpFields" class="field-grid cols-3">
+                    <div class="field">
+                      <label class="field-label" for="staticIp"
+                        >Static IP Address</label
+                      >
+                      <input
+                        id="staticIp"
+                        class="glass-input"
+                        type="text"
+                        placeholder="192.168.1.120"
+                      />
+                    </div>
+                    <div class="field">
+                      <label class="field-label" for="staticSubnet"
+                        >Subnet Mask</label
+                      >
+                      <input
+                        id="staticSubnet"
+                        class="glass-input"
+                        type="text"
+                        placeholder="255.255.255.0"
+                      />
+                    </div>
+                    <div class="field">
+                      <label class="field-label" for="staticGateway"
+                        >Default Gateway</label
+                      >
+                      <input
+                        id="staticGateway"
+                        class="glass-input"
+                        type="text"
+                        placeholder="192.168.1.1"
+                      />
+                    </div>
+                    <div class="field">
+                      <label class="field-label" for="staticDns1"
+                        >Primary DNS</label
+                      >
+                      <input
+                        id="staticDns1"
+                        class="glass-input"
+                        type="text"
+                        placeholder="8.8.8.8"
+                      />
+                    </div>
+                    <div class="field">
+                      <label class="field-label" for="staticDns2"
+                        >Secondary DNS</label
+                      >
+                      <input
+                        id="staticDns2"
+                        class="glass-input"
+                        type="text"
+                        placeholder="1.1.1.1"
+                      />
+                    </div>
+                    <div class="field" style="justify-content: flex-end">
+                      <button
+                        id="btnUseCurrentIp"
+                        class="glass-btn"
+                        type="button"
+                      >
+                        Fill From Active DHCP
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- ==================== PANE 2: STORAGE ==================== -->
+            <div id="paneStorage" class="pane" data-pane-name="storage">
+              <div class="cfg-grid">
+                <!-- RAM Usage -->
+                <div
+                  class="cfg-card"
+                  data-search="storage ram usage heap memory internal free"
+                >
+                  <div class="cfg-card-head">
+                    <span class="cfg-card-title">RAM</span>
+                    <span id="stRamPctBadge" class="tag-pill info">--%</span>
+                  </div>
+                  <div class="metric-big" id="stRamBig">-- / --</div>
+                  <div class="meter-track">
+                    <div id="stRamBar" class="meter-fill"></div>
+                  </div>
+                  <div class="metric-sub">
+                    <span id="stRamFree">Free: --</span>
+                    <span id="stRamMin">Min Free Heap: --</span>
+                  </div>
+                </div>
+
+                <!-- PSRAM Usage -->
+                <div
+                  class="cfg-card"
+                  data-search="storage psram usage external spi memory"
+                >
+                  <div class="cfg-card-head">
+                    <span class="cfg-card-title">PSRAM</span>
+                    <span id="stPsramPctBadge" class="tag-pill info">--%</span>
+                  </div>
+                  <div class="metric-big" id="stPsramBig">-- / --</div>
+                  <div class="meter-track">
+                    <div id="stPsramBar" class="meter-fill"></div>
+                  </div>
+                  <div class="metric-sub">
+                    <span id="stPsramFree">Free: --</span>
+                    <span id="stPsramState">Status: --</span>
+                  </div>
+                </div>
+
+                <!-- SPIFFS Usage -->
+                <div
+                  class="cfg-card"
+                  data-search="storage spiffs usage flash filesystem web ui"
+                >
+                  <div class="cfg-card-head">
+                    <span class="cfg-card-title">SPIFFS</span>
+                    <span id="stSpiffsPctBadge" class="tag-pill info">--%</span>
+                  </div>
+                  <div class="metric-big" id="stSpiffsBig">-- / --</div>
+                  <div class="meter-track">
+                    <div id="stSpiffsBar" class="meter-fill"></div>
+                  </div>
+                  <div class="metric-sub">
+                    <span id="stSpiffsFree">Free: --</span>
+                    <span>System &amp; UI Assets</span>
+                  </div>
+                </div>
+
+                <!-- SD Card Usage + Format -->
+                <div
+                  class="cfg-card"
+                  data-search="storage sd card format fat32 music songs library"
+                >
+                  <div class="cfg-card-head">
+                    <span class="cfg-card-title">SD Card</span>
+                    <span id="stSdStateBadge" class="tag-pill ok">Mounted</span>
+                  </div>
+                  <div class="metric-big" id="stSdBig">-- / --</div>
+                  <div class="meter-track">
+                    <div id="stSdBar" class="meter-fill"></div>
+                  </div>
+                  <div class="metric-sub">
+                    <span id="stSdFree">Free: --</span>
+                    <span id="stSdType">Type: --</span>
+                  </div>
+                  <div
+                    class="field-row"
+                    style="justify-content: space-between; margin-top: 4px"
+                  >
+                    <a href="sdCard.html" class="glass-btn sm"
+                      >Manage SD Files</a
+                    >
+                    <button
+                      id="btnFormatSd"
+                      class="glass-btn danger sm"
+                      type="button"
+                    >
+                      Format SD Card
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- ==================== PANE 3: ADMINISTRATOR ==================== -->
+            <div id="paneAdmin" class="pane" data-pane-name="admin">
+              <div class="cfg-grid">
+                <!-- Time & NTP -->
+                <div
+                  class="cfg-card span-2"
+                  data-search="administrator time ntp server format 12h 24h timezone sync clock"
+                >
+                  <div class="cfg-card-head">
+                    <div class="cfg-card-title-wrap">
+                      <svg
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2"
+                      >
+                        <circle cx="12" cy="12" r="10"></circle>
+                        <polyline points="12 6 12 12 16 14"></polyline>
+                      </svg>
+                      <span class="cfg-card-title"
+                        >Time &amp; NTP Synchronization</span
+                      >
+                    </div>
+                    <div class="field-row">
+                      <span id="adminLiveClock" class="tag-pill info"
+                        >--:--:--</span
+                      >
+                      <button
+                        id="btnSyncTime"
+                        class="glass-btn primary sm"
+                        type="button"
+                      >
+                        Sync Now
+                      </button>
+                    </div>
+                  </div>
+
+                  <div class="field-grid cols-3">
+                    <div class="field">
+                      <label class="field-label" for="ntpServer"
+                        >Primary NTP Server</label
+                      >
+                      <input
+                        id="ntpServer"
+                        class="glass-input"
+                        type="text"
+                        placeholder="pool.ntp.org"
+                      />
+                    </div>
+                    <div class="field">
+                      <label class="field-label" for="ntpServer2"
+                        >Fallback NTP Server</label
+                      >
+                      <input
+                        id="ntpServer2"
+                        class="glass-input"
+                        type="text"
+                        placeholder="time.google.com"
+                      />
+                    </div>
+                    <div class="field">
+                      <label class="field-label" for="timeFormat"
+                        >Time Format</label
+                      >
+                      <select id="timeFormat" class="glass-select">
+                        <option value="24h">24-Hour (19:30)</option>
+                        <option value="12h">12-Hour (7:30 PM)</option>
+                      </select>
+                    </div>
+                    <div class="field span-2">
+                      <label class="field-label" for="timeZone"
+                        >Time Zone</label
+                      >
+                      <select id="timeZone" class="glass-select">
+                        <option value="Asia/Kolkata">
+                          Asia/Kolkata — IST (UTC+05:30)
+                        </option>
+                        <option value="UTC">UTC (UTC+00:00)</option>
+                        <option value="Europe/London">
+                          Europe/London — GMT/BST
+                        </option>
+                        <option value="Europe/Berlin">
+                          Europe/Berlin — CET/CEST
+                        </option>
+                        <option value="Asia/Dubai">
+                          Asia/Dubai — GST (UTC+04:00)
+                        </option>
+                        <option value="Asia/Dhaka">
+                          Asia/Dhaka — BST (UTC+06:00)
+                        </option>
+                        <option value="Asia/Singapore">
+                          Asia/Singapore — SGT (UTC+08:00)
+                        </option>
+                        <option value="Asia/Tokyo">
+                          Asia/Tokyo — JST (UTC+09:00)
+                        </option>
+                        <option value="Australia/Sydney">
+                          Australia/Sydney — AEST/AEDT
+                        </option>
+                        <option value="America/New_York">
+                          America/New_York — EST/EDT
+                        </option>
+                        <option value="America/Chicago">
+                          America/Chicago — CST/CDT
+                        </option>
+                        <option value="America/Los_Angeles">
+                          America/Los_Angeles — PST/PDT
+                        </option>
+                      </select>
+                    </div>
+                    <div class="field">
+                      <label class="field-label">Last Synced</label>
+                      <div
+                        id="lastSyncLabel"
+                        class="glass-input"
+                        style="
+                          display: flex;
+                          align-items: center;
+                          color: var(--text-secondary);
+                        "
+                      >
+                        Not synced yet
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Users Management -->
+                <div
+                  class="cfg-card"
+                  data-search="administrator user add admin standard show remove account password role"
+                >
+                  <div class="cfg-card-head">
+                    <div class="cfg-card-title-wrap">
+                      <svg
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2"
+                      >
+                        <path
+                          d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"
+                        ></path>
+                        <circle cx="9" cy="7" r="4"></circle>
+                        <path d="M23 21v-2a4 4 0 0 0-3-3.87"></path>
+                        <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
+                      </svg>
+                      <span class="cfg-card-title">User Management</span>
+                    </div>
+                    <span id="userCountBadge" class="tag-pill neutral"
+                      >1 user</span
+                    >
+                  </div>
+
+                  <div class="field-grid">
+                    <div class="field">
+                      <label class="field-label" for="newUserName"
+                        >Username</label
+                      >
+                      <input
+                        id="newUserName"
+                        class="glass-input"
+                        type="text"
+                        placeholder="e.g. listener"
+                        autocomplete="off"
+                      />
+                    </div>
+                    <div class="field">
+                      <label class="field-label" for="newUserRole">Role</label>
+                      <select id="newUserRole" class="glass-select">
+                        <option value="standard">Standard</option>
+                        <option value="admin">Admin</option>
+                      </select>
+                    </div>
+                    <div class="field span-2">
+                      <label class="field-label" for="newUserPass"
+                        >Password</label
+                      >
+                      <div class="field-row">
+                        <div class="pass-wrap" style="flex: 1">
+                          <input
+                            id="newUserPass"
+                            class="glass-input"
+                            type="password"
+                            placeholder="Minimum 4 characters"
+                            autocomplete="new-password"
+                          />
+                          <button
+                            type="button"
+                            class="pass-eye"
+                            data-toggle-pass="newUserPass"
+                            aria-label="Toggle password visibility"
+                          >
+                            <svg
+                              viewBox="0 0 24 24"
+                              fill="none"
+                              stroke="currentColor"
+                              stroke-width="2"
+                            >
+                              <path
+                                d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"
+                              ></path>
+                              <circle cx="12" cy="12" r="3"></circle>
+                            </svg>
+                          </button>
+                        </div>
+                        <button
+                          id="btnAddUser"
+                          class="glass-btn primary"
+                          type="button"
+                        >
+                          Add User
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="table-wrap">
+                    <div class="table-scroll" style="max-height: 210px">
+                      <table class="glass-table">
+                        <thead>
+                          <tr>
+                            <th>Username</th>
+                            <th>Role</th>
+                            <th>Action</th>
+                          </tr>
+                        </thead>
+                        <tbody id="usersTable"></tbody>
+                      </table>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- User Verification & Login Policy -->
+                <div
+                  class="cfg-card"
+                  data-search="administrator user verification login policy pin session timeout lockout guest authentication security"
+                >
+                  <div class="cfg-card-head">
+                    <div class="cfg-card-title-wrap">
+                      <svg
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2"
+                      >
+                        <rect
+                          x="3"
+                          y="11"
+                          width="18"
+                          height="11"
+                          rx="2"
+                          ry="2"
+                        ></rect>
+                        <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+                      </svg>
+                      <span class="cfg-card-title"
+                        >Verification &amp; Login Policy</span
+                      >
+                    </div>
+                    <span id="policyStatePill" class="tag-pill neutral"
+                      >Open</span
+                    >
+                  </div>
+
+                  <div class="toggle-row">
+                    <div class="toggle-info">
+                      <span class="toggle-title"
+                        >Require Login / Verification</span
+                      >
+                      <span class="toggle-sub"
+                        >Protect configuration, SD manager &amp; uploads</span
+                      >
+                    </div>
+                    <label class="switch">
+                      <input id="polRequireLogin" type="checkbox" />
+                      <span class="switch-track"></span>
+                    </label>
+                  </div>
+
+                  <div class="field-grid">
+                    <div class="field">
+                      <label class="field-label" for="polVerifyMode"
+                        >Verification Method</label
+                      >
+                      <select id="polVerifyMode" class="glass-select">
+                        <option value="password">
+                          Username &amp; Password
+                        </option>
+                        <option value="pin">Quick PIN (X-Pin Header)</option>
+                        <option value="both">User Login + PIN Fallback</option>
+                      </select>
+                    </div>
+                    <div class="field">
+                      <label class="field-label" for="polPin"
+                        >Admin PIN (4–8 digits)</label
+                      >
+                      <div class="pass-wrap">
+                        <input
+                          id="polPin"
+                          class="glass-input"
+                          type="password"
+                          inputmode="numeric"
+                          placeholder="Optional PIN"
+                          autocomplete="new-password"
+                        />
+                        <button
+                          type="button"
+                          class="pass-eye"
+                          data-toggle-pass="polPin"
+                          aria-label="Toggle PIN visibility"
+                        >
+                          <svg
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="2"
+                          >
+                            <path
+                              d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"
+                            ></path>
+                            <circle cx="12" cy="12" r="3"></circle>
+                          </svg>
+                        </button>
+                      </div>
+                    </div>
+                    <div class="field">
+                      <label class="field-label" for="polTimeout"
+                        >Session Timeout</label
+                      >
+                      <select id="polTimeout" class="glass-select">
+                        <option value="15">15 Minutes</option>
+                        <option value="30">30 Minutes</option>
+                        <option value="60">1 Hour</option>
+                        <option value="240">4 Hours</option>
+                        <option value="1440">24 Hours</option>
+                        <option value="0">Never Expire</option>
+                      </select>
+                    </div>
+                    <div class="field">
+                      <label class="field-label" for="polMaxAttempts"
+                        >Max Failed Attempts</label
+                      >
+                      <select id="polMaxAttempts" class="glass-select">
+                        <option value="3">3 Attempts</option>
+                        <option value="5">5 Attempts</option>
+                        <option value="10">10 Attempts</option>
+                        <option value="0">Unlimited</option>
+                      </select>
+                    </div>
+                    <div class="field span-2">
+                      <label class="field-label" for="polLockoutMin"
+                        >Lockout Duration (Minutes)</label
+                      >
+                      <input
+                        id="polLockoutMin"
+                        class="glass-input"
+                        type="number"
+                        min="1"
+                        max="120"
+                        value="10"
+                      />
+                    </div>
+                  </div>
+
+                  <div class="toggle-row">
+                    <div class="toggle-info">
+                      <span class="toggle-title">Allow Guest Playback</span>
+                      <span class="toggle-sub"
+                        >Let visitors play songs without signing in</span
+                      >
+                    </div>
+                    <label class="switch">
+                      <input id="polGuestPlay" type="checkbox" checked />
+                      <span class="switch-track"></span>
+                    </label>
+                  </div>
+
+                  <div class="toggle-row">
+                    <div class="toggle-info">
+                      <span class="toggle-title"
+                        >Allow Standard Users to Upload</span
+                      >
+                      <span class="toggle-sub"
+                        >Grant upload permission on songUpload.html</span
+                      >
+                    </div>
+                    <label class="switch">
+                      <input id="polStdUpload" type="checkbox" />
+                      <span class="switch-track"></span>
+                    </label>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- ==================== PANE 4: PERFORMANCE ==================== -->
+            <div id="panePerformance" class="pane" data-pane-name="performance">
+              <div class="cfg-grid cols-4">
+                <div
+                  class="cfg-card"
+                  data-search="performance cpu temperature thermal sensor"
+                >
+                  <div class="cfg-card-head">
+                    <span class="metric-label">CPU Temp</span>
+                    <span id="pfTempBadge" class="tag-pill ok">Normal</span>
+                  </div>
+                  <div id="pfTempVal" class="metric-big">-- °C</div>
+                  <div class="meter-track">
+                    <div id="pfTempBar" class="meter-fill ok"></div>
+                  </div>
+                  <div class="metric-sub">
+                    <span id="pfCpuFreq">-- MHz</span>
+                    <span>Limit: 85°C</span>
+                  </div>
+                </div>
+
+                <div
+                  class="cfg-card"
+                  data-search="performance system uptime boot time"
+                >
+                  <div class="cfg-card-head">
+                    <span class="metric-label">System Uptime</span>
+                    <span class="tag-pill info">Active</span>
+                  </div>
+                  <div id="pfUptimeVal" class="metric-big">--</div>
+                  <div class="metric-sub">
+                    <span id="pfResetReason">Reset: --</span>
+                  </div>
+                </div>
+
+                <div
+                  class="cfg-card"
+                  data-search="performance ssid ip signal strength dbm wifi"
+                >
+                  <div class="cfg-card-head">
+                    <span class="metric-label">WiFi Link</span>
+                    <span id="pfSigBadge" class="tag-pill ok">--%</span>
+                  </div>
+                  <div
+                    id="pfSsidVal"
+                    class="metric-big"
+                    style="font-size: 1.05rem"
+                  >
+                    --
+                  </div>
+                  <div class="metric-sub">
+                    <span id="pfIpVal">--</span>
+                    <span id="pfDbmVal">-- dBm</span>
+                  </div>
+                </div>
+
+                <div
+                  class="cfg-card"
+                  data-search="performance clients connected active sessions"
+                >
+                  <div class="cfg-card-head">
+                    <span class="metric-label">Active Clients</span>
+                    <span class="tag-pill neutral">HTTP / WS</span>
+                  </div>
+                  <div id="pfClientsCount" class="metric-big">0</div>
+                  <div class="metric-sub">
+                    <span id="pfClientsSub">0 streaming</span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Upload / Download Speed + Live Graph -->
+              <div class="cfg-grid">
+                <div
+                  class="cfg-card span-2"
+                  data-search="performance upload download speed throughput bandwidth network"
+                >
+                  <div class="cfg-card-head">
+                    <div class="cfg-card-title-wrap">
+                      <svg
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2"
+                      >
+                        <polyline
+                          points="22 12 18 12 15 21 9 3 6 12 2 12"
+                        ></polyline>
+                      </svg>
+                      <span class="cfg-card-title"
+                        >Upload / Download Speed</span
+                      >
+                    </div>
+                    <div class="spark-legend">
+                      <span
+                        ><i class="spark-dot" style="background: #38bdf8"></i
+                        >Down: <strong id="pfDownVal">0 KB/s</strong></span
+                      >
+                      <span
+                        ><i class="spark-dot" style="background: #a78bfa"></i
+                        >Up: <strong id="pfUpVal">0 KB/s</strong></span
+                      >
+                    </div>
+                  </div>
+                  <div class="spark-box">
+                    <svg
+                      id="speedSparkSvg"
+                      class="spark-svg"
+                      viewBox="0 0 600 80"
+                      preserveAspectRatio="none"
+                    >
+                      <polyline
+                        id="sparkDownLine"
+                        fill="none"
+                        stroke="#38bdf8"
+                        stroke-width="2.2"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        points="0,78 600,78"
+                      ></polyline>
+                      <polyline
+                        id="sparkUpLine"
+                        fill="none"
+                        stroke="#a78bfa"
+                        stroke-width="2.2"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        points="0,78 600,78"
+                      ></polyline>
+                    </svg>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Memory & Storage Live Cards -->
+              <div
+                class="cfg-grid cols-4"
+                data-search="performance ram psram spiffs sd card usage memory"
+              >
+                <div class="cfg-card">
+                  <div class="cfg-card-head">
+                    <span class="metric-label">RAM Usage</span>
+                    <span id="pfRamPct" class="tag-pill info">--%</span>
+                  </div>
+                  <div
+                    id="pfRamVal"
+                    class="metric-big"
+                    style="font-size: 1.05rem"
+                  >
+                    --
+                  </div>
+                  <div class="meter-track">
+                    <div id="pfRamBar" class="meter-fill"></div>
+                  </div>
+                </div>
+
+                <div class="cfg-card">
+                  <div class="cfg-card-head">
+                    <span class="metric-label">PSRAM Usage</span>
+                    <span id="pfPsramPct" class="tag-pill info">--%</span>
+                  </div>
+                  <div
+                    id="pfPsramVal"
+                    class="metric-big"
+                    style="font-size: 1.05rem"
+                  >
+                    --
+                  </div>
+                  <div class="meter-track">
+                    <div id="pfPsramBar" class="meter-fill"></div>
+                  </div>
+                </div>
+
+                <div class="cfg-card">
+                  <div class="cfg-card-head">
+                    <span class="metric-label">SPIFFS</span>
+                    <span id="pfSpiffsPct" class="tag-pill info">--%</span>
+                  </div>
+                  <div
+                    id="pfSpiffsVal"
+                    class="metric-big"
+                    style="font-size: 1.05rem"
+                  >
+                    --
+                  </div>
+                  <div class="meter-track">
+                    <div id="pfSpiffsBar" class="meter-fill"></div>
+                  </div>
+                </div>
+
+                <div class="cfg-card">
+                  <div class="cfg-card-head">
+                    <span class="metric-label">SD Card</span>
+                    <span id="pfSdPct" class="tag-pill ok">--%</span>
+                  </div>
+                  <div
+                    id="pfSdVal"
+                    class="metric-big"
+                    style="font-size: 1.05rem"
+                  >
+                    --
+                  </div>
+                  <div class="meter-track">
+                    <div id="pfSdBar" class="meter-fill ok"></div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Connected Clients Table -->
+              <div
+                class="cfg-card"
+                data-search="performance clients list connected ip devices"
+              >
+                <div class="cfg-card-head">
+                  <span class="cfg-card-title">Connected Clients</span>
+                  <span id="pfClientsTableBadge" class="tag-pill neutral"
+                    >0 active</span
+                  >
+                </div>
+                <div class="table-wrap">
+                  <div class="table-scroll" style="max-height: 180px">
+                    <table class="glass-table">
+                      <thead>
+                        <tr>
+                          <th>Client IP</th>
+                          <th>Device / Agent</th>
+                          <th>Activity</th>
+                          <th>Duration</th>
+                        </tr>
+                      </thead>
+                      <tbody id="clientsTable"></tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- ==================== PANE 5: BACKUP ==================== -->
+            <div id="paneBackup" class="pane" data-pane-name="backup">
+              <div class="cfg-grid">
+                <!-- Export / Import JSON -->
+                <div
+                  class="cfg-card"
+                  data-search="backup export json import restore settings file"
+                >
+                  <div class="cfg-card-head">
+                    <div class="cfg-card-title-wrap">
+                      <svg
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2"
+                      >
+                        <path
+                          d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"
+                        ></path>
+                        <polyline points="14 2 14 8 20 8"></polyline>
+                      </svg>
+                      <span class="cfg-card-title"
+                        >Configuration Backup (JSON)</span
+                      >
+                    </div>
+                    <span class="tag-pill info">db/settings.json</span>
+                  </div>
+                  <p class="cfg-card-desc">
+                    Export all current MPlayer configuration settings into a
+                    portable JSON file, or restore a previous backup.
+                  </p>
+
+                  <div class="field-row">
+                    <button
+                      id="btnExportJson"
+                      class="glass-btn primary"
+                      type="button"
+                      style="flex: 1"
+                    >
+                      <svg
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2"
+                      >
+                        <path
+                          d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"
+                        ></path>
+                        <polyline points="7 10 12 15 17 10"></polyline>
+                        <line x1="12" y1="15" x2="12" y2="3"></line>
+                      </svg>
+                      <span>Export JSON</span>
+                    </button>
+                  </div>
+
+                  <input
+                    id="importJsonInput"
+                    type="file"
+                    accept="application/json,.json"
+                    hidden
+                  />
+                  <div
+                    id="importDropzone"
+                    class="dropzone"
+                    role="button"
+                    tabindex="0"
+                    aria-label="Import configuration JSON"
+                  >
+                    <svg
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                    >
+                      <path
+                        d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"
+                      ></path>
+                      <polyline points="17 8 12 3 7 8"></polyline>
+                      <line x1="12" y1="3" x2="12" y2="15"></line>
+                    </svg>
+                    <strong style="font-size: 0.84rem">Import JSON</strong>
+                    <span style="font-size: 0.74rem; color: var(--text-muted)"
+                      >Click to browse or drag &amp; drop a backup .json
+                      file</span
+                    >
+                  </div>
+                </div>
+
+                <!-- Reset & Power Operations -->
+                <div
+                  class="cfg-card danger-zone"
+                  data-search="backup reset data reset settings factory reset restart reboot power"
+                >
+                  <div class="cfg-card-head">
+                    <div class="cfg-card-title-wrap">
+                      <svg
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2"
+                      >
+                        <path
+                          d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"
+                        ></path>
+                        <line x1="12" y1="9" x2="12" y2="13"></line>
+                        <line x1="12" y1="17" x2="12.01" y2="17"></line>
+                      </svg>
+                      <span class="cfg-card-title"
+                        >Maintenance, Reset &amp; Power</span
+                      >
+                    </div>
+                    <span class="tag-pill danger">Caution</span>
+                  </div>
+
+                  <div class="action-stack">
+                    <div class="action-row-card">
+                      <div class="toggle-info">
+                        <span class="toggle-title">Restart Device</span>
+                        <span class="toggle-sub"
+                          >Reboot MPlayer without changing any data</span
+                        >
+                      </div>
+                      <button
+                        id="btnRestartDevice"
+                        class="glass-btn warn sm"
+                        type="button"
+                      >
+                        Restart
+                      </button>
+                    </div>
+
+                    <div class="action-row-card">
+                      <div class="toggle-info">
+                        <span class="toggle-title">Reset Settings</span>
+                        <span class="toggle-sub"
+                          >Restore default preferences (keeps SD songs &amp;
+                          WiFi)</span
+                        >
+                      </div>
+                      <button
+                        id="btnResetSettings"
+                        class="glass-btn warn sm"
+                        type="button"
+                      >
+                        Reset Settings
+                      </button>
+                    </div>
+
+                    <div class="action-row-card">
+                      <div class="toggle-info">
+                        <span class="toggle-title">Reset Data</span>
+                        <span class="toggle-sub"
+                          >Clear playlists, library index &amp; cached database
+                          files</span
+                        >
+                      </div>
+                      <button
+                        id="btnResetData"
+                        class="glass-btn danger sm"
+                        type="button"
+                      >
+                        Reset Data
+                      </button>
+                    </div>
+
+                    <div class="action-row-card">
+                      <div class="toggle-info">
+                        <span class="toggle-title">Factory Reset</span>
+                        <span class="toggle-sub"
+                          >Erase all settings, WiFi credentials &amp;
+                          users</span
+                        >
+                      </div>
+                      <button
+                        id="btnFactoryReset"
+                        class="glass-btn danger sm"
+                        type="button"
+                      >
+                        Factory Reset
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- ==================== PANE 6: OTHERS ==================== -->
+            <div id="paneOthers" class="pane" data-pane-name="others">
+              <div class="cfg-grid">
+                <!-- Device Identity & WiFi Mode -->
+                <div
+                  class="cfg-card"
+                  data-search="others device name wifi mode fallback access point ap hotspot"
+                >
+                  <div class="cfg-card-head">
+                    <span class="cfg-card-title"
+                      >Device Identity &amp; WiFi Mode</span
+                    >
+                    <span class="tag-pill neutral">System</span>
+                  </div>
+                  <div class="field-grid">
+                    <div class="field">
+                      <label class="field-label" for="optDeviceName"
+                        >Device Name</label
+                      >
+                      <input
+                        id="optDeviceName"
+                        class="glass-input"
+                        type="text"
+                        placeholder="MPlayer"
+                      />
+                    </div>
+                    <div class="field">
+                      <label class="field-label" for="optWifiMode"
+                        >WiFi Operating Mode</label
+                      >
+                      <select id="optWifiMode" class="glass-select">
+                        <option value="STA_AP_FALLBACK">
+                          STA + AP Fallback
+                        </option>
+                        <option value="STA_ONLY">Station Only (STA)</option>
+                        <option value="AP_ONLY">Access Point Only (AP)</option>
+                      </select>
+                    </div>
+                    <div class="field">
+                      <label class="field-label" for="optApSsid"
+                        >Fallback AP SSID</label
+                      >
+                      <input
+                        id="optApSsid"
+                        class="glass-input"
+                        type="text"
+                        placeholder="MPlayer-Setup"
+                      />
+                    </div>
+                    <div class="field">
+                      <label class="field-label" for="optApPass"
+                        >Fallback AP Password</label
+                      >
+                      <div class="pass-wrap">
+                        <input
+                          id="optApPass"
+                          class="glass-input"
+                          type="password"
+                          placeholder="Min 8 chars or blank"
+                          autocomplete="new-password"
+                        />
+                        <button
+                          type="button"
+                          class="pass-eye"
+                          data-toggle-pass="optApPass"
+                          aria-label="Toggle AP password"
+                        >
+                          <svg
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="2"
+                          >
+                            <path
+                              d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"
+                            ></path>
+                            <circle cx="12" cy="12" r="3"></circle>
+                          </svg>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Player & Audio Defaults (Synced with sdCard.html DEFAULT_SETTINGS) -->
+                <div
+                  class="cfg-card"
+                  data-search="others player audio repeat volume spectrum fft visualizer auto resume"
+                >
+                  <div class="cfg-card-head">
+                    <span class="cfg-card-title"
+                      >Player &amp; Audio Preferences</span
+                    >
+                    <span class="tag-pill info">Playback</span>
+                  </div>
+
+                  <div class="field-grid">
+                    <div class="field">
+                      <label class="field-label" for="optRepeat"
+                        >Default Repeat Mode</label
+                      >
+                      <select id="optRepeat" class="glass-select">
+                        <option value="all">Repeat All</option>
+                        <option value="one">Repeat One</option>
+                        <option value="off">Off</option>
+                      </select>
+                    </div>
+                    <div class="field">
+                      <label class="field-label" for="optFftSize"
+                        >Spectrum FFT Size</label
+                      >
+                      <select id="optFftSize" class="glass-select">
+                        <option value="64">64 (Ultra Light)</option>
+                        <option value="128">128 (Light)</option>
+                        <option value="256">256 (Balanced)</option>
+                        <option value="512">512 (Detailed)</option>
+                      </select>
+                    </div>
+                    <div class="field span-2">
+                      <label class="field-label" for="optDefVol">
+                        <span>Startup Volume</span>
+                        <span id="optDefVolLabel">70%</span>
+                      </label>
+                      <input
+                        id="optDefVol"
+                        class="range-slider"
+                        type="range"
+                        min="0"
+                        max="100"
+                        step="1"
+                        value="70"
+                      />
+                    </div>
+                  </div>
+
+                  <div class="toggle-row">
+                    <div class="toggle-info">
+                      <span class="toggle-title"
+                        >Audio Spectrum Visualizer</span
+                      >
+                      <span class="toggle-sub"
+                        >Enable real-time frequency bars in Player UI</span
+                      >
+                    </div>
+                    <label class="switch">
+                      <input id="optSpectrum" type="checkbox" checked />
+                      <span class="switch-track"></span>
+                    </label>
+                  </div>
+
+                  <div class="toggle-row">
+                    <div class="toggle-info">
+                      <span class="toggle-title">Auto-Resume Last Track</span>
+                      <span class="toggle-sub"
+                        >Restore queue &amp; position on player load</span
+                      >
+                    </div>
+                    <label class="switch">
+                      <input id="optAutoResume" type="checkbox" checked />
+                      <span class="switch-track"></span>
+                    </label>
+                  </div>
+                </div>
+
+                <!-- Hardware & Firmware Info -->
+                <div
+                  class="cfg-card span-2"
+                  data-search="others hardware firmware chip esp32 version flash mac info"
+                >
+                  <div class="cfg-card-head">
+                    <span class="cfg-card-title"
+                      >Hardware &amp; Firmware Information</span
+                    >
+                    <span id="hwFwBadge" class="tag-pill neutral">v2.0</span>
+                  </div>
+                  <div class="cfg-grid cols-4">
+                    <div class="metric-box">
+                      <span class="metric-label">Chip Model</span>
+                      <span
+                        id="hwChip"
+                        class="metric-big"
+                        style="font-size: 1rem"
+                        >--</span
+                      >
+                    </div>
+                    <div class="metric-box">
+                      <span class="metric-label">Firmware</span>
+                      <span
+                        id="hwFirmware"
+                        class="metric-big"
+                        style="font-size: 1rem"
+                        >--</span
+                      >
+                    </div>
+                    <div class="metric-box">
+                      <span class="metric-label">Flash Size</span>
+                      <span
+                        id="hwFlash"
+                        class="metric-big"
+                        style="font-size: 1rem"
+                        >--</span
+                      >
+                    </div>
+                    <div class="metric-box">
+                      <span class="metric-label">SDK / Core</span>
+                      <span
+                        id="hwSdk"
+                        class="metric-big"
+                        style="font-size: 1rem"
+                        >--</span
+                      >
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <!-- Bottom Commit & Status Bar -->
+      <footer class="commit-bar glass-panel">
+        <div class="status-area">
+          <span id="statusDot" class="status-dot" aria-hidden="true"></span>
+          <div id="status">Ready</div>
+        </div>
+        <div class="commit-actions">
+          <span id="pendingInfo">All saved</span>
+          <button id="btnDiscard" class="glass-btn" type="button" disabled>
+            Discard
+          </button>
+          <button id="btnSaveAll" class="glass-btn" type="button">
+            Save All
+          </button>
+        </div>
+      </footer>
+    </div>
+
+    <!-- Custom Glass Dialog (Replaces Native Prompt / Confirm) -->
+    <div id="modalBackdrop" class="modal-backdrop" hidden>
+      <div
+        class="modal-card"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="modalTitle"
+      >
+        <div id="modalTitle" class="modal-title"></div>
+        <div id="modalMsg" class="modal-msg" hidden></div>
+        <input id="modalInput" class="modal-input" type="text" hidden />
+        <div class="modal-actions">
+          <button id="modalCancel" class="glass-btn" type="button">
+            Cancel
+          </button>
+          <button id="modalOk" class="glass-btn primary" type="button">
+            Confirm
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      "use strict";
+
+      const ART_AMBIENT_KEY = "glass_player_art_ambient_v1";
+      const $ = (id) => document.getElementById(id);
+      const clone =
+        typeof structuredClone === "function"
+          ? (o) => structuredClone(o)
+          : (o) => JSON.parse(JSON.stringify(o));
+
+      function safeStorageGet(key) {
+        try {
+          return localStorage.getItem(key);
+        } catch {
+          return null;
+        }
+      }
+
+      function safeStorageSet(key, val) {
+        try {
+          localStorage.setItem(key, val);
+        } catch {}
+      }
+
+      const pinHdr = () => {
+        const pin = safeStorageGet("esp_pin");
+        return pin ? { "X-Pin": pin } : {};
+      };
+
+      // === Default Configuration Schema (Compatible with sdCard.html db/settings.json) ===
+      const DEFAULT_CONFIG = () => ({
+        schema: 2,
+        deviceName: "MPlayer",
+        mdns: "mplayer.local",
+        wifiMode: "STA_AP_FALLBACK",
+        requirePin: false,
+        defaultRepeat: "all",
+        spectrumEnabled: true,
+        spectrumFftSize: 256,
+        network: {
+          wifiMode: "STA_AP_FALLBACK",
+          apSsid: "MPlayer-Setup",
+          apPassword: "",
+          ipMode: "dhcp",
+          staticIp: "192.168.1.120",
+          subnet: "255.255.255.0",
+          gateway: "192.168.1.1",
+          dns1: "8.8.8.8",
+          dns2: "1.1.1.1",
+          mdnsEnabled: true,
+          mdns: "mplayer.local",
+          savedNetworks: [],
+        },
+        admin: {
+          ntpServer: "pool.ntp.org",
+          ntpServer2: "time.google.com",
+          timeFormat: "24h",
+          timeZone: "Asia/Kolkata",
+          lastSyncEpoch: 0,
+          users: [
+            {
+              id: "u_admin",
+              username: "admin",
+              role: "admin",
+              createdAt: Math.floor(Date.now() / 1000),
+            },
+          ],
+          policy: {
+            requireLogin: false,
+            verificationMode: "password",
+            pin: "",
+            sessionTimeoutMin: 60,
+            maxLoginAttempts: 5,
+            lockoutMin: 10,
+            allowGuestPlayback: true,
+            allowStandardUpload: false,
+          },
+        },
+        player: {
+          defaultRepeat: "all",
+          defaultVolume: 70,
+          autoResume: true,
+          spectrumEnabled: true,
+          spectrumFftSize: 256,
+        },
+      });
+
+      const PANE_META = {
+        network: {
+          title: "Network",
+          sub: "WiFi, IP Assignment, mDNS & Connection Status",
+        },
+        storage: {
+          title: "Storage",
+          sub: "RAM, PSRAM, SPIFFS & SD Card Management",
+        },
+        admin: {
+          title: "Administrator",
+          sub: "NTP Time, Users & Login Verification Policy",
+        },
+        performance: {
+          title: "Performance",
+          sub: "Live CPU, Network Throughput, Clients & Memory Telemetry",
+        },
+        backup: {
+          title: "Backup & Recovery",
+          sub: "Export/Import JSON, Reset Data/Settings & Device Power",
+        },
+        others: {
+          title: "Others",
+          sub: "Device Identity, Audio Preferences & Hardware Info",
+        },
+      };
+
+      // === Cached DOM References ===
+      const elStatus = $("status");
+      const elStatusDot = $("statusDot");
+      const elPendingInfo = $("pendingInfo");
+      const elBtnSaveAll = $("btnSaveAll");
+      const elBtnDiscard = $("btnDiscard");
+      const elBtnRefresh = $("btnRefresh");
+      const elBtnLinkRoot = $("btnLinkRoot");
+      const elPanelTitle = $("panelTitle");
+      const elPanelSubtitle = $("panelSubtitle");
+      const elPanelMeta = $("panelMeta");
+      const elPerfControls = $("perfControls");
+      const elSearchBox = $("searchBox");
+      const elSearchBanner = $("searchBanner");
+      const elSearchBannerText = $("searchBannerText");
+      const elModalBackdrop = $("modalBackdrop");
+      const elModalTitle = $("modalTitle");
+      const elModalMsg = $("modalMsg");
+      const elModalInput = $("modalInput");
+      const elModalOk = $("modalOk");
+
+      // === Runtime State ===
+      let appRevealed = false;
+      let activePane = "network";
+      let rootDirHandle = null;
+      let busyDepth = 0;
+      let espOnline = false;
+
+      let savedConfig = DEFAULT_CONFIG();
+      let draftConfig = DEFAULT_CONFIG();
+      let dirtyKeys = new Set();
+
+      let telemetry = {
+        connected: false,
+        ssid: "Not Connected",
+        ip: "0.0.0.0",
+        rssi: -100,
+        signalPct: 0,
+        mac: "--:--:--:--:--:--",
+        wifiMode: "STA",
+        ipMode: "dhcp",
+        cpuTemp: 0,
+        cpuFreqMhz: 240,
+        uptimeSec: 0,
+        resetReason: "Power On",
+        downKbps: 0,
+        upKbps: 0,
+        ramUsed: 0,
+        ramTotal: 327680,
+        ramMinFree: 0,
+        psramUsed: 0,
+        psramTotal: 8388608,
+        psramAvailable: true,
+        spiffsUsed: 0,
+        spiffsTotal: 1572864,
+        sdMounted: false,
+        sdType: "SDHC",
+        sdUsed: 0,
+        sdTotal: 0,
+        clients: [],
+        chip: "ESP32-S3",
+        firmware: "MPlayer v2.0",
+        flashSize: "16 MB",
+        sdk: "ESP-IDF / Arduino",
+        deviceEpoch: Math.floor(Date.now() / 1000),
+      };
+
+      const speedHistoryDown = new Array(30).fill(0);
+      const speedHistoryUp = new Array(30).fill(0);
+      let perfTimer = 0;
+      let clockTimer = 0;
+      let deviceEpochOffset = 0;
+
+      // === Synchronous Ambient Backdrop Pre-Hydration (Zero FOUC) ===
+      const cachedAmbient = safeStorageGet(ART_AMBIENT_KEY);
+      const bgLayer = $("bgLayerA");
+      if (cachedAmbient && bgLayer) {
+        bgLayer.style.backgroundImage = `url("${cachedAmbient}")`;
+        bgLayer.classList.add("active");
+      }
+
+      const revealTimer = setTimeout(revealApp, 550);
+      function revealApp() {
+        if (appRevealed) return;
+        appRevealed = true;
+        clearTimeout(revealTimer);
+        document.documentElement.classList.remove("booting");
+      }
+
+      function isBusy() {
+        return busyDepth > 0;
+      }
+
+      function syncBusyUI() {
+        const busy = busyDepth > 0;
+        elBtnSaveAll.disabled = busy;
+        elBtnRefresh.disabled = busy;
+        elBtnLinkRoot.disabled = busy;
+        elBtnDiscard.disabled = busy || dirtyKeys.size === 0;
+      }
+
+      function enterBusy() {
+        busyDepth++;
+        syncBusyUI();
+      }
+
+      function exitBusy() {
+        busyDepth = Math.max(0, busyDepth - 1);
+        syncBusyUI();
+      }
+
+      function log(msg, tone = "neutral") {
+        elStatus.textContent = msg;
+        elStatusDot.classList.remove("ok", "err", "dirty");
+        if (tone === "ok") elStatusDot.classList.add("ok");
+        else if (tone === "err") elStatusDot.classList.add("err");
+        else if (tone === "dirty") elStatusDot.classList.add("dirty");
+      }
+
+      // === Formatting Helpers ===
+      function fmtBytes(bytes) {
+        const b = Number(bytes) || 0;
+        if (b < 1024) return `${b} B`;
+        if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`;
+        if (b < 1024 * 1024 * 1024) return `${(b / 1048576).toFixed(2)} MB`;
+        return `${(b / 1073741824).toFixed(2)} GB`;
+      }
+
+      function fmtSpeed(kbps) {
+        const v = Number(kbps) || 0;
+        if (v >= 1024) return `${(v / 1024).toFixed(2)} MB/s`;
+        return `${v.toFixed(1)} KB/s`;
+      }
+
+      function fmtUptime(sec) {
+        const s = Math.max(0, Math.floor(Number(sec) || 0));
+        const d = Math.floor(s / 86400);
+        const h = Math.floor((s % 86400) / 3600);
+        const m = Math.floor((s % 3600) / 60);
+        const r = s % 60;
+        if (d > 0) return `${d}d ${h}h ${m}m`;
+        if (h > 0) return `${h}h ${m}m ${r}s`;
+        return `${m}m ${r}s`;
+      }
+
+      function rssiToPercent(dbm) {
+        const v = Number(dbm);
+        if (!Number.isFinite(v) || v <= -100) return 0;
+        if (v >= -50) return 100;
+        return Math.round(2 * (v + 100));
+      }
+
+      function signalLevelClass(pct) {
+        if (pct >= 75) return "l4";
+        if (pct >= 50) return "l3";
+        if (pct >= 25) return "l2";
+        return pct > 0 ? "l1" : "";
+      }
+
+      function meterToneClass(pct) {
+        if (pct >= 85) return "danger";
+        if (pct >= 65) return "warn";
+        return "ok";
+      }
+
+      function isValidIpv4(ip) {
+        const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(
+          String(ip || "").trim(),
+        );
+        if (!m) return false;
+        return m.slice(1).every((n) => Number(n) >= 0 && Number(n) <= 255);
+      }
+
+      function normalizeMdns(raw) {
+        let s = String(raw || "")
+          .trim()
+          .toLowerCase()
+          .replace(/^https?:\/\//, "")
+          .replace(/\.local$/i, "")
+          .replace(/[^a-z0-9-]+/g, "-")
+          .replace(/^-+|-+$/g, "");
+        if (!s) s = "mplayer";
+        return `${s}.local`;
+      }
+
+      function updateSliderFill(el) {
+        const min = parseFloat(el.min) || 0;
+        const max = parseFloat(el.max) || 100;
+        const val = parseFloat(el.value) || 0;
+        const pct = max > min ? ((val - min) / (max - min)) * 100 : 0;
+        el.style.setProperty("--pct", `${pct.toFixed(1)}%`);
+      }
+
+      // === Custom Glass Modal Helpers ===
+      let modalResolve = null;
+      let modalGetOkVal = () => true;
+      let modalCancelVal = false;
+      let modalRequiredWord = null;
+
+      function closeModal(val) {
+        elModalBackdrop.hidden = true;
+        modalRequiredWord = null;
+        const res = modalResolve;
+        modalResolve = null;
+        if (res) res(val);
+      }
+
+      function uiConfirm(title, message, danger = false, requiredWord = null) {
+        if (modalResolve) closeModal(modalCancelVal);
+        return new Promise((resolve) => {
+          modalResolve = resolve;
+          modalCancelVal = false;
+          modalRequiredWord = requiredWord;
+          elModalTitle.textContent = title;
+          elModalMsg.textContent = requiredWord
+            ? `${message} Type "${requiredWord}" below to confirm.`
+            : message;
+          elModalMsg.hidden = false;
+
+          if (requiredWord) {
+            elModalInput.hidden = false;
+            elModalInput.value = "";
+            elModalInput.placeholder = `Type ${requiredWord}`;
+            elModalOk.disabled = true;
+          } else {
+            elModalInput.hidden = true;
+            elModalOk.disabled = false;
+          }
+
+          modalGetOkVal = () => true;
+          elModalOk.textContent = danger ? "Proceed" : "Confirm";
+          elModalOk.classList.toggle("danger", danger);
+          elModalOk.classList.toggle("primary", !danger);
+          elModalBackdrop.hidden = false;
+          requestAnimationFrame(() => {
+            if (requiredWord) elModalInput.focus();
+            else elModalOk.focus();
+          });
         });
-        localStorage.setItem("esp_pin", $("localPin").value);
-        $("jsonOut").value = JSON.stringify(out, null, 2);
-        $("status").textContent =
-          "Ready: POST /api/upload?path=db/settings.json";
+      }
+
+      elModalInput.addEventListener("input", () => {
+        if (!modalRequiredWord) return;
+        elModalOk.disabled =
+          elModalInput.value.trim().toUpperCase() !==
+          modalRequiredWord.toUpperCase();
+      });
+
+      $("modalCancel").onclick = () => closeModal(modalCancelVal);
+      elModalOk.onclick = () => {
+        if (!elModalOk.disabled) closeModal(modalGetOkVal());
+      };
+      elModalBackdrop.addEventListener("click", (e) => {
+        if (e.target === elModalBackdrop) closeModal(modalCancelVal);
+      });
+      elModalInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && !elModalOk.disabled) {
+          e.preventDefault();
+          elModalOk.click();
+        }
+      });
+      window.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && !elModalBackdrop.hidden) {
+          closeModal(modalCancelVal);
+        }
+      });
+
+      // === Password Visibility Toggles ===
+      document.querySelectorAll("[data-toggle-pass]").forEach((btn) => {
+        btn.onclick = () => {
+          const inp = $(btn.dataset.togglePass);
+          if (!inp) return;
+          inp.type = inp.type === "password" ? "text" : "password";
+        };
+      });
+
+      // === Config Normalization & Dirty Tracking ===
+      function normalizeConfig(raw) {
+        const base = DEFAULT_CONFIG();
+        if (!raw || typeof raw !== "object") return base;
+
+        const out = clone(base);
+        out.deviceName = raw.deviceName || base.deviceName;
+
+        if (raw.network && typeof raw.network === "object") {
+          Object.assign(out.network, raw.network);
+        }
+        if (raw.mdns && !raw.network?.mdns) out.network.mdns = raw.mdns;
+        if (raw.wifiMode && !raw.network?.wifiMode)
+          out.network.wifiMode = raw.wifiMode;
+        out.network.mdns = normalizeMdns(out.network.mdns);
+        if (!Array.isArray(out.network.savedNetworks)) {
+          out.network.savedNetworks = [];
+        }
+
+        if (raw.admin && typeof raw.admin === "object") {
+          Object.assign(out.admin, raw.admin);
+          if (raw.admin.policy && typeof raw.admin.policy === "object") {
+            Object.assign(out.admin.policy, raw.admin.policy);
+          }
+          if (Array.isArray(raw.admin.users) && raw.admin.users.length) {
+            out.admin.users = clone(raw.admin.users);
+          }
+        }
+        if (typeof raw.requirePin === "boolean" && !raw.admin?.policy) {
+          out.admin.policy.requireLogin = raw.requirePin;
+        }
+
+        if (raw.player && typeof raw.player === "object") {
+          Object.assign(out.player, raw.player);
+        }
+        if (raw.defaultRepeat && !raw.player?.defaultRepeat)
+          out.player.defaultRepeat = raw.defaultRepeat;
+        if (
+          typeof raw.spectrumEnabled === "boolean" &&
+          raw.player?.spectrumEnabled === undefined
+        ) {
+          out.player.spectrumEnabled = raw.spectrumEnabled;
+        }
+        if (raw.spectrumFftSize && !raw.player?.spectrumFftSize) {
+          out.player.spectrumFftSize = Number(raw.spectrumFftSize) || 256;
+        }
+
+        return syncFlatMirrors(out);
+      }
+
+      function syncFlatMirrors(cfg) {
+        cfg.schema = 2;
+        cfg.mdns = normalizeMdns(cfg.network.mdns);
+        cfg.network.mdns = cfg.mdns;
+        cfg.wifiMode = cfg.network.wifiMode;
+        cfg.requirePin = Boolean(cfg.admin.policy.requireLogin);
+        cfg.defaultRepeat = cfg.player.defaultRepeat;
+        cfg.spectrumEnabled = Boolean(cfg.player.spectrumEnabled);
+        cfg.spectrumFftSize = Number(cfg.player.spectrumFftSize) || 256;
+        return cfg;
+      }
+
+      function markDirty(key) {
+        dirtyKeys.add(key);
+        updatePendingUI();
+      }
+
+      function updatePendingUI() {
+        const count = dirtyKeys.size;
+        elBtnSaveAll.textContent = count ? `Save All (${count})` : "Save All";
+        elBtnSaveAll.classList.toggle("primary", count > 0);
+        elBtnDiscard.disabled = isBusy() || count === 0;
+        elPendingInfo.textContent = count
+          ? `${count} unsaved change(s)`
+          : "All saved";
+        elPendingInfo.classList.toggle("has-changes", count > 0);
+        if (count > 0 && !elStatusDot.classList.contains("err")) {
+          elStatusDot.classList.remove("ok");
+          elStatusDot.classList.add("dirty");
+        }
+      }
+
+      // === Local File System Access API Helpers (Matches sdCard.html) ===
+      async function getLocalDir(root, relPath, create = false) {
+        let dir = root;
+        for (const part of relPath.split("/").filter(Boolean)) {
+          dir = await dir.getDirectoryHandle(part, { create });
+        }
+        return dir;
+      }
+
+      async function readLocalText(root, relPath) {
+        const parts = relPath.split("/").filter(Boolean);
+        const name = parts.pop();
+        const dir = await getLocalDir(root, parts.join("/"), false);
+        const fh = await dir.getFileHandle(name, { create: false });
+        return await (await fh.getFile()).text();
+      }
+
+      async function writeLocalFile(root, relPath, content) {
+        const parts = relPath.split("/").filter(Boolean);
+        const name = parts.pop();
+        const dir = await getLocalDir(root, parts.join("/"), true);
+        const fh = await dir.getFileHandle(name, { create: true });
+        const w = await fh.createWritable();
+        await w.write(content);
+        await w.close();
+      }
+
+      elBtnLinkRoot.onclick = async () => {
+        if (isBusy()) return;
+        if (!window.showDirectoryPicker) {
+          return log("Use Chrome or Edge to link a local/SD folder.", "err");
+        }
+        try {
+          rootDirHandle = await window.showDirectoryPicker({
+            mode: "readwrite",
+          });
+          $("rootState").textContent = `${rootDirHandle.name}/`;
+          elBtnLinkRoot.classList.add("linked");
+          await loadConfigAndTelemetry();
+          log(`Linked "${rootDirHandle.name}/" for live settings sync.`, "ok");
+        } catch {
+          log("Folder link canceled.");
+        }
       };
 
-      $("btnClear").onclick = () => {
-        localStorage.clear();
-        $("status").textContent = "Cache cleared";
+      // === ESP32 REST API Helpers ===
+      async function apiJson(method, url, bodyObj = null) {
+        const headers = pinHdr();
+        let body = null;
+        if (bodyObj !== null) {
+          headers["Content-Type"] = "application/json";
+          body = JSON.stringify(bodyObj);
+        }
+        const res = await fetch(url, {
+          method,
+          headers,
+          body,
+          cache: "no-store",
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const text = await res.text();
+        return text ? JSON.parse(text) : { ok: true };
+      }
+
+      async function loadConfigFromSource() {
+        if (rootDirHandle) {
+          try {
+            const txt = await readLocalText(rootDirHandle, "db/settings.json");
+            return normalizeConfig(JSON.parse(txt));
+          } catch {
+            return DEFAULT_CONFIG();
+          }
+        }
+        try {
+          const data = await apiJson("GET", `/api/config?t=${Date.now()}`);
+          espOnline = true;
+          return normalizeConfig(data);
+        } catch {
+          try {
+            const res = await fetch(`db/settings.json?t=${Date.now()}`, {
+              cache: "no-store",
+            });
+            if (res.ok) return normalizeConfig(await res.json());
+          } catch {}
+        }
+        return DEFAULT_CONFIG();
+      }
+
+      async function saveConfigToTarget(cfg) {
+        const payload = syncFlatMirrors(clone(cfg));
+        if (rootDirHandle) {
+          await writeLocalFile(
+            rootDirHandle,
+            "db/settings.json",
+            JSON.stringify(payload, null, 2),
+          );
+          return true;
+        }
+        try {
+          await apiJson("POST", "/api/config", payload);
+          return true;
+        } catch {
+          try {
+            await apiJson(
+              "POST",
+              `/api/upload?path=${encodeURIComponent("db/settings.json")}`,
+              payload,
+            );
+            return true;
+          } catch {
+            return false;
+          }
+        }
+      }
+
+      // === Telemetry Fetch (Live ESP32 or Clean Local Preview Fallback) ===
+      async function fetchTelemetry() {
+        try {
+          const data = await apiJson("GET", `/api/status?t=${Date.now()}`);
+          espOnline = true;
+          const rssi = Number(data.rssi ?? data.signalDbm ?? -62);
+          const pct =
+            data.signalPct !== undefined
+              ? Number(data.signalPct)
+              : rssiToPercent(rssi);
+
+          telemetry = {
+            ...telemetry,
+            connected: Boolean(data.wifiConnected ?? data.connected ?? true),
+            ssid: data.ssid || "Not Connected",
+            ip: data.ip || "0.0.0.0",
+            rssi,
+            signalPct: pct,
+            mac: data.mac || telemetry.mac,
+            wifiMode: data.wifiMode || draftConfig.network.wifiMode,
+            ipMode: data.ipMode || draftConfig.network.ipMode,
+            cpuTemp: Number(data.cpuTemp ?? data.temperature ?? 44.5),
+            cpuFreqMhz: Number(data.cpuFreqMhz ?? 240),
+            uptimeSec: Number(data.uptime ?? data.uptimeSec ?? 0),
+            resetReason: data.resetReason || "Normal",
+            downKbps: Number(data.downloadKbps ?? data.rxKbps ?? 0),
+            upKbps: Number(data.uploadKbps ?? data.txKbps ?? 0),
+            ramUsed: Number(data.ramUsed ?? 0),
+            ramTotal: Number(data.ramTotal ?? 327680),
+            ramMinFree: Number(data.ramMinFree ?? 0),
+            psramUsed: Number(data.psramUsed ?? 0),
+            psramTotal: Number(data.psramTotal ?? 0),
+            psramAvailable: Number(data.psramTotal ?? 0) > 0,
+            spiffsUsed: Number(data.spiffsUsed ?? 0),
+            spiffsTotal: Number(data.spiffsTotal ?? 1572864),
+            sdMounted: Boolean(data.sdMounted ?? false),
+            sdType: data.sdType || "SDHC",
+            sdUsed: Number(data.sdUsed ?? 0),
+            sdTotal: Number(data.sdTotal ?? 0),
+            clients: Array.isArray(data.clients) ? data.clients : [],
+            chip: data.chip || telemetry.chip,
+            firmware: data.firmware || telemetry.firmware,
+            flashSize: data.flashSize || telemetry.flashSize,
+            sdk: data.sdk || telemetry.sdk,
+            deviceEpoch: Number(data.epoch ?? Math.floor(Date.now() / 1000)),
+          };
+          deviceEpochOffset =
+            telemetry.deviceEpoch - Math.floor(Date.now() / 1000);
+        } catch {
+          espOnline = false;
+          // Local / Offline Preview Telemetry so UI renders cleanly without NaN
+          telemetry.uptimeSec = (telemetry.uptimeSec || 5420) + 5;
+          telemetry.connected = true;
+          telemetry.ssid =
+            draftConfig.network.savedNetworks[0]?.ssid || "MPlayer_Home_5G";
+          telemetry.ip =
+            draftConfig.network.ipMode === "static"
+              ? draftConfig.network.staticIp
+              : "192.168.1.104";
+          telemetry.rssi = -58 + Math.round((Math.random() - 0.5) * 4);
+          telemetry.signalPct = rssiToPercent(telemetry.rssi);
+          telemetry.mac = "A4:CF:12:8B:4E:10";
+          telemetry.cpuTemp = +(46.2 + (Math.random() - 0.5) * 1.4).toFixed(1);
+          telemetry.downKbps = +(140 + Math.random() * 95).toFixed(1);
+          telemetry.upKbps = +(32 + Math.random() * 48).toFixed(1);
+          telemetry.ramTotal = 327680;
+          telemetry.ramUsed = 148200 + Math.round(Math.random() * 6000);
+          telemetry.ramMinFree = 132000;
+          telemetry.psramTotal = 8388608;
+          telemetry.psramUsed = 1920000 + Math.round(Math.random() * 65536);
+          telemetry.psramAvailable = true;
+          telemetry.spiffsTotal = 1572864;
+          telemetry.spiffsUsed = 642048;
+          telemetry.sdMounted = true;
+          telemetry.sdType = "SDHC (FAT32)";
+          telemetry.sdTotal = 31914983424;
+          telemetry.sdUsed = 9842188288;
+          telemetry.clients = [
+            {
+              ip: "192.168.1.12",
+              agent: "Chrome Desktop",
+              activity: "Config UI",
+              durationSec: 420,
+            },
+          ];
+          telemetry.deviceEpoch = Math.floor(Date.now() / 1000);
+          deviceEpochOffset = 0;
+        }
+
+        speedHistoryDown.push(telemetry.downKbps);
+        speedHistoryDown.shift();
+        speedHistoryUp.push(telemetry.upKbps);
+        speedHistoryUp.shift();
+
+        renderTelemetry();
+      }
+
+      // === Navigation & Global Search ===
+      const navBtns = [...document.querySelectorAll(".nav-item-btn")];
+      const panes = [...document.querySelectorAll(".pane")];
+      const allCards = [...document.querySelectorAll(".cfg-card")];
+
+      function setPane(paneName) {
+        activePane = paneName;
+        const meta = PANE_META[paneName] || PANE_META.network;
+        elPanelTitle.textContent = meta.title;
+        elPanelSubtitle.textContent = meta.sub;
+        elPerfControls.hidden = paneName !== "performance";
+
+        navBtns.forEach((b) => {
+          const isAct = b.dataset.pane === paneName;
+          b.classList.toggle("active", isAct);
+          b.setAttribute("aria-selected", String(isAct));
+        });
+
+        if (!elSearchBox.value.trim()) {
+          panes.forEach((p) =>
+            p.classList.toggle("active", p.dataset.paneName === paneName),
+          );
+        }
+        $("paneScroll").scrollTop = 0;
+      }
+
+      navBtns.forEach((btn) => {
+        btn.onclick = () => {
+          if (elSearchBox.value.trim()) {
+            elSearchBox.value = "";
+            applySearch("");
+          }
+          setPane(btn.dataset.pane);
+        };
+      });
+
+      function applySearch(query) {
+        const q = query.trim().toLowerCase();
+        if (!q) {
+          elSearchBanner.hidden = true;
+          allCards.forEach((c) => c.classList.remove("search-hidden"));
+          panes.forEach((p) =>
+            p.classList.toggle("active", p.dataset.paneName === activePane),
+          );
+          return;
+        }
+
+        const tokens = q.split(/\s+/);
+        let hits = 0;
+        panes.forEach((p) => p.classList.add("active"));
+        allCards.forEach((card) => {
+          const hay = (
+            (card.dataset.search || "") +
+            " " +
+            card.textContent
+          ).toLowerCase();
+          const ok = tokens.every((t) => hay.includes(t));
+          card.classList.toggle("search-hidden", !ok);
+          if (ok) hits++;
+        });
+        elSearchBanner.hidden = false;
+        elSearchBannerText.textContent = hits
+          ? `Found ${hits} matching setting section(s) for "${query.trim()}"`
+          : `No settings matched "${query.trim()}"`;
+      }
+
+      let searchTimer = 0;
+      elSearchBox.addEventListener("input", () => {
+        clearTimeout(searchTimer);
+        searchTimer = setTimeout(() => applySearch(elSearchBox.value), 90);
+      });
+
+      $("btnClearSearch").onclick = () => {
+        elSearchBox.value = "";
+        applySearch("");
       };
 
-      load();
+      // === Render Configuration Form Fields ===
+      function renderConfigUI() {
+        const net = draftConfig.network;
+        const adm = draftConfig.admin;
+        const pol = adm.policy;
+        const ply = draftConfig.player;
+
+        // Network: mDNS
+        $("mdnsEnabled").checked = Boolean(net.mdnsEnabled);
+        $("mdnsHost").value = net.mdns || "mplayer.local";
+        $("mdnsHost").disabled = !net.mdnsEnabled;
+        $("btnMdnsDefault").disabled = !net.mdnsEnabled;
+        $("mdnsStatePill").textContent = net.mdnsEnabled
+          ? "Enabled"
+          : "Disabled";
+        $("mdnsStatePill").className = net.mdnsEnabled
+          ? "tag-pill ok"
+          : "tag-pill neutral";
+        $("sideMdns").textContent = net.mdnsEnabled ? net.mdns : "Disabled";
+        $("netStatusMdns").textContent = net.mdnsEnabled
+          ? net.mdns
+          : "Disabled";
+
+        // Network: IP Assignment
+        const isStatic = net.ipMode === "static";
+        $("btnIpDhcp").classList.toggle("active", !isStatic);
+        $("btnIpStatic").classList.toggle("active", isStatic);
+        $("staticIp").value = net.staticIp || "";
+        $("staticSubnet").value = net.subnet || "";
+        $("staticGateway").value = net.gateway || "";
+        $("staticDns1").value = net.dns1 || "";
+        $("staticDns2").value = net.dns2 || "";
+        $("staticIpFields")
+          .querySelectorAll("input, button")
+          .forEach((el) => (el.disabled = !isStatic));
+        $("ipModeHint").textContent = isStatic
+          ? "Static IP pins MPlayer to a fixed address on your local network."
+          : "DHCP automatically obtains an IP address, gateway, and DNS from your router.";
+
+        renderSavedWifiTable();
+
+        // Admin: Time
+        $("ntpServer").value = adm.ntpServer || "pool.ntp.org";
+        $("ntpServer2").value = adm.ntpServer2 || "";
+        $("timeFormat").value = adm.timeFormat || "24h";
+        $("timeZone").value = adm.timeZone || "Asia/Kolkata";
+        $("lastSyncLabel").textContent = adm.lastSyncEpoch
+          ? new Date(adm.lastSyncEpoch * 1000).toLocaleString()
+          : "Not synced yet";
+
+        // Admin: Users
+        renderUsersTable();
+
+        // Admin: Policy
+        $("polRequireLogin").checked = Boolean(pol.requireLogin);
+        $("polVerifyMode").value = pol.verificationMode || "password";
+        $("polPin").value = pol.pin || "";
+        $("polTimeout").value = String(pol.sessionTimeoutMin ?? 60);
+        $("polMaxAttempts").value = String(pol.maxLoginAttempts ?? 5);
+        $("polLockoutMin").value = String(pol.lockoutMin ?? 10);
+        $("polGuestPlay").checked = Boolean(pol.allowGuestPlayback);
+        $("polStdUpload").checked = Boolean(pol.allowStandardUpload);
+        $("policyStatePill").textContent = pol.requireLogin
+          ? "Protected"
+          : "Open";
+        $("policyStatePill").className = pol.requireLogin
+          ? "tag-pill ok"
+          : "tag-pill warn";
+
+        // Others
+        $("optDeviceName").value = draftConfig.deviceName || "MPlayer";
+        $("optWifiMode").value = net.wifiMode || "STA_AP_FALLBACK";
+        $("optApSsid").value = net.apSsid || "MPlayer-Setup";
+        $("optApPass").value = net.apPassword || "";
+        $("optRepeat").value = ply.defaultRepeat || "all";
+        $("optFftSize").value = String(ply.spectrumFftSize || 256);
+        $("optDefVol").value = String(ply.defaultVolume ?? 70);
+        $("optDefVolLabel").textContent = `${ply.defaultVolume ?? 70}%`;
+        updateSliderFill($("optDefVol"));
+        $("optSpectrum").checked = Boolean(ply.spectrumEnabled);
+        $("optAutoResume").checked = Boolean(ply.autoResume);
+
+        updatePendingUI();
+      }
+
+      function renderSavedWifiTable() {
+        const list = draftConfig.network.savedNetworks || [];
+        $("savedWifiCount").textContent = String(list.length);
+        const tbody = $("savedWifiTable");
+
+        if (!list.length) {
+          const tr = document.createElement("tr");
+          const td = document.createElement("td");
+          td.colSpan = 3;
+          td.className = "table-empty";
+          td.textContent = "No saved WiFi profiles";
+          tr.appendChild(td);
+          tbody.replaceChildren(tr);
+          return;
+        }
+
+        const frag = document.createDocumentFragment();
+        list.forEach((item) => {
+          const tr = document.createElement("tr");
+          const isActive = telemetry.connected && telemetry.ssid === item.ssid;
+
+          const tdSsid = document.createElement("td");
+          tdSsid.textContent = item.ssid;
+          tdSsid.style.fontWeight = "600";
+
+          const tdStatus = document.createElement("td");
+          const pill = document.createElement("span");
+          pill.className = isActive ? "tag-pill ok" : "tag-pill neutral";
+          pill.textContent = isActive ? "Connected" : "Saved";
+          tdStatus.appendChild(pill);
+
+          const tdAct = document.createElement("td");
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "glass-btn danger sm";
+          btn.textContent = "Forget";
+          btn.dataset.forgetSsid = item.ssid;
+          tdAct.appendChild(btn);
+
+          tr.append(tdSsid, tdStatus, tdAct);
+          frag.appendChild(tr);
+        });
+        tbody.replaceChildren(frag);
+      }
+
+      function renderUsersTable() {
+        const users = draftConfig.admin.users || [];
+        $("userCountBadge").textContent = `${users.length} ${
+          users.length === 1 ? "user" : "users"
+        }`;
+        $("navBadgeUsers").textContent = String(users.length);
+        const tbody = $("usersTable");
+
+        if (!users.length) {
+          const tr = document.createElement("tr");
+          const td = document.createElement("td");
+          td.colSpan = 3;
+          td.className = "table-empty";
+          td.textContent = "No users configured";
+          tr.appendChild(td);
+          tbody.replaceChildren(tr);
+          return;
+        }
+
+        const frag = document.createDocumentFragment();
+        users.forEach((u) => {
+          const tr = document.createElement("tr");
+
+          const tdName = document.createElement("td");
+          tdName.textContent = u.username;
+          tdName.style.fontWeight = "600";
+
+          const tdRole = document.createElement("td");
+          const badge = document.createElement("span");
+          badge.className =
+            u.role === "admin" ? "tag-pill info" : "tag-pill neutral";
+          badge.textContent = u.role === "admin" ? "Admin" : "Standard";
+          tdRole.appendChild(badge);
+
+          const tdAct = document.createElement("td");
+          const btnDel = document.createElement("button");
+          btnDel.type = "button";
+          btnDel.className = "glass-btn danger sm";
+          btnDel.textContent = "Remove";
+          btnDel.dataset.removeUser = u.username;
+          tdAct.appendChild(btnDel);
+
+          tr.append(tdName, tdRole, tdAct);
+          frag.appendChild(tr);
+        });
+        tbody.replaceChildren(frag);
+      }
+
+      // === Render Telemetry Across Sidebar, Network, Storage, Performance & Others ===
+      function buildSparkPoints(arr) {
+        const maxVal = Math.max(100, ...arr);
+        const w = 600;
+        const h = 76;
+        return arr
+          .map((v, i) => {
+            const x = (i / (arr.length - 1)) * w;
+            const y = h - (v / maxVal) * (h - 6) + 2;
+            return `${x.toFixed(1)},${y.toFixed(1)}`;
+          })
+          .join(" ");
+      }
+
+      function renderTelemetry() {
+        const t = telemetry;
+        const ramPct = t.ramTotal
+          ? Math.min(100, Math.round((t.ramUsed / t.ramTotal) * 100))
+          : 0;
+        const psramPct = t.psramTotal
+          ? Math.min(100, Math.round((t.psramUsed / t.psramTotal) * 100))
+          : 0;
+        const spiffsPct = t.spiffsTotal
+          ? Math.min(100, Math.round((t.spiffsUsed / t.spiffsTotal) * 100))
+          : 0;
+        const sdPct = t.sdTotal
+          ? Math.min(100, Math.round((t.sdUsed / t.sdTotal) * 100))
+          : 0;
+        const tempPct = Math.min(
+          100,
+          Math.max(0, Math.round((t.cpuTemp / 85) * 100)),
+        );
+
+        // Top / Sidebar status badges
+        $("deviceModeBadge").textContent = espOnline
+          ? "ESP32 Live"
+          : "Local Mode";
+        $("deviceModeBadge").className = espOnline
+          ? "tag-pill ok"
+          : "tag-pill warn";
+        elPanelMeta.textContent = espOnline
+          ? "Device Connected"
+          : "Local Preview";
+        elPanelMeta.className = espOnline ? "tag-pill ok" : "tag-pill warn";
+
+        $("navBadgeNet").textContent = t.connected ? `${t.signalPct}%` : "Off";
+        $("navBadgeStorage").textContent = t.sdMounted ? `${sdPct}%` : "No SD";
+        $("navBadgeTemp").textContent = `${t.cpuTemp.toFixed(1)}°C`;
+
+        $("sideSsid").textContent = t.ssid;
+        $("sideIp").textContent = t.ip;
+        $("sideSignal").textContent = `${t.signalPct}% (${t.rssi} dBm)`;
+        $("sideUptime").textContent = fmtUptime(t.uptimeSec);
+
+        // Network Status Card
+        $("netConnBadge").textContent = t.connected
+          ? "Connected"
+          : "Disconnected";
+        $("netConnBadge").className = t.connected
+          ? "tag-pill ok"
+          : "tag-pill danger";
+        $("netStatusSsid").textContent = t.ssid;
+        $("netStatusMode").textContent = `Mode: ${t.wifiMode}`;
+        $("netStatusIp").textContent = t.ip;
+        $("netStatusAssign").textContent =
+          t.ipMode === "static" ? "Static IP" : "DHCP Assigned";
+        $("netStatusSigPct").textContent = `${t.signalPct}%`;
+        $("netStatusSigDbm").textContent = `${t.rssi} dBm`;
+        $("netStatusSigBars").className =
+          `sig-bars ${signalLevelClass(t.signalPct)}`;
+        $("netStatusMac").textContent = `MAC: ${t.mac}`;
+
+        // Storage Pane
+        $("stRamPctBadge").textContent = `${ramPct}%`;
+        $("stRamBig").textContent =
+          `${fmtBytes(t.ramUsed)} / ${fmtBytes(t.ramTotal)}`;
+        $("stRamBar").style.width = `${ramPct}%`;
+        $("stRamBar").className = `meter-fill ${meterToneClass(ramPct)}`;
+        $("stRamFree").textContent =
+          `Free: ${fmtBytes(Math.max(0, t.ramTotal - t.ramUsed))}`;
+        $("stRamMin").textContent = `Min Free: ${fmtBytes(t.ramMinFree)}`;
+
+        $("stPsramPctBadge").textContent = t.psramAvailable
+          ? `${psramPct}%`
+          : "N/A";
+        $("stPsramBig").textContent = t.psramAvailable
+          ? `${fmtBytes(t.psramUsed)} / ${fmtBytes(t.psramTotal)}`
+          : "Not Detected";
+        $("stPsramBar").style.width = t.psramAvailable ? `${psramPct}%` : "0%";
+        $("stPsramBar").className = `meter-fill ${meterToneClass(psramPct)}`;
+        $("stPsramFree").textContent = t.psramAvailable
+          ? `Free: ${fmtBytes(Math.max(0, t.psramTotal - t.psramUsed))}`
+          : "Free: --";
+        $("stPsramState").textContent = t.psramAvailable
+          ? "Status: Ready"
+          : "Status: Disabled";
+
+        $("stSpiffsPctBadge").textContent = `${spiffsPct}%`;
+        $("stSpiffsBig").textContent =
+          `${fmtBytes(t.spiffsUsed)} / ${fmtBytes(t.spiffsTotal)}`;
+        $("stSpiffsBar").style.width = `${spiffsPct}%`;
+        $("stSpiffsBar").className = `meter-fill ${meterToneClass(spiffsPct)}`;
+        $("stSpiffsFree").textContent =
+          `Free: ${fmtBytes(Math.max(0, t.spiffsTotal - t.spiffsUsed))}`;
+
+        $("stSdStateBadge").textContent = t.sdMounted
+          ? "Mounted"
+          : "Not Mounted";
+        $("stSdStateBadge").className = t.sdMounted
+          ? "tag-pill ok"
+          : "tag-pill danger";
+        $("stSdBig").textContent = t.sdMounted
+          ? `${fmtBytes(t.sdUsed)} / ${fmtBytes(t.sdTotal)}`
+          : "No SD Card";
+        $("stSdBar").style.width = t.sdMounted ? `${sdPct}%` : "0%";
+        $("stSdBar").className = `meter-fill ${meterToneClass(sdPct)}`;
+        $("stSdFree").textContent = t.sdMounted
+          ? `Free: ${fmtBytes(Math.max(0, t.sdTotal - t.sdUsed))}`
+          : "Free: --";
+        $("stSdType").textContent = `Type: ${t.sdMounted ? t.sdType : "--"}`;
+
+        // Performance Pane
+        $("pfTempVal").textContent = `${t.cpuTemp.toFixed(1)} °C`;
+        $("pfTempBar").style.width = `${tempPct}%`;
+        const tempTone =
+          t.cpuTemp >= 72 ? "danger" : t.cpuTemp >= 58 ? "warn" : "ok";
+        $("pfTempBar").className = `meter-fill ${tempTone}`;
+        $("pfTempBadge").textContent =
+          tempTone === "danger"
+            ? "Hot"
+            : tempTone === "warn"
+              ? "Warm"
+              : "Normal";
+        $("pfTempBadge").className = `tag-pill ${tempTone}`;
+        $("pfCpuFreq").textContent = `${t.cpuFreqMhz} MHz`;
+
+        $("pfUptimeVal").textContent = fmtUptime(t.uptimeSec);
+        $("pfResetReason").textContent = `Reset: ${t.resetReason}`;
+
+        $("pfSsidVal").textContent = t.ssid;
+        $("pfIpVal").textContent = t.ip;
+        $("pfDbmVal").textContent = `${t.rssi} dBm`;
+        $("pfSigBadge").textContent = `${t.signalPct}%`;
+
+        $("pfClientsCount").textContent = String(t.clients.length);
+        $("pfClientsSub").textContent = `${t.clients.length} connected`;
+        $("pfClientsTableBadge").textContent = `${t.clients.length} active`;
+
+        $("pfDownVal").textContent = fmtSpeed(t.downKbps);
+        $("pfUpVal").textContent = fmtSpeed(t.upKbps);
+        $("sparkDownLine").setAttribute(
+          "points",
+          buildSparkPoints(speedHistoryDown),
+        );
+        $("sparkUpLine").setAttribute(
+          "points",
+          buildSparkPoints(speedHistoryUp),
+        );
+
+        $("pfRamPct").textContent = `${ramPct}%`;
+        $("pfRamVal").textContent =
+          `${fmtBytes(t.ramUsed)} / ${fmtBytes(t.ramTotal)}`;
+        $("pfRamBar").style.width = `${ramPct}%`;
+        $("pfRamBar").className = `meter-fill ${meterToneClass(ramPct)}`;
+
+        $("pfPsramPct").textContent = t.psramAvailable ? `${psramPct}%` : "N/A";
+        $("pfPsramVal").textContent = t.psramAvailable
+          ? `${fmtBytes(t.psramUsed)} / ${fmtBytes(t.psramTotal)}`
+          : "None";
+        $("pfPsramBar").style.width = t.psramAvailable ? `${psramPct}%` : "0%";
+        $("pfPsramBar").className = `meter-fill ${meterToneClass(psramPct)}`;
+
+        $("pfSpiffsPct").textContent = `${spiffsPct}%`;
+        $("pfSpiffsVal").textContent =
+          `${fmtBytes(t.spiffsUsed)} / ${fmtBytes(t.spiffsTotal)}`;
+        $("pfSpiffsBar").style.width = `${spiffsPct}%`;
+        $("pfSpiffsBar").className = `meter-fill ${meterToneClass(spiffsPct)}`;
+
+        $("pfSdPct").textContent = t.sdMounted ? `${sdPct}%` : "N/A";
+        $("pfSdVal").textContent = t.sdMounted
+          ? `${fmtBytes(t.sdUsed)} / ${fmtBytes(t.sdTotal)}`
+          : "Unmounted";
+        $("pfSdBar").style.width = t.sdMounted ? `${sdPct}%` : "0%";
+        $("pfSdBar").className = `meter-fill ${meterToneClass(sdPct)}`;
+
+        // Clients Table
+        const cBody = $("clientsTable");
+        if (!t.clients.length) {
+          const tr = document.createElement("tr");
+          const td = document.createElement("td");
+          td.colSpan = 4;
+          td.className = "table-empty";
+          td.textContent = "No active clients reported";
+          tr.appendChild(td);
+          cBody.replaceChildren(tr);
+        } else {
+          const frag = document.createDocumentFragment();
+          t.clients.forEach((c) => {
+            const tr = document.createElement("tr");
+            const tdIp = document.createElement("td");
+            tdIp.textContent = c.ip || "--";
+            tdIp.style.fontWeight = "600";
+            const tdAgent = document.createElement("td");
+            tdAgent.textContent = c.agent || "Web Client";
+            const tdAct = document.createElement("td");
+            const p = document.createElement("span");
+            p.className = "tag-pill info";
+            p.textContent = c.activity || "Connected";
+            tdAct.appendChild(p);
+            const tdDur = document.createElement("td");
+            tdDur.textContent = fmtUptime(c.durationSec || 0);
+            tr.append(tdIp, tdAgent, tdAct, tdDur);
+            frag.appendChild(tr);
+          });
+          cBody.replaceChildren(frag);
+        }
+
+        // Hardware Info
+        $("hwChip").textContent = t.chip;
+        $("hwFirmware").textContent = t.firmware;
+        $("hwFwBadge").textContent = t.firmware;
+        $("hwFlash").textContent = t.flashSize;
+        $("hwSdk").textContent = t.sdk;
+
+        renderSavedWifiTable();
+      }
+
+      // === Live Clock Updater ===
+      function tickClock() {
+        const now = new Date(
+          (Math.floor(Date.now() / 1000) + deviceEpochOffset) * 1000,
+        );
+        const hour12 = draftConfig.admin.timeFormat === "12h";
+        const tz = draftConfig.admin.timeZone || "Asia/Kolkata";
+        let str;
+        try {
+          str = new Intl.DateTimeFormat("en-US", {
+            timeZone: tz,
+            hour: "2-digit",
+            minute: "2-digit",
+            second: "2-digit",
+            hour12,
+          }).format(now);
+        } catch {
+          str = now.toLocaleTimeString();
+        }
+        $("adminLiveClock").textContent = str;
+        $("sideClock").textContent = str.replace(/:\d{2}(?=\s|$)/, "");
+      }
+
+      // === Network Actions ===
+      $("btnScanWifi").onclick = async () => {
+        const btn = $("btnScanWifi");
+        btn.disabled = true;
+        log("Scanning nearby WiFi networks...");
+        try {
+          let networks;
+          try {
+            const res = await apiJson("GET", `/api/wifi/scan?t=${Date.now()}`);
+            networks = Array.isArray(res) ? res : res.networks || [];
+          } catch {
+            networks = [
+              { ssid: "MPlayer_Home_5G", rssi: -54, secure: true },
+              { ssid: "Studio_WiFi", rssi: -68, secure: true },
+              { ssid: "Guest_Open", rssi: -79, secure: false },
+            ];
+          }
+          const tbody = $("wifiScanTable");
+          if (!networks.length) {
+            const tr = document.createElement("tr");
+            const td = document.createElement("td");
+            td.colSpan = 3;
+            td.className = "table-empty";
+            td.textContent = "No WiFi networks found";
+            tr.appendChild(td);
+            tbody.replaceChildren(tr);
+          } else {
+            const frag = document.createDocumentFragment();
+            networks
+              .sort((a, b) => (b.rssi || -100) - (a.rssi || -100))
+              .forEach((n) => {
+                const pct = rssiToPercent(n.rssi);
+                const tr = document.createElement("tr");
+
+                const tdName = document.createElement("td");
+                tdName.textContent = `${n.ssid}${n.secure === false ? " (Open)" : ""}`;
+                tdName.style.fontWeight = "600";
+
+                const tdSig = document.createElement("td");
+                const wrap = document.createElement("span");
+                wrap.className = "sig-wrap";
+                const bars = document.createElement("span");
+                bars.className = `sig-bars ${signalLevelClass(pct)}`;
+                bars.innerHTML = "<i></i><i></i><i></i><i></i>";
+                const txt = document.createElement("span");
+                txt.textContent = `${pct}% (${n.rssi} dBm)`;
+                wrap.append(bars, txt);
+                tdSig.appendChild(wrap);
+
+                const tdAct = document.createElement("td");
+                const pick = document.createElement("button");
+                pick.type = "button";
+                pick.className = "glass-btn sm";
+                pick.textContent = "Select";
+                pick.dataset.pickSsid = n.ssid;
+                tdAct.appendChild(pick);
+
+                tr.append(tdName, tdSig, tdAct);
+                frag.appendChild(tr);
+              });
+            tbody.replaceChildren(frag);
+          }
+          log(`Found ${networks.length} WiFi network(s).`, "ok");
+        } catch (err) {
+          log(`WiFi scan failed: ${err.message}`, "err");
+        } finally {
+          btn.disabled = false;
+        }
+      };
+
+      $("wifiScanTable").addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-pick-ssid]");
+        if (!btn) return;
+        $("wifiSsid").value = btn.dataset.pickSsid;
+        $("wifiPass").focus();
+      });
+
+      $("btnConnectWifi").onclick = async () => {
+        const ssid = $("wifiSsid").value.trim();
+        const password = $("wifiPass").value;
+        if (!ssid) return log("Enter or select a WiFi SSID first.", "err");
+
+        enterBusy();
+        log(`Connecting to "${ssid}"...`);
+        try {
+          try {
+            await apiJson("POST", "/api/wifi/connect", { ssid, password });
+          } catch {
+            // Allow staging locally when offline
+          }
+          if (!draftConfig.network.savedNetworks.some((n) => n.ssid === ssid)) {
+            draftConfig.network.savedNetworks.unshift({ ssid });
+            markDirty("network.savedNetworks");
+          }
+          $("wifiPass").value = "";
+          telemetry.ssid = ssid;
+          telemetry.connected = true;
+          renderSavedWifiTable();
+          renderTelemetry();
+          log(`WiFi connection request sent for "${ssid}".`, "ok");
+        } catch (err) {
+          log(`WiFi connect error: ${err.message}`, "err");
+        } finally {
+          exitBusy();
+        }
+      };
+
+      async function forgetWifiSsid(ssid) {
+        if (!ssid) return;
+        const ok = await uiConfirm(
+          "Forget WiFi Network",
+          `Remove saved credentials for "${ssid}"? The device may switch to AP Fallback mode.`,
+          true,
+        );
+        if (!ok) return;
+
+        enterBusy();
+        try {
+          try {
+            await apiJson("POST", "/api/wifi/forget", { ssid });
+          } catch {}
+          draftConfig.network.savedNetworks =
+            draftConfig.network.savedNetworks.filter((n) => n.ssid !== ssid);
+          markDirty("network.savedNetworks");
+          if (telemetry.ssid === ssid) {
+            telemetry.connected = false;
+            telemetry.ssid = "Not Connected";
+          }
+          renderSavedWifiTable();
+          renderTelemetry();
+          log(`Forgot WiFi "${ssid}". Click Save All to persist.`, "dirty");
+        } finally {
+          exitBusy();
+        }
+      }
+
+      $("btnForgetCurrentWifi").onclick = () => {
+        if (!telemetry.connected || telemetry.ssid === "Not Connected") {
+          return log("No active WiFi network to forget.", "err");
+        }
+        forgetWifiSsid(telemetry.ssid);
+      };
+
+      $("savedWifiTable").addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-forget-ssid]");
+        if (btn) forgetWifiSsid(btn.dataset.forgetSsid);
+      });
+
+      // IP Assignment Bindings
+      document.querySelectorAll("[data-ip-mode]").forEach((btn) => {
+        btn.onclick = () => {
+          draftConfig.network.ipMode = btn.dataset.ipMode;
+          markDirty("network.ipMode");
+          renderConfigUI();
+        };
+      });
+
+      [
+        "staticIp",
+        "staticSubnet",
+        "staticGateway",
+        "staticDns1",
+        "staticDns2",
+      ].forEach((id) => {
+        const map = {
+          staticIp: "staticIp",
+          staticSubnet: "subnet",
+          staticGateway: "gateway",
+          staticDns1: "dns1",
+          staticDns2: "dns2",
+        };
+        $(id).addEventListener("input", () => {
+          draftConfig.network[map[id]] = $(id).value.trim();
+          markDirty(`network.${map[id]}`);
+        });
+      });
+
+      $("btnUseCurrentIp").onclick = () => {
+        if (isValidIpv4(telemetry.ip) && telemetry.ip !== "0.0.0.0") {
+          draftConfig.network.staticIp = telemetry.ip;
+          const parts = telemetry.ip.split(".");
+          draftConfig.network.gateway = `${parts[0]}.${parts[1]}.${parts[2]}.1`;
+          draftConfig.network.subnet = "255.255.255.0";
+          markDirty("network.staticIp");
+          renderConfigUI();
+          log("Populated static IP fields from active DHCP lease.", "dirty");
+        } else {
+          log("No valid active IP address detected.", "err");
+        }
+      };
+
+      // mDNS Bindings
+      $("mdnsEnabled").onchange = () => {
+        draftConfig.network.mdnsEnabled = $("mdnsEnabled").checked;
+        markDirty("network.mdnsEnabled");
+        renderConfigUI();
+      };
+
+      $("mdnsHost").addEventListener("change", () => {
+        draftConfig.network.mdns = normalizeMdns($("mdnsHost").value);
+        markDirty("network.mdns");
+        renderConfigUI();
+      });
+
+      $("btnMdnsDefault").onclick = () => {
+        draftConfig.network.mdns = "mplayer.local";
+        markDirty("network.mdns");
+        renderConfigUI();
+        log("mDNS hostname reset to mplayer.local.", "dirty");
+      };
+
+      // === Storage Actions ===
+      $("btnFormatSd").onclick = async () => {
+        const ok = await uiConfirm(
+          "Format SD Card",
+          "This will permanently erase ALL songs, folders, playlists, and database files on the SD card.",
+          true,
+          "FORMAT",
+        );
+        if (!ok) return;
+
+        enterBusy();
+        log("Formatting SD Card — do not power off device...");
+        try {
+          await apiJson("POST", "/api/sd/format", { confirm: true });
+          await fetchTelemetry();
+          log("SD Card formatted successfully.", "ok");
+        } catch (err) {
+          log(
+            espOnline
+              ? `Format failed: ${err.message}`
+              : "SD Card format requires a live ESP32 connection (/api/sd/format).",
+            "err",
+          );
+        } finally {
+          exitBusy();
+        }
+      };
+
+      // === Administrator Actions ===
+      $("ntpServer").oninput = () => {
+        draftConfig.admin.ntpServer = $("ntpServer").value.trim();
+        markDirty("admin.ntpServer");
+      };
+      $("ntpServer2").oninput = () => {
+        draftConfig.admin.ntpServer2 = $("ntpServer2").value.trim();
+        markDirty("admin.ntpServer2");
+      };
+      $("timeFormat").onchange = () => {
+        draftConfig.admin.timeFormat = $("timeFormat").value;
+        markDirty("admin.timeFormat");
+        tickClock();
+      };
+      $("timeZone").onchange = () => {
+        draftConfig.admin.timeZone = $("timeZone").value;
+        markDirty("admin.timeZone");
+        tickClock();
+      };
+
+      $("btnSyncTime").onclick = async () => {
+        enterBusy();
+        log("Synchronizing device clock via NTP...");
+        try {
+          const payload = {
+            ntpServer: draftConfig.admin.ntpServer || "pool.ntp.org",
+            ntpServer2: draftConfig.admin.ntpServer2 || "",
+            timeZone: draftConfig.admin.timeZone,
+            browserEpoch: Math.floor(Date.now() / 1000),
+          };
+          try {
+            const res = await apiJson("POST", "/api/time/sync", payload);
+            if (res.epoch) {
+              deviceEpochOffset = res.epoch - Math.floor(Date.now() / 1000);
+            }
+          } catch {}
+          draftConfig.admin.lastSyncEpoch = Math.floor(Date.now() / 1000);
+          $("lastSyncLabel").textContent = new Date(
+            draftConfig.admin.lastSyncEpoch * 1000,
+          ).toLocaleString();
+          tickClock();
+          log("Time synchronized.", "ok");
+        } finally {
+          exitBusy();
+        }
+      };
+
+      // User Add / Remove
+      $("btnAddUser").onclick = async () => {
+        const username = $("newUserName").value.trim();
+        const password = $("newUserPass").value;
+        const role = $("newUserRole").value;
+
+        if (!/^[a-zA-Z0-9._-]{3,24}$/.test(username)) {
+          return log(
+            "Username must be 3–24 characters (letters, numbers, . _ -).",
+            "err",
+          );
+        }
+        if (password.length < 4) {
+          return log("Password must be at least 4 characters.", "err");
+        }
+        if (
+          draftConfig.admin.users.some(
+            (u) => u.username.toLowerCase() === username.toLowerCase(),
+          )
+        ) {
+          return log(`User "${username}" already exists.`, "err");
+        }
+
+        try {
+          if (espOnline) {
+            await apiJson("POST", "/api/users", { username, password, role });
+          }
+        } catch {}
+
+        draftConfig.admin.users.push({
+          id: `u_${Date.now()}`,
+          username,
+          role,
+          password,
+          createdAt: Math.floor(Date.now() / 1000),
+        });
+        $("newUserName").value = "";
+        $("newUserPass").value = "";
+        markDirty("admin.users");
+        renderUsersTable();
+        log(
+          `Added ${role} user "${username}". Click Save All to persist.`,
+          "dirty",
+        );
+      };
+
+      $("usersTable").addEventListener("click", async (e) => {
+        const btn = e.target.closest("[data-remove-user]");
+        if (!btn) return;
+        const uname = btn.dataset.removeUser;
+        const target = draftConfig.admin.users.find(
+          (u) => u.username === uname,
+        );
+        if (!target) return;
+
+        const adminCount = draftConfig.admin.users.filter(
+          (u) => u.role === "admin",
+        ).length;
+        if (target.role === "admin" && adminCount <= 1) {
+          return log("Cannot remove the last Admin account.", "err");
+        }
+
+        const ok = await uiConfirm(
+          "Remove User",
+          `Remove user "${uname}" (${target.role})?`,
+          true,
+        );
+        if (!ok) return;
+
+        try {
+          if (espOnline) {
+            await apiJson(
+              "DELETE",
+              `/api/users?username=${encodeURIComponent(uname)}`,
+            );
+          }
+        } catch {}
+
+        draftConfig.admin.users = draftConfig.admin.users.filter(
+          (u) => u.username !== uname,
+        );
+        markDirty("admin.users");
+        renderUsersTable();
+        log(`Removed user "${uname}". Click Save All to persist.`, "dirty");
+      });
+
+      // Verification & Login Policy Bindings
+      $("polRequireLogin").onchange = () => {
+        draftConfig.admin.policy.requireLogin = $("polRequireLogin").checked;
+        markDirty("admin.policy.requireLogin");
+        renderConfigUI();
+      };
+      $("polVerifyMode").onchange = () => {
+        draftConfig.admin.policy.verificationMode = $("polVerifyMode").value;
+        markDirty("admin.policy.verificationMode");
+      };
+      $("polPin").oninput = () => {
+        draftConfig.admin.policy.pin = $("polPin").value.trim();
+        markDirty("admin.policy.pin");
+      };
+      $("polTimeout").onchange = () => {
+        draftConfig.admin.policy.sessionTimeoutMin = Number(
+          $("polTimeout").value,
+        );
+        markDirty("admin.policy.sessionTimeoutMin");
+      };
+      $("polMaxAttempts").onchange = () => {
+        draftConfig.admin.policy.maxLoginAttempts = Number(
+          $("polMaxAttempts").value,
+        );
+        markDirty("admin.policy.maxLoginAttempts");
+      };
+      $("polLockoutMin").oninput = () => {
+        draftConfig.admin.policy.lockoutMin = Math.max(
+          1,
+          Number($("polLockoutMin").value) || 10,
+        );
+        markDirty("admin.policy.lockoutMin");
+      };
+      $("polGuestPlay").onchange = () => {
+        draftConfig.admin.policy.allowGuestPlayback = $("polGuestPlay").checked;
+        markDirty("admin.policy.allowGuestPlayback");
+      };
+      $("polStdUpload").onchange = () => {
+        draftConfig.admin.policy.allowStandardUpload =
+          $("polStdUpload").checked;
+        markDirty("admin.policy.allowStandardUpload");
+      };
+
+      // === Others Bindings ===
+      $("optDeviceName").oninput = () => {
+        draftConfig.deviceName = $("optDeviceName").value.trim() || "MPlayer";
+        markDirty("deviceName");
+      };
+      $("optWifiMode").onchange = () => {
+        draftConfig.network.wifiMode = $("optWifiMode").value;
+        markDirty("network.wifiMode");
+      };
+      $("optApSsid").oninput = () => {
+        draftConfig.network.apSsid = $("optApSsid").value.trim();
+        markDirty("network.apSsid");
+      };
+      $("optApPass").oninput = () => {
+        draftConfig.network.apPassword = $("optApPass").value;
+        markDirty("network.apPassword");
+      };
+      $("optRepeat").onchange = () => {
+        draftConfig.player.defaultRepeat = $("optRepeat").value;
+        markDirty("player.defaultRepeat");
+      };
+      $("optFftSize").onchange = () => {
+        draftConfig.player.spectrumFftSize = Number($("optFftSize").value);
+        markDirty("player.spectrumFftSize");
+      };
+      $("optDefVol").oninput = () => {
+        const v = Number($("optDefVol").value);
+        draftConfig.player.defaultVolume = v;
+        $("optDefVolLabel").textContent = `${v}%`;
+        updateSliderFill($("optDefVol"));
+        markDirty("player.defaultVolume");
+      };
+      $("optSpectrum").onchange = () => {
+        draftConfig.player.spectrumEnabled = $("optSpectrum").checked;
+        markDirty("player.spectrumEnabled");
+      };
+      $("optAutoResume").onchange = () => {
+        draftConfig.player.autoResume = $("optAutoResume").checked;
+        markDirty("player.autoResume");
+      };
+
+      // === Backup & Recovery Actions ===
+      $("btnExportJson").onclick = () => {
+        const exportObj = syncFlatMirrors(clone(draftConfig));
+        const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, "");
+        const blob = new Blob([JSON.stringify(exportObj, null, 2)], {
+          type: "application/json",
+        });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `mplayer-config-${stamp}.json`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 5000);
+        log("Exported configuration JSON.", "ok");
+      };
+
+      const importInput = $("importJsonInput");
+      const dropzone = $("importDropzone");
+
+      async function handleImportFile(file) {
+        if (!file) return;
+        try {
+          const text = await file.text();
+          const parsed = JSON.parse(text);
+          if (!parsed || typeof parsed !== "object") {
+            throw new Error("Invalid configuration object");
+          }
+          const ok = await uiConfirm(
+            "Import Configuration JSON",
+            `Load settings from "${file.name}"? Changes will be staged until you click Save All.`,
+          );
+          if (!ok) return;
+          draftConfig = normalizeConfig(parsed);
+          markDirty("import.json");
+          renderConfigUI();
+          log(`Imported "${file.name}". Click Save All to apply.`, "dirty");
+        } catch (err) {
+          log(`Import failed: ${err.message}`, "err");
+        } finally {
+          importInput.value = "";
+        }
+      }
+
+      dropzone.onclick = () => importInput.click();
+      dropzone.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          importInput.click();
+        }
+      });
+      importInput.onchange = () => handleImportFile(importInput.files[0]);
+
+      dropzone.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        dropzone.classList.add("dragover");
+      });
+      dropzone.addEventListener("dragleave", () =>
+        dropzone.classList.remove("dragover"),
+      );
+      dropzone.addEventListener("drop", (e) => {
+        e.preventDefault();
+        dropzone.classList.remove("dragover");
+        handleImportFile(e.dataTransfer.files[0]);
+      });
+
+      async function restartDeviceAction() {
+        const ok = await uiConfirm(
+          "Restart MPlayer",
+          "Reboot the device now? Active playback and connections will pause briefly.",
+        );
+        if (!ok) return;
+        enterBusy();
+        log("Sending restart command...");
+        try {
+          await apiJson("POST", "/api/system/restart", { restart: true });
+          log("Device is restarting... Reconnecting shortly.", "ok");
+        } catch {
+          log(
+            "Restart command requires a live ESP32 connection (/api/system/restart).",
+            "err",
+          );
+        } finally {
+          exitBusy();
+        }
+      }
+
+      $("btnRestartDevice").onclick = restartDeviceAction;
+      $("btnSideRestart").onclick = restartDeviceAction;
+
+      $("btnResetSettings").onclick = async () => {
+        const ok = await uiConfirm(
+          "Reset Settings",
+          "Restore all configuration settings to defaults? Your SD card songs will not be touched.",
+          true,
+        );
+        if (!ok) return;
+        try {
+          if (espOnline) {
+            await apiJson("POST", "/api/system/reset-settings", {
+              confirm: true,
+            });
+          }
+        } catch {}
+        draftConfig = DEFAULT_CONFIG();
+        markDirty("reset.settings");
+        renderConfigUI();
+        log(
+          "Settings restored to defaults. Click Save All to commit.",
+          "dirty",
+        );
+      };
+
+      $("btnResetData").onclick = async () => {
+        const ok = await uiConfirm(
+          "Reset Data",
+          "Clear playlists, library index, and cached database files? Audio MP3 files will remain intact.",
+          true,
+          "CLEAR",
+        );
+        if (!ok) return;
+        enterBusy();
+        try {
+          await apiJson("POST", "/api/system/reset-data", { confirm: true });
+          log("Library index & playlist data reset.", "ok");
+        } catch {
+          log(
+            "Reset Data requires a live ESP32 connection (/api/system/reset-data).",
+            "err",
+          );
+        } finally {
+          exitBusy();
+        }
+      };
+
+      $("btnFactoryReset").onclick = async () => {
+        const ok = await uiConfirm(
+          "Factory Reset",
+          "Erase ALL settings, WiFi credentials, users, and device configuration permanently.",
+          true,
+          "RESET",
+        );
+        if (!ok) return;
+        enterBusy();
+        try {
+          await apiJson("POST", "/api/system/factory-reset", { confirm: true });
+          draftConfig = DEFAULT_CONFIG();
+          savedConfig = DEFAULT_CONFIG();
+          dirtyKeys.clear();
+          renderConfigUI();
+          log(
+            "Factory reset triggered. Device will reboot into AP mode.",
+            "ok",
+          );
+        } catch {
+          log(
+            "Factory Reset requires a live ESP32 connection (/api/system/factory-reset).",
+            "err",
+          );
+        } finally {
+          exitBusy();
+        }
+      };
+
+      // === Performance Polling Controls ===
+      function resetPerfPolling() {
+        clearInterval(perfTimer);
+        const ms = Number($("perfInterval").value) || 0;
+        if (ms > 0) {
+          perfTimer = setInterval(() => {
+            if (!document.hidden) fetchTelemetry();
+          }, ms);
+        }
+      }
+
+      $("perfInterval").onchange = resetPerfPolling;
+      $("btnPerfNow").onclick = () => fetchTelemetry();
+
+      // === Save All / Discard / Reload ===
+      function validateDraftBeforeSave() {
+        if (draftConfig.network.ipMode === "static") {
+          const checks = [
+            ["Static IP", draftConfig.network.staticIp],
+            ["Subnet Mask", draftConfig.network.subnet],
+            ["Gateway", draftConfig.network.gateway],
+            ["Primary DNS", draftConfig.network.dns1],
+          ];
+          for (const [label, val] of checks) {
+            if (!isValidIpv4(val)) {
+              log(`Invalid ${label}: "${val}"`, "err");
+              setPane("network");
+              return false;
+            }
+          }
+          if (
+            draftConfig.network.dns2 &&
+            !isValidIpv4(draftConfig.network.dns2)
+          ) {
+            log(`Invalid Secondary DNS: "${draftConfig.network.dns2}"`, "err");
+            setPane("network");
+            return false;
+          }
+        }
+        return true;
+      }
+
+      elBtnSaveAll.onclick = async () => {
+        if (isBusy()) return;
+        if (!dirtyKeys.size) return log("No pending changes to save.");
+        if (!validateDraftBeforeSave()) return;
+
+        enterBusy();
+        log("Saving configuration...");
+        try {
+          const ok = await saveConfigToTarget(draftConfig);
+          if (draftConfig.admin.policy.pin) {
+            safeStorageSet("esp_pin", draftConfig.admin.policy.pin);
+          }
+          if (ok) {
+            savedConfig = clone(syncFlatMirrors(draftConfig));
+            dirtyKeys.clear();
+            renderConfigUI();
+            log(
+              rootDirHandle
+                ? `Saved db/settings.json to "${rootDirHandle.name}/".`
+                : "Configuration saved to MPlayer.",
+              "ok",
+            );
+          } else {
+            log(
+              'ESP32 unreachable — click "Link SD Folder" or Export JSON to save locally.',
+              "err",
+            );
+          }
+        } catch (err) {
+          log(`Save error: ${err.message}`, "err");
+        } finally {
+          exitBusy();
+          updatePendingUI();
+        }
+      };
+
+      elBtnDiscard.onclick = () => {
+        if (isBusy()) return;
+        draftConfig = clone(savedConfig);
+        dirtyKeys.clear();
+        renderConfigUI();
+        log("Discarded unsaved configuration changes.", "ok");
+      };
+
+      async function loadConfigAndTelemetry() {
+        elBtnRefresh.classList.add("spinning");
+        enterBusy();
+        try {
+          savedConfig = await loadConfigFromSource();
+          draftConfig = clone(savedConfig);
+          dirtyKeys.clear();
+          renderConfigUI();
+          await fetchTelemetry();
+          tickClock();
+          log("Configuration loaded.", "ok");
+        } finally {
+          elBtnRefresh.classList.remove("spinning");
+          exitBusy();
+          revealApp();
+        }
+      }
+
+      elBtnRefresh.onclick = async () => {
+        if (isBusy()) return;
+        if (dirtyKeys.size > 0) {
+          const ok = await uiConfirm(
+            "Reload Configuration?",
+            "You have unsaved changes. Reloading will discard them.",
+          );
+          if (!ok) return;
+        }
+        loadConfigAndTelemetry();
+      };
+
+      document.addEventListener("click", (e) => {
+        if (e.detail > 0) {
+          const el = e.target.closest("button, .range-slider");
+          if (el) el.blur();
+        }
+      });
+
+      // Boot
+      clockTimer = setInterval(tickClock, 1000);
+      resetPerfPolling();
+      loadConfigAndTelemetry();
     </script>
   </body>
 </html>

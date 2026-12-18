@@ -1950,6 +1950,54 @@
         margin-top: 2px;
       }
 
+      .modal-extra {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+
+      .modal-extra[hidden] {
+        display: none;
+      }
+
+      .modal-sublabel {
+        font-size: 0.72rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.1em;
+        color: var(--text-muted);
+      }
+
+      .modal-pl-list {
+        max-height: 185px;
+        overflow-y: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+        padding-right: 2px;
+      }
+
+      .modal-pl-item {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        padding: 8px 10px;
+        border-radius: 11px;
+        background: rgba(255, 255, 255, 0.05);
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        font-size: 0.84rem;
+        cursor: pointer;
+        user-select: none;
+        transition:
+          background 0.14s,
+          border-color 0.14s;
+      }
+
+      .modal-pl-item:hover {
+        background: rgba(255, 255, 255, 0.1);
+        border-color: var(--glass-border-strong);
+      }
+
       /* === Desktop-Only Guard === */
       .desktop-only-guard {
         display: none;
@@ -2214,8 +2262,7 @@
               </div>
               <div class="drop-title">Drop MP3 files here</div>
               <div class="drop-sub">
-                Reads embedded <code>ID3v2</code> tags, cover art &amp; duration
-                locally.
+                Reads embedded <code>ID3v2</code> meta data automatically
               </div>
               <button
                 id="btnBrowseFiles"
@@ -2363,11 +2410,11 @@
                 <span id="bulkCount" class="bulk-info">0 selected</span>
                 <div class="bulk-actions">
                   <button
-                    id="btnBulkArtist"
+                    id="btnBulkPlaylist"
                     class="glass-btn bulk-icon-btn"
                     type="button"
-                    title="Set Artist for Selected"
-                    aria-label="Set Artist for Selected"
+                    title="Link Selected to Playlists"
+                    aria-label="Link Selected to Playlists"
                   >
                     <svg
                       viewBox="0 0 24 24"
@@ -2377,10 +2424,12 @@
                       stroke-linecap="round"
                       stroke-linejoin="round"
                     >
-                      <path d="M12 20h9"></path>
-                      <path
-                        d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"
-                      ></path>
+                      <line x1="8" y1="6" x2="21" y2="6"></line>
+                      <line x1="8" y1="12" x2="21" y2="12"></line>
+                      <line x1="8" y1="18" x2="21" y2="18"></line>
+                      <line x1="3" y1="6" x2="3.01" y2="6"></line>
+                      <line x1="3" y1="12" x2="3.01" y2="12"></line>
+                      <line x1="3" y1="18" x2="3.01" y2="18"></line>
                     </svg>
                   </button>
                   <button
@@ -2759,6 +2808,8 @@
         <div id="modalTitle" class="modal-title"></div>
         <div id="modalMsg" class="modal-msg" hidden></div>
         <input id="modalInput" class="modal-input" type="text" hidden />
+        <input id="modalInput" class="modal-input" type="text" hidden />
+        <div id="modalExtra" class="modal-extra" hidden></div>
         <div class="modal-actions">
           <button id="modalCancel" class="glass-btn" type="button">
             Cancel
@@ -2904,6 +2955,7 @@
       const elModalTitle = $("modalTitle");
       const elModalMsg = $("modalMsg");
       const elModalInput = $("modalInput");
+      const elModalExtra = $("modalExtra");
       const elModalOk = $("modalOk");
 
       // App State
@@ -3043,6 +3095,8 @@
 
       function closeModal(val) {
         elModalBackdrop.hidden = true;
+        elModalExtra.hidden = true;
+        elModalExtra.replaceChildren();
         const res = modalResolve;
         modalResolve = null;
         if (res) res(val);
@@ -3062,6 +3116,7 @@
           elModalMsg.textContent = message;
           elModalMsg.hidden = false;
           elModalInput.hidden = true;
+          elModalExtra.hidden = true;
           elModalOk.textContent = danger ? "Remove" : "Confirm";
           elModalOk.classList.toggle("danger", danger);
           elModalOk.classList.toggle("primary", !danger);
@@ -3070,25 +3125,79 @@
         });
       }
 
-      function uiPrompt(title, defaultValue = "", placeholder = "") {
+      function uiBulkPlaylistModal(targets) {
         resetPendingModal();
         return new Promise((resolve) => {
           modalResolve = resolve;
-          modalGetOkVal = () => elModalInput.value;
           modalCancelVal = null;
-          elModalTitle.textContent = title;
-          elModalMsg.hidden = true;
-          elModalInput.hidden = false;
-          elModalInput.value = defaultValue;
-          elModalInput.placeholder = placeholder;
+          elModalTitle.textContent = `Link ${targets.length} Song(s) to Playlists`;
+          elModalMsg.textContent =
+            "Check playlists to add selected songs. Uncheck to remove them.";
+          elModalMsg.hidden = false;
+          elModalInput.hidden = true;
+
+          elModalExtra.replaceChildren();
+          const lbl = document.createElement("div");
+          lbl.className = "modal-sublabel";
+          lbl.textContent = "Saved Playlists";
+
+          const list = document.createElement("div");
+          list.className = "modal-pl-list";
+
+          const pls = indexData?.playlists || [];
+          if (!pls.length) {
+            const empty = document.createElement("div");
+            empty.className = "empty-hint";
+            empty.textContent = "No playlists available";
+            list.appendChild(empty);
+          } else {
+            const frag = document.createDocumentFragment();
+            pls.forEach((p) => {
+              const item = document.createElement("label");
+              item.className = "modal-pl-item";
+
+              let matchCount = 0;
+              for (const song of targets) {
+                if (song.playlists.has(p.id)) matchCount++;
+              }
+
+              const chk = document.createElement("input");
+              chk.type = "checkbox";
+              chk.className = "glass-chk";
+              chk.value = p.id;
+              if (matchCount === targets.length) {
+                chk.checked = true;
+              } else if (matchCount > 0) {
+                chk.indeterminate = true;
+              }
+
+              const span = document.createElement("span");
+              span.textContent = p.name;
+
+              item.append(chk, span);
+              frag.appendChild(item);
+            });
+            list.appendChild(frag);
+          }
+
+          elModalExtra.append(lbl, list);
+          elModalExtra.hidden = false;
+
+          modalGetOkVal = () => {
+            const result = [];
+            list.querySelectorAll('input[type="checkbox"]').forEach((c) => {
+              if (!c.indeterminate) {
+                result.push({ id: c.value, checked: c.checked });
+              }
+            });
+            return result;
+          };
+
           elModalOk.textContent = "Apply";
           elModalOk.classList.remove("danger");
           elModalOk.classList.add("primary");
           elModalBackdrop.hidden = false;
-          requestAnimationFrame(() => {
-            elModalInput.focus();
-            elModalInput.select();
-          });
+          elModalOk.focus();
         });
       }
 
@@ -3692,11 +3801,15 @@
             targetFolderId = indexData.folders[0]?.id || "";
           }
 
+          const validPlIds = new Set(indexData.playlists.map((p) => p.id));
           checkedPlaylists = new Set(
-            indexData.playlists
-              .map((p) => p.id)
-              .filter((id) => prevChecked.has(id)),
+            [...prevChecked].filter((id) => validPlIds.has(id)),
           );
+          songQueue.forEach((it) => {
+            for (const pid of [...it.playlists]) {
+              if (!validPlIds.has(pid)) it.playlists.delete(pid);
+            }
+          });
 
           renderFolders();
           renderPlaylists();
@@ -3804,11 +3917,30 @@
         if (songQueue.length) buildPlan(true);
       });
 
+      function countSongsInPlaylist(pid) {
+        let n = 0;
+        for (const it of songQueue) {
+          if (it.playlists.has(pid)) n++;
+        }
+        return n;
+      }
+
       function syncAllPlaylistsCheckbox() {
         const pls = indexData?.playlists || [];
-        const allChecked =
-          pls.length > 0 && pls.every((p) => checkedPlaylists.has(p.id));
-        const someChecked = pls.some((p) => checkedPlaylists.has(p.id));
+        let allChecked = false;
+        let someChecked = false;
+
+        if (songQueue.length > 0) {
+          allChecked =
+            pls.length > 0 &&
+            pls.every((p) => countSongsInPlaylist(p.id) === songQueue.length);
+          someChecked = pls.some((p) => countSongsInPlaylist(p.id) > 0);
+        } else {
+          allChecked =
+            pls.length > 0 && pls.every((p) => checkedPlaylists.has(p.id));
+          someChecked = pls.some((p) => checkedPlaylists.has(p.id));
+        }
+
         elChkAllPlaylists.checked = allChecked;
         elChkAllPlaylists.indeterminate = !allChecked && someChecked;
         elChkAllPlaylists.disabled = pls.length === 0;
@@ -3817,9 +3949,13 @@
       elChkAllPlaylists.onchange = (e) => {
         if (isBusy()) return;
         const pls = indexData?.playlists || [];
-        checkedPlaylists = e.target.checked
-          ? new Set(pls.map((p) => p.id))
-          : new Set();
+        if (e.target.checked) {
+          checkedPlaylists = new Set(pls.map((p) => p.id));
+          songQueue.forEach((it) => pls.forEach((p) => it.playlists.add(p.id)));
+        } else {
+          checkedPlaylists = new Set();
+          songQueue.forEach((it) => it.playlists.clear());
+        }
         renderPlaylists();
         if (songQueue.length) buildPlan(true);
       };
@@ -3838,10 +3974,19 @@
         }
 
         const frag = document.createDocumentFragment();
+        const hasQueue = songQueue.length > 0;
+
         pls.forEach((p) => {
-          const isChecked = checkedPlaylists.has(p.id);
+          const linkedCount = countSongsInPlaylist(p.id);
+          const isAllLinked = hasQueue
+            ? linkedCount === songQueue.length
+            : checkedPlaylists.has(p.id);
+          const isPartial =
+            hasQueue && linkedCount > 0 && linkedCount < songQueue.length;
+
           const li = document.createElement("li");
-          li.className = isChecked ? "entity-item active" : "entity-item";
+          li.className =
+            isAllLinked || isPartial ? "entity-item active" : "entity-item";
           li.dataset.plId = p.id;
 
           const main = document.createElement("div");
@@ -3850,7 +3995,8 @@
           const chk = document.createElement("input");
           chk.type = "checkbox";
           chk.className = "glass-chk pl-chk";
-          chk.checked = isChecked;
+          chk.checked = isAllLinked;
+          chk.indeterminate = isPartial;
           chk.setAttribute("aria-label", `Link playlist ${p.name}`);
 
           const ic = document.createElement("span");
@@ -3866,10 +4012,10 @@
           nm.title = p.name;
           text.appendChild(nm);
 
-          if (isChecked && songQueue.length > 0) {
+          if (hasQueue && linkedCount > 0) {
             const addTag = document.createElement("span");
             addTag.className = "tag-pill info";
-            addTag.textContent = `+${songQueue.length}`;
+            addTag.textContent = `+${linkedCount}`;
             text.appendChild(addTag);
           }
 
@@ -3891,12 +4037,25 @@
         if (!li) return;
         const pid = li.dataset.plId;
         const clickedCheckbox = e.target.classList.contains("pl-chk");
-        const nextChecked = clickedCheckbox
-          ? e.target.checked
-          : !checkedPlaylists.has(pid);
+
+        let nextChecked;
+        if (songQueue.length > 0) {
+          nextChecked = clickedCheckbox
+            ? e.target.checked
+            : countSongsInPlaylist(pid) < songQueue.length;
+          songQueue.forEach((it) => {
+            if (nextChecked) it.playlists.add(pid);
+            else it.playlists.delete(pid);
+          });
+        } else {
+          nextChecked = clickedCheckbox
+            ? e.target.checked
+            : !checkedPlaylists.has(pid);
+        }
 
         if (nextChecked) checkedPlaylists.add(pid);
         else checkedPlaylists.delete(pid);
+
         renderPlaylists();
         if (songQueue.length) buildPlan(true);
       });
@@ -4106,6 +4265,7 @@
               artUrl: null,
               id: null,
               path: "",
+              playlists: new Set(checkedPlaylists),
             };
 
             try {
@@ -4301,23 +4461,50 @@
         syncBulkUI();
       };
 
-      $("btnBulkArtist").onclick = async () => {
+      $("btnBulkPlaylist").onclick = async () => {
+        if (isBusy()) return;
         const targets = songQueue.filter((it) => checkedUids.has(it.uid));
         if (!targets.length) return;
-        const firstArtist = targets[0].artist || "";
-        const val = await uiPrompt(
-          `Set Artist (${targets.length} Song${targets.length > 1 ? "s" : ""})`,
-          firstArtist,
-          "Enter artist name",
-        );
-        if (val === null) return;
-        const clean = val.trim() || "Unknown";
-        targets.forEach((it) => (it.artist = clean));
+        if (!(indexData?.playlists || []).length) {
+          return log("No playlists available in db/index.json.", "err");
+        }
+
+        const decisions = await uiBulkPlaylistModal(targets);
+        if (!decisions) return;
+
+        let changedPlaylists = 0;
+        const touchedSongs = new Set();
+
+        decisions.forEach(({ id: pid, checked }) => {
+          let plModified = false;
+          targets.forEach((it) => {
+            if (checked && !it.playlists.has(pid)) {
+              it.playlists.add(pid);
+              touchedSongs.add(it.uid);
+              plModified = true;
+            } else if (!checked && it.playlists.has(pid)) {
+              it.playlists.delete(pid);
+              touchedSongs.add(it.uid);
+              plModified = true;
+            }
+          });
+
+          if (plModified) {
+            if (countSongsInPlaylist(pid) === songQueue.length) {
+              checkedPlaylists.add(pid);
+            } else {
+              checkedPlaylists.delete(pid);
+            }
+            changedPlaylists++;
+          }
+        });
+
+        if (!changedPlaylists) return;
+
         await buildPlan(true);
-        renderSongs();
-        renderSelectedMeta();
+        renderPlaylists();
         log(
-          `Updated artist to "${clean}" for ${targets.length} song(s).`,
+          `Updated ${changedPlaylists} playlist(s) for ${touchedSongs.size} selected song(s).`,
           "dirty",
         );
       };
@@ -4606,15 +4793,26 @@
           updatedFolderJson[String(id)] = [path, title, artist, folder, dur];
         }
 
-        const checked = [...checkedPlaylists];
+        const linkedByPl = new Map();
+        for (const item of songQueue) {
+          for (const pid of item.playlists) {
+            if (!linkedByPl.has(pid)) linkedByPl.set(pid, []);
+            linkedByPl.get(pid).push(item.id);
+          }
+        }
+
+        const activePlaylists = (indexData.playlists || [])
+          .map((p) => p.id)
+          .filter((pid) => (linkedByPl.get(pid)?.length || 0) > 0);
+
         const nextPlanned = new Map();
         const shardPath = `db/songs/${folder}.json`;
         nextPlanned.set(shardPath, updatedFolderJson);
 
-        for (const pid of checked) {
+        for (const pid of activePlaylists) {
           const list = (await readJson(`db/playlists/${pid}.json`, [])) || [];
           const nextList = Array.isArray(list) ? list.slice() : [];
-          for (const id of addedIds) {
+          for (const id of linkedByPl.get(pid)) {
             if (!nextList.some((x) => String(x) === String(id))) {
               nextList.push(id);
             }
@@ -4632,7 +4830,7 @@
           fObj.count = Object.keys(updatedFolderJson).length;
           fObj.v = now;
         }
-        checked.forEach((pid) => {
+        activePlaylists.forEach((pid) => {
           const pObj = nextIdx.playlists.find((p) => p.id === pid);
           const pArr = nextPlanned.get(`db/playlists/${pid}.json`);
           if (pObj && pArr) {

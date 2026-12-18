@@ -1,0 +1,4295 @@
+// ============================================================================
+// ESP MusicStation — ESP32-S3 N16R8 CAM (Built-in SD_MMC) Full Firmware
+// ============================================================================
+// Required Arduino IDE Settings (ESP32-S3 Dev Module):
+//   - Flash Size:        16MB (128Mb)
+//   - Partition Scheme:  16M Flash (3MB APP/9.9MB FATFS) or Custom 16MB SPIFFS
+//   - PSRAM:             OPI PSRAM
+//   - USB CDC On Boot:   Enabled (if using native USB port)
+//   - CPU Frequency:     240MHz (WiFi)
+// ============================================================================
+
+#include <Arduino.h>
+
+#if !defined(CONFIG_IDF_TARGET_ESP32S3)
+#error "This firmware targets ESP32-S3 N16R8 CAM only. Select ESP32S3 Dev Module."
+#endif
+
+#include "esp_heap_caps.h"
+#include "esp_partition.h"
+#include "esp_sntp.h"
+#include "esp_timer.h"
+#include "mbedtls/sha256.h"
+#include "time.h"
+
+#include <WiFi.h>
+#include <Wire.h>
+#include <FS.h>
+#include <SPIFFS.h>
+#include <FFat.h>
+#include <SD_MMC.h>
+#include <Preferences.h>
+#include <ESPmDNS.h>
+#include <WiFiManager.h>
+#include <ESPAsyncWebServer.h>
+#include <ArduinoJson.h>
+#include <Adafruit_GFX.h>
+#include <Adafruit_SSD1306.h>
+#include <math.h>
+#include <new>
+#include <vector>
+#include <algorithm>
+
+// Explicit ESPAsyncWebServer method bitmasks (avoids collision with WebServer.h from WiFiManager.h)
+static constexpr WebRequestMethod ASYNC_GET = AsyncWebRequestMethod::HTTP_GET;
+static constexpr WebRequestMethod ASYNC_POST = AsyncWebRequestMethod::HTTP_POST;
+static constexpr WebRequestMethod ASYNC_DELETE = AsyncWebRequestMethod::HTTP_DELETE;
+static constexpr WebRequestMethod ASYNC_OPTIONS = AsyncWebRequestMethod::HTTP_OPTIONS;
+
+// ============================================================================
+// 1. HARDWARE PINS (ESP32-S3 N16R8 CAM) & SYSTEM LIMITS
+// ============================================================================
+#define HUB_BOARD_NAME "ESP32-S3-CAM"
+#define HAS_BUILTIN_RGB_LED 1
+#define S3_RGB_LED_PIN 48  // Onboard WS2812B RGB LED (change to 38 only if board silkscreen states)
+
+// Built-in SD Card Slot (1-bit SD_MMC on standard ESP32-S3 N16R8 CAM boards)
+static constexpr int SD_MMC_CLK_PIN = 39;
+static constexpr int SD_MMC_CMD_PIN = 38;
+static constexpr int SD_MMC_D0_PIN = 40;
+
+// Safe GPIOs (avoiding OPI PSRAM 33-37, SD_MMC 38-40, USB 19-20, strapping 3/45/46 & camera pins)
+static constexpr uint8_t UPLOAD_LED_PIN = 1;    // Blinks faster as upload speed rises
+static constexpr uint8_t DOWNLOAD_LED_PIN = 2;  // Blinks faster as download/stream speed rises
+static constexpr uint8_t BUZZER_PIN = 14;       // Status buzzer
+static constexpr uint8_t BOOT_BUTTON = 0;       // Physical BOOT button
+
+// 128x64 I2C OLED Display Pins
+static constexpr uint8_t I2C_SDA_PIN = 21;
+static constexpr uint8_t I2C_SCL_PIN = 47;
+static constexpr uint32_t I2C_CLOCK_HZ = 400000UL;
+
+// Flash & SD Limits
+static constexpr uint8_t FS_MAX_OPEN_FILES = 16;
+static constexpr uint8_t SD_MAX_OPEN_FILES = 12;
+static constexpr uint8_t MAX_CONCURRENT_SD_STREAMS = 8;
+static constexpr size_t SD_STREAM_CHUNK_BYTES = 8192;  // 8 KB read chunks (never loads full MP3 into RAM)
+static constexpr size_t MAX_CONFIG_BYTES = 524288;     // 512 KB for /config.json in flash
+static constexpr size_t MAX_SMALL_JSON_BYTES = 4096;   // 4 KB for small control POSTs
+
+static const char *CONFIG_PATH = "/config.json";
+static const char *CONFIG_TMP_PATH = "/config.tmp";
+
+// SD Card Root Directories (auto-created on boot)
+static const char *SD_DIR_DB = "/db";
+static const char *SD_DIR_DB_SONGS = "/db/songs";
+static const char *SD_DIR_DB_PL = "/db/playlists";
+static const char *SD_DIR_SONGS = "/songs";
+static const char *SD_SETTINGS_PATH = "/db/settings.json";
+static const char *SD_INDEX_PATH = "/db/index.json";
+
+static const uint32_t MIN_FREE_HEAP_FOR_FILES = 16000;
+static const uint32_t MIN_FREE_HEAP_FOR_UPLOAD = 20000;
+static const uint32_t CRITICAL_LOW_HEAP_BYTES = 10000;
+
+static const int WIFI_BOOT_MAX_ATTEMPTS = 12;                 // 12 * 500ms = 6s max boot wait
+static const unsigned long WIFI_RETRY_INTERVAL_MS = 15000UL;  // Silent reconnect every 15s
+static const unsigned long NTP_RETRY_UNSYNCED_MS = 60000UL;   // Retry every 60s until synced
+static const unsigned long NTP_PERIODIC_SYNC_MS = 3600000UL;  // Hourly background sync
+
+// Shared Auth Salt & Built-in /upload Security Constants (identical to Home Access)
+static const char *HUB_AUTH_SALT = "esp32_nvs_hub_v1_secret";
+static constexpr uint8_t UPLOAD_AUTH_MAX_ATTEMPTS = 3;
+static const char *UPLOAD_DEFAULT_ADMIN_USER = "esp";
+static const char *UPLOAD_DEFAULT_ADMIN_PASS = "456456";
+static const unsigned long UPLOAD_SESSION_TTL_MS = 900000UL;        // 15 min inactivity timeout
+static const unsigned long UPLOAD_FORGET_PRESS_WINDOW_MS = 5000UL;  // 5s window to press BOOT
+static const unsigned long UPLOAD_FORGET_HOLD_MS = 10000UL;         // 10s continuous hold
+static const unsigned long UPLOAD_FORGET_DEBOUNCE_MS = 120UL;       // Switch bounce tolerance
+
+// ============================================================================
+// 2. PSRAM ALLOCATOR (ARDUINOJSON v7) & PSRAM STATIC ASSET CACHE
+// ============================================================================
+bool hasPsram = false;
+
+struct PsramAllocator : ArduinoJson::Allocator {
+  void *allocate(size_t size) override {
+    if (hasPsram) {
+      void *ptr = heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+      if (ptr) return ptr;
+    }
+    return malloc(size);
+  }
+  void deallocate(void *pointer) override {
+    free(pointer);
+  }
+  void *reallocate(void *ptr, size_t new_size) override {
+    if (hasPsram) {
+      void *newPtr = heap_caps_realloc(ptr, new_size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+      if (newPtr) return newPtr;
+    }
+    return realloc(ptr, new_size);
+  }
+};
+static PsramAllocator psramAllocator;
+
+// Static web file cache in 8 MB OPI PSRAM (eliminates repeated flash reads)
+static constexpr size_t MAX_PSRAM_CACHE_ENTRIES = 14;
+static constexpr size_t MAX_PSRAM_CACHE_FILE_BYTES = 524288;  // 512 KB per static UI asset
+
+struct PsramCacheEntry {
+  char path[48] = "";
+  uint8_t *data = nullptr;
+  size_t len = 0;
+  bool isGzip = false;
+  bool valid = false;
+};
+static PsramCacheEntry psramCache[MAX_PSRAM_CACHE_ENTRIES];
+static size_t psramCacheTotalBytes = 0;
+
+// Must be called ONLY while holding fsMutex
+void clearPsramCacheLocked() {
+  for (size_t i = 0; i < MAX_PSRAM_CACHE_ENTRIES; i++) {
+    if (psramCache[i].data) {
+      free(psramCache[i].data);
+      psramCache[i].data = nullptr;
+    }
+    psramCache[i].path[0] = '\0';
+    psramCache[i].len = 0;
+    psramCache[i].isGzip = false;
+    psramCache[i].valid = false;
+  }
+  psramCacheTotalBytes = 0;
+}
+
+// ============================================================================
+// 3. UNIFIED FLASH FILESYSTEM ABSTRACTION (SPIFFS / FFat AUTO-DETECT)
+// ============================================================================
+fs::FS *hubFS = nullptr;
+bool fsIsFFat = false;
+const char *fsTypeName = "NONE";
+
+uint64_t fsUsedBytes() {
+  if (!hubFS) return 0;
+  return fsIsFFat ? (uint64_t)FFat.usedBytes() : (uint64_t)SPIFFS.usedBytes();
+}
+
+uint64_t fsTotalBytes() {
+  if (!hubFS) return 0;
+  return fsIsFFat ? (uint64_t)FFat.totalBytes() : (uint64_t)SPIFFS.totalBytes();
+}
+
+bool initFlashStorage() {
+  const esp_partition_t *spiffsPart = esp_partition_find_first(
+    ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_SPIFFS, nullptr);
+  const esp_partition_t *fatPart = esp_partition_find_first(
+    ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_FAT, nullptr);
+
+  // Prefer SPIFFS if present (matches data/ upload via SPIFFS), else FFat
+  if (spiffsPart) {
+    if (SPIFFS.begin(true, "/spiffs", FS_MAX_OPEN_FILES)) {
+      hubFS = &SPIFFS;
+      fsIsFFat = false;
+      fsTypeName = "SPIFFS";
+      return true;
+    }
+    Serial.println("[ERROR] SPIFFS mount failed!");
+  }
+
+  if (fatPart) {
+    Serial.println("[FS] Detected FAT partition - mounting FFat...");
+    if (FFat.begin(true, "/ffat", FS_MAX_OPEN_FILES)) {
+      hubFS = &FFat;
+      fsIsFFat = true;
+      fsTypeName = "FFat";
+      return true;
+    }
+    Serial.println("[ERROR] FFat mount failed!");
+  }
+
+  return false;
+}
+
+// ============================================================================
+// 4. BUILT-IN /upload FLASH FILE MANAGER UI (PASSWORD PROTECTED)
+// ============================================================================
+static const char UPLOAD_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MusicStation Flash Uploader</title>
+<style>
+  :root{--bg:#0d1117;--card:#161b22;--bd:#30363d;--tx:#e6edf3;--mut:#8b949e;--acc:#2f81f7;--ok:#3fb950;--warn:#d29922;--err:#f85149}
+  *{box-sizing:border-box;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+  body{margin:0;background:var(--bg);color:var(--tx);padding:20px}
+  .wrap{max-width:720px;margin:0 auto}
+  .card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:18px;margin-bottom:16px}
+  .hidden{display:none!important}
+  h1{margin:0 0 6px;font-size:20px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+  .sub{color:var(--mut);font-size:13px;margin:0 0 14px}
+  .field{margin-bottom:12px}
+  .field label{display:block;font-size:12px;color:var(--mut);margin-bottom:5px;font-weight:600}
+  .field input{width:100%;background:#0d1117;border:1px solid var(--bd);border-radius:8px;padding:10px 12px;color:var(--tx);font-size:14px;outline:none}
+  .field input:focus{border-color:var(--acc)}
+  .alert{padding:10px 12px;border-radius:8px;font-size:13px;margin-bottom:12px;border:1px solid var(--bd);background:#0d1117}
+  .alert.err{border-color:rgba(248,81,73,.5);background:rgba(248,81,73,.1);color:#ffa198}
+  .alert.ok{border-color:rgba(63,185,80,.5);background:rgba(63,185,80,.1);color:#7ee787}
+  .alert.warn{border-color:rgba(210,153,34,.5);background:rgba(210,153,34,.1);color:#f2cc60}
+  .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-bottom:12px}
+  .stat{background:#0d1117;border:1px solid var(--bd);border-radius:8px;padding:10px}
+  .stat b{display:block;font-size:15px;margin-top:2px}
+  .stat span{font-size:11px;color:var(--mut);text-transform:uppercase}
+  .bar{height:8px;background:#21262d;border-radius:99px;overflow:hidden}
+  .bar>div{height:100%;background:var(--acc);width:0%;transition:width .18s}
+  .drop{border:2px dashed var(--bd);border-radius:10px;padding:24px 16px;text-align:center;cursor:pointer;transition:.15s}
+  .drop.over{border-color:var(--acc);background:rgba(47,129,247,.08)}
+  .drop.has-files{border-color:var(--ok);background:rgba(63,185,80,.04);text-align:left;padding:16px}
+  .dz-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px;flex-wrap:wrap}
+  .dz-list{display:flex;flex-direction:column;gap:6px;max-height:220px;overflow:auto}
+  .dz-item{display:flex;align-items:center;justify-content:space-between;gap:10px;background:#0d1117;border:1px solid var(--bd);border-radius:8px;padding:7px 10px;font-size:13px}
+  .dz-name{font-family:ui-monospace,Consolas,monospace;word-break:break-all}
+  .dz-meta{display:flex;align-items:center;gap:8px;flex-shrink:0}
+  .dz-sz{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:var(--mut)}
+  .dz-rm{background:transparent;border:1px solid rgba(248,81,73,.4);color:var(--err);border-radius:6px;padding:2px 7px;font-size:12px;cursor:pointer}
+  .row{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px;align-items:center}
+  button,a.btn{background:var(--acc);color:#fff;border:0;border-radius:8px;padding:9px 14px;font-size:14px;font-weight:600;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;gap:6px}
+  button.sec,a.sec{background:#21262d;border:1px solid var(--bd);color:var(--tx)}
+  button.warn{background:rgba(210,153,34,.18);border:1px solid rgba(210,153,34,.5);color:#f2cc60}
+  button.del{background:transparent;border:1px solid rgba(248,81,73,.4);color:var(--err);padding:4px 9px;font-size:12px}
+  button:disabled{opacity:.5;cursor:not-allowed}
+  #log{margin-top:12px;font-family:ui-monospace,Consolas,monospace;font-size:12px;background:#0d1117;border:1px solid var(--bd);border-radius:8px;padding:10px;max-height:160px;overflow:auto;white-space:pre-wrap;display:none}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--bd)}
+  th{color:var(--mut);font-weight:600;font-size:12px}
+  td.sz{font-family:ui-monospace,Consolas,monospace;color:var(--mut);white-space:nowrap}
+  td.act{text-align:right;white-space:nowrap}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card" id="authCard" style="max-width:440px;margin:32px auto">
+    <h1><span>Protected Flash Uploader</span></h1>
+    <p class="sub">Sign in with an <b>Admin</b>. Maximum 3 failed attempts before hardware restart is required.</p>
+    <div id="authMsg" class="alert hidden"></div>
+    <form id="loginForm" onsubmit="doLogin(event)">
+      <div class="field">
+        <label for="uName">Admin Username</label>
+        <input id="uName" type="text" autocomplete="username" required>
+      </div>
+      <div class="field">
+        <label for="uPass">Password</label>
+        <input id="uPass" type="password" autocomplete="current-password" required>
+      </div>
+      <div class="row" style="justify-content:space-between">
+        <button id="loginBtn" type="submit">Unlock</button>
+        <button id="forgetBtn" type="button" class="warn" onclick="startForgetFlow()">Forget</button>
+      </div>
+    </form>
+    <div id="forgetBox" class="hidden" style="margin-top:14px;padding-top:14px;border-top:1px solid var(--bd)">
+      <div id="forgetText" style="font-size:13px;font-weight:600;margin-bottom:8px"></div>
+      <div class="bar"><div id="forgetBar"></div></div>
+    </div>
+  </div>
+
+  <div id="uploaderApp" class="hidden">
+    <div class="card">
+      <h1>
+        <span>MusicStation Flash Uploader</span>
+        <span style="display:flex;gap:8px;flex-wrap:wrap">
+          <a class="btn sec" href="/">Open Player</a>
+          <button class="sec" onclick="rebootHub()">Reboot</button>
+          <button class="del" onclick="doLogout()">Logout</button>
+        </span>
+      </h1>
+      <p class="sub">Drop all <b>.gz</b> & manifest files from your <code>data/</code> folder here to upload directly into flash.</p>
+      <div class="stats">
+        <div class="stat"><span>Board / FS</span><b id="stBoard">-</b></div>
+        <div class="stat"><span>Flash Used</span><b id="stUsed">-</b></div>
+        <div class="stat"><span>Flash Free</span><b id="stFree">-</b></div>
+        <div class="stat"><span>PSRAM / SD</span><b id="stPsram">-</b></div>
+      </div>
+      <div class="bar"><div id="stBar"></div></div>
+    </div>
+
+    <div class="card">
+      <div class="drop" id="dropZone" onclick="fileInput.click()">
+        <div id="dzEmpty">
+          <div style="font-size:15px;font-weight:600">Drag & drop the files here</div>
+          <div style="font-size:12px;color:var(--mut);margin-top:4px">player.html.gz, config.html.gz, sdCard.html.gz, songUpload.html.gz, *.svg.gz, manifest.webmanifest</div>
+        </div>
+        <div id="dzFilled" class="hidden">
+          <div class="dz-head">
+            <span style="font-size:13px;font-weight:600;color:var(--ok)" id="dzSummary">0 files ready</span>
+            <span style="font-size:12px;color:var(--mut)">Click or drop more files to add</span>
+          </div>
+          <div id="dropFileList" class="dz-list"></div>
+        </div>
+        <input id="fileInput" type="file" multiple style="display:none">
+      </div>
+      <div class="row">
+        <button id="upBtn" onclick="uploadQueued()" disabled>Upload (0)</button>
+        <button id="clrBtn" class="sec" onclick="clearQueue()" disabled>Clear Queue</button>
+        <button class="sec" onclick="loadList()">Refresh List</button>
+        <span id="upStatus" style="font-size:13px;color:var(--mut)"></span>
+      </div>
+      <div class="bar" style="margin-top:10px"><div id="upBar"></div></div>
+      <div id="log"></div>
+    </div>
+
+    <div class="card">
+      <h1 style="font-size:16px;margin-bottom:10px"><span>Files in Flash (<span id="fCount">0</span>)</span></h1>
+      <table>
+        <thead><tr><th>Path</th><th>Size</th><th style="text-align:right">Action</th></tr></thead>
+        <tbody id="fBody"><tr><td colspan="3" style="color:var(--mut)">Loading...</td></tr></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+<script>
+let authToken='',queued=[],forgetTimer=null;
+const authCard=document.getElementById('authCard'),authMsg=document.getElementById('authMsg'),
+loginBtn=document.getElementById('loginBtn'),forgetBtn=document.getElementById('forgetBtn'),
+forgetBox=document.getElementById('forgetBox'),forgetText=document.getElementById('forgetText'),
+forgetBar=document.getElementById('forgetBar'),uploaderApp=document.getElementById('uploaderApp'),
+dropZone=document.getElementById('dropZone'),dzEmpty=document.getElementById('dzEmpty'),
+dzFilled=document.getElementById('dzFilled'),dzSummary=document.getElementById('dzSummary'),
+dropFileList=document.getElementById('dropFileList'),fileInput=document.getElementById('fileInput'),
+upBtn=document.getElementById('upBtn'),clrBtn=document.getElementById('clrBtn'),
+upStatus=document.getElementById('upStatus'),upBar=document.getElementById('upBar'),logEl=document.getElementById('log');
+
+var escHtml=(s)=>String(s).replace(/[&<>"']/g,c=>({'&':'&','<':'<','>':'>','"':'"',"'":'''}[c]));
+var fmtBytes=(b)=>{if(b>=1048576)return(b/1048576).toFixed(2)+' MB';if(b>=1024)return(b/1024).toFixed(1)+' KB';return b+' B'};
+var showAuthAlert=(t,m)=>{authMsg.className='alert '+t;authMsg.textContent=m;authMsg.classList.remove('hidden')};
+var authHeaders=()=>authToken?{'X-Upload-Token':authToken}:{};
+var lockUiToAuth=(m)=>{authToken='';uploaderApp.classList.add('hidden');authCard.classList.remove('hidden');if(m)showAuthAlert('err',m)};
+var addLog=(m)=>{logEl.style.display='block';logEl.textContent+=m+'\n';logEl.scrollTop=logEl.scrollHeight};
+
+var renderDropZone=()=>{
+  upBtn.textContent='Upload ('+queued.length+')';upBtn.disabled=queued.length===0;clrBtn.disabled=queued.length===0;
+  if(!queued.length){dropZone.classList.remove('has-files');dzEmpty.classList.remove('hidden');dzFilled.classList.add('hidden');dropFileList.innerHTML='';return}
+  const tot=queued.reduce((s,f)=>s+f.size,0);
+  dropZone.classList.add('has-files');dzEmpty.classList.add('hidden');dzFilled.classList.remove('hidden');
+  dzSummary.textContent=queued.length+' file'+(queued.length>1?'s':'')+' ready ('+fmtBytes(tot)+')';
+  dropFileList.innerHTML=queued.map((f,i)=>'<div class="dz-item" onclick="event.stopPropagation()"><span class="dz-name">'+escHtml(f.name)+'</span><span class="dz-meta"><span class="dz-sz">'+fmtBytes(f.size)+'</span><button type="button" class="dz-rm" onclick="removeQueued('+i+',event)">×</button></span></div>').join('');
+};
+var addFilesToQueue=(fl)=>{for(const f of Array.from(fl||[])){const idx=queued.findIndex(x=>x.name===f.name);if(idx>=0)queued[idx]=f;else queued.push(f)}fileInput.value='';renderDropZone()};
+var removeQueued=(i,e)=>{if(e)e.stopPropagation();queued.splice(i,1);renderDropZone()};
+var clearQueue=()=>{queued=[];fileInput.value='';renderDropZone()};
+
+fileInput.addEventListener('change',e=>addFilesToQueue(e.target.files));
+dropZone.addEventListener('dragover',e=>{e.preventDefault();dropZone.classList.add('over')});
+dropZone.addEventListener('dragleave',()=>dropZone.classList.remove('over'));
+dropZone.addEventListener('drop',e=>{e.preventDefault();dropZone.classList.remove('over');addFilesToQueue(e.dataTransfer.files)});
+
+var checkAuthStatus=async()=>{
+  try{
+    const r=await fetch('/api/upload-auth/status',{cache:'no-store'});const d=await r.json();
+    if(d.locked){loginBtn.disabled=true;showAuthAlert('err','LOCKED: Maximum 3 failed attempts reached. Hardware restart required (or use Forget + BOOT button).')}
+    else{loginBtn.disabled=false;if(d.failedAttempts>0)showAuthAlert('warn','Failed attempts: '+d.failedAttempts+'/3. Remaining: '+d.remainingAttempts)}
+  }catch(e){}
+};
+var loadList=async()=>{
+  try{
+    const r=await fetch('/api/fs/list',{cache:'no-store',headers:authHeaders()});
+    if(r.status===401){lockUiToAuth('Session expired.');return}
+    const d=await r.json();
+    document.getElementById('stBoard').textContent=d.board+' / '+d.fsType;
+    document.getElementById('stUsed').textContent=fmtBytes(d.usedBytes)+' / '+fmtBytes(d.totalBytes);
+    document.getElementById('stFree').textContent=fmtBytes(d.freeBytes);
+    document.getElementById('stPsram').textContent=(d.psramOk?fmtBytes(d.psramTotalBytes):'Off')+' / '+(d.sdOk?'SD OK':'No SD');
+    const pct=d.totalBytes?Math.min(100,(d.usedBytes/d.totalBytes)*100):0;document.getElementById('stBar').style.width=pct.toFixed(1)+'%';
+    document.getElementById('fCount').textContent=d.files.length;
+    const tb=document.getElementById('fBody');
+    if(!d.files.length){tb.innerHTML='<tr><td colspan="3" style="color:var(--mut)">No files in flash yet. Upload your data/ files above.</td></tr>';return}
+    d.files.sort((a,b)=>a.name.localeCompare(b.name));
+    tb.innerHTML=d.files.map(f=>'<tr><td>'+escHtml(f.name)+'</td><td class="sz">'+fmtBytes(f.size)+'</td><td class="act"><button class="del" onclick="delFile(\''+f.name.replace(/\\/g,'\\\\').replace(/'/g,"\\'")+'\')">Delete</button></td></tr>').join('');
+  }catch(e){document.getElementById('fBody').innerHTML='<tr><td colspan="3" style="color:var(--err)">Failed to read flash list</td></tr>'}
+};
+var doLogin=async(ev)=>{
+  ev.preventDefault();
+  const username=document.getElementById('uName').value.trim(),password=document.getElementById('uPass').value;
+  loginBtn.disabled=true;
+  try{
+    const r=await fetch('/api/upload-auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username,password})});
+    const d=await r.json();
+    if(r.ok&&d.ok&&d.token){authToken=d.token;document.getElementById('uPass').value='';authMsg.classList.add('hidden');authCard.classList.add('hidden');uploaderApp.classList.remove('hidden');await loadList();return}
+    if(d.locked){loginBtn.disabled=true;showAuthAlert('err',d.error||'LOCKED after 3 failed attempts.')}
+    else{loginBtn.disabled=false;showAuthAlert('err',(d.error||'Invalid credentials')+' ('+d.remainingAttempts+' left)')}
+  }catch(e){loginBtn.disabled=false;showAuthAlert('err','Connection error: '+e.message)}
+};
+var doLogout=async()=>{try{await fetch('/api/upload-auth/logout',{method:'POST',headers:authHeaders()})}catch(e){}clearQueue();lockUiToAuth('');showAuthAlert('ok','Logged out securely.')};
+var pollForgetStatus=async()=>{
+  try{
+    const r=await fetch('/api/upload-auth/forget/status',{cache:'no-store'});const d=await r.json();
+    if(d.state==='wait_press'){const rem=(d.remainingMs/1000).toFixed(1);forgetBar.style.background='var(--warn)';forgetBar.style.width=Math.min(100,((5000-d.remainingMs)/5000)*100)+'%';forgetText.textContent='Hold BOOT button within '+rem+'s'}
+    else if(d.state==='holding'){const held=(d.heldMs/1000).toFixed(1);forgetBar.style.background='var(--acc)';forgetBar.style.width=Math.min(100,(d.heldMs/10000)*100)+'%';forgetText.textContent='Keep holding BOOT button '+held+'s / 10s'}
+    else{clearInterval(forgetTimer);forgetTimer=null;forgetBtn.disabled=false;
+      if(d.state==='done'){forgetBar.style.background='var(--ok)';forgetBar.style.width='100%';forgetText.textContent='Reset complete!';loginBtn.disabled=false;document.getElementById('uName').value='esp';document.getElementById('uPass').value='';showAuthAlert('ok','All Users erased! Default Admin: esp / 456456')}
+      else{forgetBar.style.background='var(--err)';forgetText.textContent=d.message||'Reset cancelled.';showAuthAlert('err',d.message||'Hardware verification failed.')}
+    }
+  }catch(e){}
+};
+var startForgetFlow=async()=>{
+  if(forgetTimer){clearInterval(forgetTimer);forgetTimer=null}
+  forgetBtn.disabled=true;forgetBox.classList.remove('hidden');forgetBar.style.width='0%';forgetBar.style.background='var(--warn)';forgetText.textContent='Arming hardware reset...';
+  try{
+    const r=await fetch('/api/upload-auth/forget/start',{method:'POST'});const d=await r.json();
+    if(!r.ok||!d.ok){forgetBtn.disabled=false;forgetText.textContent=d.error||'Could not start forget process.';return}
+    forgetTimer=setInterval(pollForgetStatus,250);pollForgetStatus();
+  }catch(e){forgetBtn.disabled=false;forgetText.textContent='Request failed: '+e.message}
+};
+var uploadQueued=async()=>{
+  if(!queued.length||!authToken)return;
+  upBtn.disabled=true;clrBtn.disabled=true;logEl.textContent='';let okCount=0;
+  for(let i=0;i<queued.length;i++){
+    const f=queued[i];upStatus.textContent='Uploading '+(i+1)+'/'+queued.length+': '+f.name;upBar.style.width=Math.round((i/queued.length)*100)+'%';
+    const fd=new FormData();fd.append('file',f,f.name);
+    try{
+      const r=await fetch('/api/fs/upload',{method:'POST',headers:authHeaders(),body:fd});
+      if(r.status===401){lockUiToAuth('Session expired. Please login again.');return}
+      const j=await r.json();
+      if(r.ok&&j.ok){okCount++;addLog('[OK] '+j.path+' ('+fmtBytes(j.bytes)+')')}else addLog('[ERR] '+f.name+': '+(j.error||r.status));
+    }catch(err){addLog('[ERR] '+f.name+': '+err.message)}
+  }
+  upBar.style.width='100%';upStatus.textContent='Done: '+okCount+'/'+queued.length+' uploaded.';clearQueue();await loadList();
+};
+var delFile=async(path)=>{if(!confirm('Delete '+path+'?'))return;const r=await fetch('/api/fs/delete?path='+encodeURIComponent(path),{method:'POST',headers:authHeaders()});if(r.status===401){lockUiToAuth('Session expired.');return}if(r.ok)await loadList()};
+var rebootHub=async()=>{if(!confirm('Reboot device now?'))return;const r=await fetch('/api/fs/reboot',{method:'POST',headers:authHeaders()});if(r.status===401){lockUiToAuth('Session expired.');return}upStatus.textContent='Rebooting...'};
+
+checkAuthStatus();
+</script>
+</body>
+</html>)rawliteral";
+
+// ============================================================================
+// 5. GLOBAL OBJECTS, THREAD SAFETY, WEBSOCKET & THROUGHPUT STATE
+// ============================================================================
+AsyncWebServer server(80);
+AsyncWebSocket ws("/ws");
+Preferences prefs;
+
+// Strict lock hierarchy to prevent deadlocks:
+//   fsMutex (Flash), sdMutex (SD_MMC), streamSlotMutex (active playback table),
+//   asyncReqMutex (auth/alerts/flags), mdnsMutex (mDNS)
+SemaphoreHandle_t fsMutex = nullptr;
+SemaphoreHandle_t sdMutex = nullptr;
+SemaphoreHandle_t streamSlotMutex = nullptr;
+SemaphoreHandle_t asyncReqMutex = nullptr;
+SemaphoreHandle_t mdnsMutex = nullptr;
+
+// Spinlock for ultra-fast lock-free byte throughput accumulation across both S3 cores
+portMUX_TYPE trafficMux = portMUX_INITIALIZER_UNLOCKED;
+uint64_t txUploadBytesAccum = 0;
+uint64_t rxDownloadBytesAccum = 0;
+
+// Smoothed live aggregate transfer speeds (bytes/sec)
+volatile uint32_t currentUploadBps = 0;
+volatile uint32_t currentDownloadBps = 0;
+
+// SD Card Runtime State
+bool sdReady = false;
+const char *sdCardTypeStr = "NONE";
+uint64_t sdTotalBytesCached = 0;
+uint64_t sdUsedBytesCached = 0;
+unsigned long lastSdStatsRefreshMs = 0;
+
+// Active Playback / Stream Slot Table (protects playing files from overwrite/delete/rename)
+struct ActiveStreamSlot {
+  bool inUse = false;
+  char path[192] = "";
+  unsigned long lastReadMs = 0;
+};
+static ActiveStreamSlot activeStreams[MAX_CONCURRENT_SD_STREAMS];
+volatile uint8_t activeStreamCount = 0;
+
+// 128x64 I2C OLED Object & State
+uint8_t detectedI2cDisplayAddr = 0;
+#define OLED_WIDTH 128
+#define OLED_HEIGHT 64
+#define OLED_RESET -1
+Adafruit_SSD1306 display(OLED_WIDTH, OLED_HEIGHT, &Wire, OLED_RESET);
+bool oledReady = false;
+
+struct OledAlertState {
+  bool active = false;
+  bool critical = false;
+  char title[22] = "";
+  char line1[22] = "";
+  char line2[22] = "";
+  char line3[22] = "";
+  unsigned long expiresAt = 0;
+};
+OledAlertState oledAlert;
+volatile bool oledForceRedraw = false;
+unsigned long lastOledDrawMs = 0;
+uint8_t oledDashPage = 0;
+unsigned long lastOledPageFlipMs = 0;
+static char oledBootLog[3][22] = { "", "", "" };
+
+// Unique per-boot token
+static char bootIdStr[12] = "00000000";
+
+// ============================================================================
+// 6. RUNTIME CONFIGURATION STATE (PERSISTED IN NVS + /db/settings.json)
+// ============================================================================
+struct HubNetworkConfig {
+  bool dhcp = true;
+  String staticIp = "";
+  String subnet = "255.255.255.0";
+  String gateway = "192.168.0.1";
+  String dns = "8.8.8.8";
+  String apName = "ESP MUSIC STATION";
+  String apPass = "";
+  int apTimeout = 180;
+  bool mdnsEnabled = true;
+  String mdnsHost = "musicstation";  // Stored WITHOUT ".local"
+};
+HubNetworkConfig netCfg;
+
+// Player / SD API PIN Guard (synced from /db/settings.json)
+struct PlayerSettings {
+  String deviceName = "ESP MusicStation";
+  bool requirePin = false;
+  String pin = "1234";
+};
+PlayerSettings playerCfg;
+
+// Time / NTP State
+static char ntpServerBuf[64] = "pool.ntp.org";
+float tzOffsetHours = 5.5f;
+long gmtOffsetSec = 19800L;
+String lastSyncTimeStr = "Never";
+
+// ============================================================================
+// 7. VOLATILE FLAGS & NON-BLOCKING STATE MACHINES
+// ============================================================================
+volatile bool wifiGotIpFlag = false;
+volatile bool wifiDisconnectedFlag = false;
+volatile bool timeSynced = false;
+volatile bool syncTimestampPending = false;
+volatile bool apLedBlinkActive = false;
+volatile bool notifyStoragePending = false;
+TaskHandle_t apLedTaskHandle = nullptr;
+
+bool webServerRunning = false;
+bool mdnsRunning = false;
+bool pendingMdnsRefresh = false;
+bool pendingNtpResync = false;
+bool pendingIpReapply = false;
+unsigned long ipReapplyAt = 0;
+
+bool portalPending = false;
+volatile bool portalActive = false;
+bool portalForgetWifi = false;
+unsigned long portalStartAt = 0;
+
+bool restartPending = false;
+unsigned long restartAt = 0;
+bool factoryWifiWipePending = false;
+
+unsigned long lastWifiRetryMs = 0;
+unsigned long lastNtpSyncAttemptMs = 0;
+unsigned long lowHeapSinceMs = 0;
+unsigned long notifyStorageOffAt = 0;
+unsigned long lastTrafficSampleMs = 0;
+unsigned long lastWsBroadcastMs = 0;
+
+// Dynamic LED blink timers
+bool uploadLedState = false;
+bool downloadLedState = false;
+unsigned long lastUploadBlinkMs = 0;
+unsigned long lastDownloadBlinkMs = 0;
+
+// Streaming Upload Session: Flash /api/config
+struct FlashStreamSession {
+  bool active = false;
+  AsyncWebServerRequest *owner = nullptr;
+  File file;
+  const char *tmpPath = nullptr;
+  const char *finalPath = nullptr;
+  size_t maxBytes = 0;
+  size_t bytesWritten = 0;
+  bool failed = false;
+  int errorCode = 500;
+  char errorMsg[64] = "";
+  char firstNonWs = 0;
+  char lastNonWs = 0;
+};
+FlashStreamSession flashUploadSession;
+
+// Streaming Multipart Upload Session: Flash /api/fs/upload
+struct FsFileUploadSession {
+  bool active = false;
+  AsyncWebServerRequest *owner = nullptr;
+  File file;
+  char path[64] = "";
+  size_t bytesWritten = 0;
+  bool ok = false;
+  char errorMsg[64] = "";
+};
+FsFileUploadSession fsUploadSession;
+
+// Dedicated SD Card Upload Session: POST /api/upload?path=...
+// Separate file handle from playback + temporary .part file + atomic rename!
+struct SdUploadSession {
+  bool active = false;
+  AsyncWebServerRequest *owner = nullptr;
+  File file;
+  char finalPath[192] = "";
+  char tmpPath[200] = "";
+  size_t expectedTotal = 0;
+  size_t bytesWritten = 0;
+  bool failed = false;
+  int errorCode = 200;
+  char errorMsg[80] = "";
+};
+SdUploadSession sdUploadSession;
+
+// Lightweight fixed buffer for tiny JSON POSTs
+struct SmallJsonBody {
+  char data[MAX_SMALL_JSON_BYTES + 1];
+  size_t len = 0;
+  bool overflow = false;
+};
+
+// Built-in /upload High-Security Auth & 5s+10s BOOT Forget State
+uint8_t uploadAuthFailedAttempts = 0;
+bool uploadAuthLocked = false;
+char uploadSessionToken[65] = "";
+IPAddress uploadSessionIp(0, 0, 0, 0);
+unsigned long uploadSessionLastSeenMs = 0;
+
+enum UploadForgetState : uint8_t {
+  UF_IDLE = 0,
+  UF_WAIT_PRESS,
+  UF_HOLDING,
+  UF_DONE,
+  UF_TIMEOUT,
+  UF_RELEASED_EARLY
+};
+UploadForgetState ufState = UF_IDLE;
+bool ufResetUsersOnDone = true;
+unsigned long ufWindowDeadlineMs = 0;
+unsigned long ufHoldStartMs = 0;
+unsigned long ufReleaseSinceMs = 0;
+char ufStatusMsg[96] = "";
+
+// ============================================================================
+// 8. FORWARD DECLARATIONS
+// ============================================================================
+void setupWebServer();
+bool syncTime();
+void startOrRefreshMdns();
+bool readCurrentLocalTime(struct tm *ti);
+bool getSavedWifiCredentials(String &ssid, String &pass);
+void loadPlayerSettingsFromSd();
+
+// ============================================================================
+// 9. CRASH GUARD, RGB LED, TRAFFIC LEDS, BUZZER & THROUGHPUT MONITOR
+// ============================================================================
+static void oomNewHandler() {
+  ets_printf("[OOM] Heap allocation failed - restarting cleanly\n");
+  esp_restart();
+}
+
+inline void recordUploadBytes(size_t n) {
+  if (!n) return;
+  portENTER_CRITICAL(&trafficMux);
+  txUploadBytesAccum += n;
+  portEXIT_CRITICAL(&trafficMux);
+}
+
+inline void recordDownloadBytes(size_t n) {
+  if (!n) return;
+  portENTER_CRITICAL(&trafficMux);
+  rxDownloadBytesAccum += n;
+  portEXIT_CRITICAL(&trafficMux);
+}
+
+void setBuiltinLed(bool on, uint8_t r = 0, uint8_t g = 18, uint8_t b = 48) {
+#if HAS_BUILTIN_RGB_LED
+  uint8_t rv = on ? r : 0;
+  uint8_t gv = on ? g : 0;
+  uint8_t bv = on ? b : 0;
+#if defined(ESP_ARDUINO_VERSION_MAJOR) && (ESP_ARDUINO_VERSION_MAJOR >= 3)
+  rgbLedWrite(S3_RGB_LED_PIN, rv, gv, bv);
+#else
+  neopixelWrite(S3_RGB_LED_PIN, rv, gv, bv);
+#endif
+#else
+  (void)on;
+  (void)r;
+  (void)g;
+  (void)b;
+#endif
+}
+
+void apLedBlinkTask(void *param) {
+  (void)param;
+  bool state = false;
+  while (apLedBlinkActive) {
+    state = !state;
+    setBuiltinLed(state, 0, 18, 48);
+    digitalWrite(UPLOAD_LED_PIN, state ? HIGH : LOW);
+    digitalWrite(DOWNLOAD_LED_PIN, state ? LOW : HIGH);
+    vTaskDelay(pdMS_TO_TICKS(250));
+  }
+  setBuiltinLed(false);
+  digitalWrite(UPLOAD_LED_PIN, LOW);
+  digitalWrite(DOWNLOAD_LED_PIN, LOW);
+  apLedTaskHandle = nullptr;
+  vTaskDelete(nullptr);
+}
+
+void startApLedBlink() {
+  if (apLedTaskHandle != nullptr) return;
+  apLedBlinkActive = true;
+  xTaskCreate(apLedBlinkTask, "apLedBlink", 2048, nullptr, 1, &apLedTaskHandle);
+}
+
+void stopApLedBlink() {
+  apLedBlinkActive = false;
+  unsigned long deadline = millis() + 600;
+  while (apLedTaskHandle != nullptr && millis() < deadline) {
+    delay(10);
+  }
+  setBuiltinLed(false);
+  digitalWrite(UPLOAD_LED_PIN, LOW);
+  digitalWrite(DOWNLOAD_LED_PIN, LOW);
+}
+
+void notifyStorage() {
+  notifyStoragePending = true;
+}
+
+void serviceNotifyStorage() {
+  unsigned long now = millis();
+  if (notifyStoragePending) {
+    notifyStoragePending = false;
+    bool alreadyActive = (notifyStorageOffAt != 0);
+    notifyStorageOffAt = now + 80;
+    if (notifyStorageOffAt == 0) notifyStorageOffAt = 1;
+    if (!alreadyActive) {
+      digitalWrite(BUZZER_PIN, HIGH);
+      setBuiltinLed(true, 0, 36, 0);  // Subtle green confirmation pulse
+    }
+    return;
+  }
+  if (notifyStorageOffAt && (int32_t)(now - notifyStorageOffAt) >= 0) {
+    notifyStorageOffAt = 0;
+    digitalWrite(BUZZER_PIN, LOW);
+    if (ufState != UF_HOLDING && !portalActive) {
+      setBuiltinLed(false);
+    }
+  }
+}
+
+void beepShort(uint8_t count = 1) {
+  for (uint8_t i = 0; i < count; i++) {
+    digitalWrite(BUZZER_PIN, HIGH);
+    delay(75);
+    digitalWrite(BUZZER_PIN, LOW);
+    if (i + 1 < count) delay(75);
+  }
+}
+
+// Maps live throughput (bytes/sec) to LED half-period in ms:
+//   0 B/s        -> 0 (OFF)
+//   ~1 KB/s      -> 420 ms (slow pulse)
+//   >= 512 KB/s  -> 40 ms  (rapid flicker)
+uint16_t speedToBlinkIntervalMs(uint32_t bps) {
+  if (bps == 0) return 0;
+  const uint32_t maxBps = 524288UL;  // 512 KB/s ceiling for max blink rate
+  if (bps >= maxBps) return 40;
+  // Logarithmic mapping feels far more natural across KB/s .. MB/s
+  float ratio = logf(1.0f + (float)bps / 2048.0f) / logf(1.0f + (float)maxBps / 2048.0f);
+  if (ratio < 0.0f) ratio = 0.0f;
+  if (ratio > 1.0f) ratio = 1.0f;
+  return (uint16_t)(420.0f - ratio * 380.0f);
+}
+
+// Samples upload/download throughput every 250ms & drives dynamic LED blink rates
+void serviceTrafficAndLeds() {
+  if (portalActive) return;
+  unsigned long now = millis();
+
+  if (now - lastTrafficSampleMs >= 250UL) {
+    unsigned long elapsedMs = now - lastTrafficSampleMs;
+    lastTrafficSampleMs = now;
+
+    uint64_t upBytes = 0;
+    uint64_t dnBytes = 0;
+    portENTER_CRITICAL(&trafficMux);
+    upBytes = txUploadBytesAccum;
+    dnBytes = rxDownloadBytesAccum;
+    txUploadBytesAccum = 0;
+    rxDownloadBytesAccum = 0;
+    portEXIT_CRITICAL(&trafficMux);
+
+    uint32_t instUpBps = (uint32_t)((upBytes * 1000ULL) / (elapsedMs ? elapsedMs : 1));
+    uint32_t instDnBps = (uint32_t)((dnBytes * 1000ULL) / (elapsedMs ? elapsedMs : 1));
+
+    // Responsive exponential smoothing (instant attack, smooth decay to 0)
+    if (instUpBps > 0) {
+      currentUploadBps = (currentUploadBps == 0) ? instUpBps : (uint32_t)((currentUploadBps * 2UL + instUpBps * 3UL) / 5UL);
+    } else {
+      currentUploadBps = (currentUploadBps > 512) ? (currentUploadBps / 3UL) : 0;
+    }
+
+    if (instDnBps > 0) {
+      currentDownloadBps = (currentDownloadBps == 0) ? instDnBps : (uint32_t)((currentDownloadBps * 2UL + instDnBps * 3UL) / 5UL);
+    } else {
+      currentDownloadBps = (currentDownloadBps > 512) ? (currentDownloadBps / 3UL) : 0;
+    }
+  }
+
+  // Upload Activity LED (GPIO 1)
+  uint16_t upPeriod = speedToBlinkIntervalMs(currentUploadBps);
+  if (upPeriod == 0) {
+    if (uploadLedState) {
+      uploadLedState = false;
+      digitalWrite(UPLOAD_LED_PIN, LOW);
+    }
+  } else if (now - lastUploadBlinkMs >= upPeriod) {
+    lastUploadBlinkMs = now;
+    uploadLedState = !uploadLedState;
+    digitalWrite(UPLOAD_LED_PIN, uploadLedState ? HIGH : LOW);
+  }
+
+  // Download / Playback Activity LED (GPIO 2)
+  uint16_t dnPeriod = speedToBlinkIntervalMs(currentDownloadBps);
+  if (dnPeriod == 0) {
+    if (downloadLedState) {
+      downloadLedState = false;
+      digitalWrite(DOWNLOAD_LED_PIN, LOW);
+    }
+  } else if (now - lastDownloadBlinkMs >= dnPeriod) {
+    lastDownloadBlinkMs = now;
+    downloadLedState = !downloadLedState;
+    digitalWrite(DOWNLOAD_LED_PIN, downloadLedState ? HIGH : LOW);
+  }
+}
+
+// ============================================================================
+// 10. 128x64 I2C OLED DISPLAY MANAGER
+// ============================================================================
+void oledShowBoot(const char *msg, uint8_t progressPct = 0) {
+  if (!oledReady) return;
+  strncpy(oledBootLog[0], oledBootLog[1], sizeof(oledBootLog[0]) - 1);
+  strncpy(oledBootLog[1], oledBootLog[2], sizeof(oledBootLog[1]) - 1);
+  strncpy(oledBootLog[2], msg, sizeof(oledBootLog[2]) - 1);
+  oledBootLog[2][sizeof(oledBootLog[2]) - 1] = '\0';
+
+  display.clearDisplay();
+  display.setTextSize(1);
+  display.setTextColor(SSD1306_WHITE);
+  display.setCursor(0, 2);
+  display.print("MUSIC STATION [S3]");
+  display.drawFastHLine(0, 14, 128, SSD1306_WHITE);
+
+  for (int i = 0; i < 3; i++) {
+    if (oledBootLog[i][0] != '\0') {
+      display.setCursor(0, 18 + (i * 11));
+      display.print(i == 2 ? ">" : " ");
+      display.print(oledBootLog[i]);
+    }
+  }
+
+  if (progressPct > 100) progressPct = 100;
+  display.drawRect(0, 54, 128, 9, SSD1306_WHITE);
+  int fillW = (int)((124UL * progressPct) / 100UL);
+  if (fillW > 0) display.fillRect(2, 56, fillW, 5, SSD1306_WHITE);
+  display.display();
+}
+
+void oledPostAlert(const char *title, const char *l1, const char *l2 = "",
+                   const char *l3 = "", unsigned long durationMs = 4000, bool critical = false) {
+  if (!asyncReqMutex) return;
+  if (xSemaphoreTake(asyncReqMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
+    oledAlert.active = true;
+    oledAlert.critical = critical;
+    strncpy(oledAlert.title, title ? title : "", sizeof(oledAlert.title) - 1);
+    oledAlert.title[sizeof(oledAlert.title) - 1] = '\0';
+    strncpy(oledAlert.line1, l1 ? l1 : "", sizeof(oledAlert.line1) - 1);
+    oledAlert.line1[sizeof(oledAlert.line1) - 1] = '\0';
+    strncpy(oledAlert.line2, l2 ? l2 : "", sizeof(oledAlert.line2) - 1);
+    oledAlert.line2[sizeof(oledAlert.line2) - 1] = '\0';
+    strncpy(oledAlert.line3, l3 ? l3 : "", sizeof(oledAlert.line3) - 1);
+    oledAlert.line3[sizeof(oledAlert.line3) - 1] = '\0';
+    oledAlert.expiresAt = (durationMs == 0) ? 0 : (millis() + durationMs);
+    oledForceRedraw = true;
+    xSemaphoreGive(asyncReqMutex);
+  }
+}
+
+void oledShowApMode() {
+  if (!oledReady) return;
+  display.clearDisplay();
+  display.fillRect(0, 0, 128, 14, SSD1306_WHITE);
+  display.setTextSize(1);
+  display.setTextColor(SSD1306_BLACK);
+  display.setCursor(14, 3);
+  display.print("!! AP SETUP MODE !!");
+  display.setTextColor(SSD1306_WHITE);
+  display.setCursor(0, 18);
+  display.print("SSID: ");
+  display.print(netCfg.apName.substring(0, 15));
+  display.setCursor(0, 29);
+  display.print("PASS: ");
+  if (netCfg.apPass.length() >= 8) display.print(netCfg.apPass.substring(0, 15));
+  else display.print("(OPEN)");
+  display.setCursor(0, 41);
+  display.print("OPEN: 192.168.4.1");
+  display.setCursor(0, 53);
+  display.printf("Timeout: %ds", netCfg.apTimeout);
+  display.display();
+}
+
+void initI2cDisplayBus() {
+  Wire.begin(I2C_SDA_PIN, I2C_SCL_PIN);
+  Wire.setClock(I2C_CLOCK_HZ);
+
+  const uint8_t probeAddrs[2] = { 0x3C, 0x3D };
+  detectedI2cDisplayAddr = 0;
+  for (uint8_t addr : probeAddrs) {
+    Wire.beginTransmission(addr);
+    if (Wire.endTransmission() == 0) {
+      detectedI2cDisplayAddr = addr;
+      break;
+    }
+  }
+
+  if (detectedI2cDisplayAddr) {
+    if (display.begin(SSD1306_SWITCHCAPVCC, detectedI2cDisplayAddr, false, false)) {
+      oledReady = true;
+      display.cp437(true);
+      display.setTextWrap(false);
+      display.clearDisplay();
+      display.display();
+      Serial.printf("[I2C] 128x64 OLED ACTIVE at 0x%02X (SDA=%u, SCL=%u)\n",
+                    detectedI2cDisplayAddr, I2C_SDA_PIN, I2C_SCL_PIN);
+      oledShowBoot("OLED Ready", 5);
+    } else {
+      Serial.println("[I2C] OLED detected but SSD1306 init failed!");
+    }
+  } else {
+    Serial.printf("[I2C] No OLED detected (SDA=%u, SCL=%u)\n", I2C_SDA_PIN, I2C_SCL_PIN);
+  }
+}
+
+void drawWifiSignalBars(int x, int y, int rssi) {
+  int bars = 0;
+  if (rssi >= -55) bars = 4;
+  else if (rssi >= -67) bars = 3;
+  else if (rssi >= -77) bars = 2;
+  else if (rssi >= -88) bars = 1;
+
+  for (int i = 0; i < 4; i++) {
+    int h = (i + 1) * 2 + 1;
+    int bx = x + (i * 4);
+    int by = y + (9 - h);
+    if (i < bars) display.fillRect(bx, by, 3, h, SSD1306_WHITE);
+    else display.drawRect(bx, by, 3, h, SSD1306_WHITE);
+  }
+}
+
+void drawOledAlertBox(const char *title, const char *l1, const char *l2, const char *l3, bool invertedHeader) {
+  display.clearDisplay();
+  display.setTextSize(1);
+  if (invertedHeader) {
+    display.fillRect(0, 0, 128, 14, SSD1306_WHITE);
+    display.setTextColor(SSD1306_BLACK);
+  } else {
+    display.setTextColor(SSD1306_WHITE);
+    display.drawFastHLine(0, 14, 128, SSD1306_WHITE);
+  }
+  display.setCursor(3, 3);
+  display.print(title);
+  display.setTextColor(SSD1306_WHITE);
+  display.setCursor(0, 19);
+  display.print(l1);
+  display.setCursor(0, 32);
+  display.print(l2);
+  display.setCursor(0, 46);
+  display.print(l3);
+  display.display();
+}
+
+void serviceOledDisplay() {
+  if (!oledReady) return;
+  unsigned long now = millis();
+
+  if (now - lastOledPageFlipMs >= 5000UL) {
+    lastOledPageFlipMs = now;
+    oledDashPage = (oledDashPage + 1) % 2;
+    oledForceRedraw = true;
+  }
+
+  unsigned long refreshPeriod = (ufState == UF_WAIT_PRESS || ufState == UF_HOLDING) ? 200UL : 1000UL;
+  if (!oledForceRedraw && (now - lastOledDrawMs < refreshPeriod)) return;
+  oledForceRedraw = false;
+  lastOledDrawMs = now;
+
+  // Priority 1: Explicit Alert
+  OledAlertState localAlert;
+  bool showLocalAlert = false;
+  if (asyncReqMutex && xSemaphoreTake(asyncReqMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+    if (oledAlert.active) {
+      if (oledAlert.expiresAt != 0 && (int32_t)(now - oledAlert.expiresAt) >= 0) {
+        oledAlert.active = false;
+      } else {
+        localAlert = oledAlert;
+        showLocalAlert = true;
+      }
+    }
+    xSemaphoreGive(asyncReqMutex);
+  }
+  if (showLocalAlert) {
+    drawOledAlertBox(localAlert.title, localAlert.line1, localAlert.line2, localAlert.line3, localAlert.critical);
+    return;
+  }
+
+  // Priority 2: Physical BOOT Hold Flow
+  if (ufState == UF_WAIT_PRESS || ufState == UF_HOLDING) {
+    display.clearDisplay();
+    display.fillRect(0, 0, 128, 14, SSD1306_WHITE);
+    display.setTextSize(1);
+    display.setTextColor(SSD1306_BLACK);
+    display.setCursor(10, 3);
+    display.print("HARDWARE VERIFY");
+    display.setTextColor(SSD1306_WHITE);
+    if (ufState == UF_WAIT_PRESS) {
+      uint32_t rem = ((int32_t)(ufWindowDeadlineMs - now) > 0) ? (uint32_t)(ufWindowDeadlineMs - now) : 0;
+      display.setCursor(0, 20);
+      display.print("Press & Hold BOOT");
+      display.setCursor(0, 33);
+      display.printf("Window: %.1fs left", rem / 1000.0f);
+      int w = (int)((124UL * (UPLOAD_FORGET_PRESS_WINDOW_MS - rem)) / UPLOAD_FORGET_PRESS_WINDOW_MS);
+      display.drawRect(0, 50, 128, 10, SSD1306_WHITE);
+      if (w > 0) display.fillRect(2, 52, w, 6, SSD1306_WHITE);
+    } else {
+      uint32_t held = (uint32_t)(now - ufHoldStartMs);
+      if (held > UPLOAD_FORGET_HOLD_MS) held = UPLOAD_FORGET_HOLD_MS;
+      display.setCursor(0, 20);
+      display.print("KEEP HOLDING BOOT...");
+      display.setCursor(0, 33);
+      display.printf("Held: %.1fs / 10.0s", held / 1000.0f);
+      int w = (int)((124UL * held) / UPLOAD_FORGET_HOLD_MS);
+      display.drawRect(0, 50, 128, 10, SSD1306_WHITE);
+      if (w > 0) display.fillRect(2, 52, w, 6, SSD1306_WHITE);
+    }
+    display.display();
+    return;
+  }
+
+  // Priority 3: Critical Conditions
+  if (uploadAuthLocked) {
+    drawOledAlertBox("!! AUTH LOCKED !!", "3 Failed Logins!", "Restart ESP32 or", "use Forget + BOOT", true);
+    return;
+  }
+  if (!hubFS) {
+    drawOledAlertBox("!! FLASH ERROR !!", "SPIFFS/FFat failed", "Check 16MB Flash", "partition scheme", true);
+    return;
+  }
+  if (WiFi.status() != WL_CONNECTED) {
+    String ssid, pass;
+    char l2[22] = "No saved WiFi";
+    if (getSavedWifiCredentials(ssid, pass)) {
+      snprintf(l2, sizeof(l2), "SSID: %.15s", ssid.c_str());
+    }
+    drawOledAlertBox("! WIFI DISCONNECTED !", "Reconnecting...", l2, "Retry every 15s", true);
+    return;
+  }
+
+  // Priority 4: Normal Dashboard (Cycles Page 0: Network/Traffic <-> Page 1: RAM/PSRAM/SD)
+  display.clearDisplay();
+  display.setTextSize(1);
+  display.setTextColor(SSD1306_WHITE);
+
+  // Header: Time + Date + WiFi RSSI Bars
+  struct tm ti;
+  if (readCurrentLocalTime(&ti)) {
+    static const char *MON[12] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                                   "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
+    display.setCursor(0, 3);
+    display.printf("%02d:%02d:%02d", ti.tm_hour, ti.tm_min, ti.tm_sec);
+    display.setCursor(55, 3);
+    display.printf("%02d %s", ti.tm_mday, MON[ti.tm_mon % 12]);
+  } else {
+    display.setCursor(0, 3);
+    display.print("--:--:-- NTP WAIT");
+  }
+  drawWifiSignalBars(112, 2, WiFi.RSSI());
+  display.drawFastHLine(0, 15, 128, SSD1306_WHITE);
+
+  if (oledDashPage == 0) {
+    // Page 0: IP, mDNS, Live Upload/Download Speed & Clients
+    display.setCursor(0, 19);
+    display.print("IP: ");
+    display.print(WiFi.localIP().toString());
+
+    display.setCursor(0, 31);
+    display.print("MD: ");
+    if (netCfg.mdnsEnabled && mdnsRunning) {
+      String md = netCfg.mdnsHost + ".local";
+      display.print(md.substring(0, 17));
+    } else {
+      display.print("Disabled");
+    }
+    display.drawFastHLine(0, 43, 128, SSD1306_WHITE);
+
+    uint32_t upK = currentUploadBps / 1024UL;
+    uint32_t dnK = currentDownloadBps / 1024UL;
+    display.setCursor(0, 48);
+    display.printf("U:%luK D:%luK", (unsigned long)upK, (unsigned long)dnK);
+    display.setCursor(86, 48);
+    display.printf("W:%u S:%u", (unsigned)ws.count(), (unsigned)activeStreamCount);
+  } else {
+    // Page 1: RAM, PSRAM & SD Card Usage
+    uint32_t ramTotalK = ESP.getHeapSize() / 1024UL;
+    uint32_t ramUsedK = (ESP.getHeapSize() - ESP.getFreeHeap()) / 1024UL;
+    float psrTotalM = hasPsram ? (ESP.getPsramSize() / 1048576.0f) : 0.0f;
+    float psrUsedM = hasPsram ? ((ESP.getPsramSize() - ESP.getFreePsram()) / 1048576.0f) : 0.0f;
+
+    display.setCursor(0, 19);
+    display.printf("RAM:%lu/%luK", (unsigned long)ramUsedK, (unsigned long)ramTotalK);
+
+    display.setCursor(0, 30);
+    if (hasPsram) display.printf("PSR:%.1f/%.1fM WS:%u", psrUsedM, psrTotalM, (unsigned)ws.count());
+    else display.printf("PSR:OFF      WS:%u", (unsigned)ws.count());
+
+    display.setCursor(0, 41);
+    if (sdReady && sdTotalBytesCached > 0) {
+      float sdUsedG = sdUsedBytesCached / 1073741824.0f;
+      float sdTotalG = sdTotalBytesCached / 1073741824.0f;
+      display.printf("SD :%.1f/%.1fGB", sdUsedG, sdTotalG);
+      int pct = (int)((sdUsedBytesCached * 100ULL) / sdTotalBytesCached);
+      if (pct > 100) pct = 100;
+      display.drawRect(0, 53, 128, 9, SSD1306_WHITE);
+      int w = (124 * pct) / 100;
+      if (w > 0) display.fillRect(2, 55, w, 5, SSD1306_WHITE);
+    } else {
+      display.print("SD : NOT MOUNTED");
+    }
+  }
+
+  display.display();
+}
+
+// ============================================================================
+// 11. STRING, URL DECODE, PATH SANITIZATION & TIME UTILITIES
+// ============================================================================
+String sanitizeMdnsHost(String raw) {
+  raw.trim();
+  raw.toLowerCase();
+  if (raw.startsWith("http://")) raw.remove(0, 7);
+  if (raw.startsWith("https://")) raw.remove(0, 8);
+  while (raw.endsWith("/")) raw.remove(raw.length() - 1);
+  if (raw.endsWith(".local")) raw.remove(raw.length() - 6);
+
+  String clean;
+  clean.reserve(32);
+  for (size_t i = 0; i < raw.length() && clean.length() < 32; i++) {
+    char c = raw[i];
+    if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-') clean += c;
+  }
+  while (clean.startsWith("-")) clean.remove(0, 1);
+  while (clean.endsWith("-")) clean.remove(clean.length() - 1);
+  return clean.isEmpty() ? String("musicstation") : clean;
+}
+
+String sanitizeFlashUploadPath(String raw) {
+  raw.trim();
+  int slash = raw.lastIndexOf('/');
+  int bslash = raw.lastIndexOf('\\');
+  int cut = (slash > bslash) ? slash : bslash;
+  if (cut >= 0) raw = raw.substring(cut + 1);
+  raw.trim();
+  if (raw.isEmpty() || raw.indexOf("..") >= 0 || raw.length() > 56) return "";
+  return String("/") + raw;
+}
+
+String urlDecode(const String &src) {
+  String out;
+  out.reserve(src.length());
+  for (size_t i = 0; i < src.length(); i++) {
+    char c = src[i];
+    if (c == '%' && i + 2 < src.length()) {
+      auto hexVal = [](char h) -> int {
+        if (h >= '0' && h <= '9') return h - '0';
+        if (h >= 'A' && h <= 'F') return h - 'A' + 10;
+        if (h >= 'a' && h <= 'f') return h - 'a' + 10;
+        return -1;
+      };
+      int hi = hexVal(src[i + 1]);
+      int lo = hexVal(src[i + 2]);
+      if (hi >= 0 && lo >= 0) {
+        out += (char)((hi << 4) | lo);
+        i += 2;
+        continue;
+      }
+    }
+    out += c;
+  }
+  return out;
+}
+
+// Strictly enforces that SD paths resolve inside /songs/... or /db/... with zero traversal
+String sanitizeSdPath(String raw, bool allowRootDirs = false) {
+  raw = urlDecode(raw);
+  raw.replace("\\", "/");
+  raw.trim();
+
+  // Collapse duplicate slashes & strip query string if accidentally attached
+  int qIdx = raw.indexOf('?');
+  if (qIdx >= 0) raw = raw.substring(0, qIdx);
+
+  if (raw.isEmpty() || raw.indexOf("..") >= 0) return "";
+  if (!raw.startsWith("/")) raw = String("/") + raw;
+  while (raw.indexOf("//") >= 0) raw.replace("//", "/");
+  while (raw.length() > 1 && raw.endsWith("/")) raw.remove(raw.length() - 1);
+
+  if (raw.length() > 185) return "";
+
+  if (allowRootDirs) {
+    if (raw == "/songs" || raw == "/db") return raw;
+  }
+  if (raw.startsWith("/songs/") || raw.startsWith("/db/")) {
+    return raw;
+  }
+  return "";
+}
+
+String getContentTypeForSdPath(const String &path) {
+  String lower = path;
+  lower.toLowerCase();
+  if (lower.endsWith(".mp3")) return "audio/mpeg";
+  if (lower.endsWith(".json")) return "application/json";
+  if (lower.endsWith(".wav")) return "audio/wav";
+  if (lower.endsWith(".ogg")) return "audio/ogg";
+  if (lower.endsWith(".flac")) return "audio/flac";
+  if (lower.endsWith(".m4a")) return "audio/mp4";
+  if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
+  if (lower.endsWith(".png")) return "image/png";
+  return "application/octet-stream";
+}
+
+void formatUptimeStr(char *out, size_t outSize) {
+  uint64_t totalSec = (uint64_t)(esp_timer_get_time() / 1000000ULL);
+  uint32_t days = (uint32_t)(totalSec / 86400ULL);
+  uint32_t hours = (uint32_t)((totalSec % 86400ULL) / 3600ULL);
+  uint32_t mins = (uint32_t)((totalSec % 3600ULL) / 60ULL);
+  uint32_t secs = (uint32_t)(totalSec % 60ULL);
+
+  if (days > 0) snprintf(out, outSize, "%lud %02luh %02lum", (unsigned long)days, (unsigned long)hours, (unsigned long)mins);
+  else if (hours > 0) snprintf(out, outSize, "%luh %02lum %02lus", (unsigned long)hours, (unsigned long)mins, (unsigned long)secs);
+  else snprintf(out, outSize, "%lum %02lus", (unsigned long)mins, (unsigned long)secs);
+}
+
+bool readCurrentLocalTime(struct tm *ti) {
+  if (!ti) return false;
+  time_t nowEpoch = time(nullptr);
+  if (nowEpoch <= 1577836800L) return false;
+  localtime_r(&nowEpoch, ti);
+  return (ti->tm_year + 1900) >= 2020;
+}
+
+void formatSyncTimestamp(const struct tm *ti, char *buf, size_t bufSize) {
+  static const char *MONTHS[12] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                                    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
+  int mon = (ti->tm_mon >= 0 && ti->tm_mon < 12) ? ti->tm_mon : 0;
+  snprintf(buf, bufSize, "%02d %s %04d %02d:%02d:%02d",
+           ti->tm_mday, MONTHS[mon], ti->tm_year + 1900,
+           ti->tm_hour, ti->tm_min, ti->tm_sec);
+}
+
+void updateLastSyncTimestamp() {
+  struct tm ti;
+  if (readCurrentLocalTime(&ti)) {
+    char buf[32];
+    formatSyncTimestamp(&ti, buf, sizeof(buf));
+    timeSynced = true;
+    lastSyncTimeStr = String(buf);
+    Preferences p;
+    p.begin("hubtime", false);
+    p.putString("lastSync", lastSyncTimeStr);
+    p.end();
+    Serial.printf("[TIME] Synced: %s (UTC%+.2fh)\n", buf, tzOffsetHours);
+  }
+}
+
+void sntpTimeAvailableCallback(struct timeval *tv) {
+  (void)tv;
+  timeSynced = true;
+  syncTimestampPending = true;
+}
+
+bool syncTime() {
+  if (WiFi.status() != WL_CONNECTED) return false;
+  lastNtpSyncAttemptMs = millis();
+  gmtOffsetSec = (long)lroundf(tzOffsetHours * 3600.0f);
+  sntp_set_time_sync_notification_cb(sntpTimeAvailableCallback);
+  configTime(gmtOffsetSec, 0, ntpServerBuf, "pool.ntp.org", "time.nist.gov");
+  return true;
+}
+
+// ============================================================================
+// 12. SD_MMC SUBSYSTEM, ACTIVE PLAYBACK LOCKS & RANGE STREAMING RESPONSE
+// ============================================================================
+
+// Register a playback/stream handle so uploads/deletes/renames cannot touch an active file
+int8_t acquirePlaybackSlot(const char *path) {
+  if (!streamSlotMutex) return -1;
+  int8_t slotIdx = -1;
+  if (xSemaphoreTake(streamSlotMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
+    uint8_t cnt = 0;
+    for (uint8_t i = 0; i < MAX_CONCURRENT_SD_STREAMS; i++) {
+      if (!activeStreams[i].inUse && slotIdx < 0) {
+        slotIdx = (int8_t)i;
+      } else if (activeStreams[i].inUse) {
+        cnt++;
+      }
+    }
+    if (slotIdx >= 0) {
+      activeStreams[slotIdx].inUse = true;
+      strncpy(activeStreams[slotIdx].path, path, sizeof(activeStreams[slotIdx].path) - 1);
+      activeStreams[slotIdx].path[sizeof(activeStreams[slotIdx].path) - 1] = '\0';
+      activeStreams[slotIdx].lastReadMs = millis();
+      activeStreamCount = cnt + 1;
+    }
+    xSemaphoreGive(streamSlotMutex);
+  }
+  return slotIdx;
+}
+
+void releasePlaybackSlot(int8_t slotIdx) {
+  if (slotIdx < 0 || slotIdx >= MAX_CONCURRENT_SD_STREAMS || !streamSlotMutex) return;
+  if (xSemaphoreTake(streamSlotMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
+    activeStreams[slotIdx].inUse = false;
+    activeStreams[slotIdx].path[0] = '\0';
+    uint8_t cnt = 0;
+    for (uint8_t i = 0; i < MAX_CONCURRENT_SD_STREAMS; i++) {
+      if (activeStreams[i].inUse) cnt++;
+    }
+    activeStreamCount = cnt;
+    xSemaphoreGive(streamSlotMutex);
+  }
+}
+
+// Returns true if exact path (or any file inside path prefix, for folder ops) is currently streaming
+bool isPathOrPrefixStreaming(const char *targetPath, bool matchAsPrefix = false) {
+  if (!targetPath || !targetPath[0] || !streamSlotMutex) return false;
+  bool busy = false;
+  size_t tLen = strlen(targetPath);
+
+  if (xSemaphoreTake(streamSlotMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
+    for (uint8_t i = 0; i < MAX_CONCURRENT_SD_STREAMS; i++) {
+      if (!activeStreams[i].inUse) continue;
+      if (strcasecmp(activeStreams[i].path, targetPath) == 0) {
+        busy = true;
+        break;
+      }
+      if (matchAsPrefix && strncasecmp(activeStreams[i].path, targetPath, tLen) == 0 && activeStreams[i].path[tLen] == '/') {
+        busy = true;
+        break;
+      }
+    }
+    xSemaphoreGive(streamSlotMutex);
+  }
+  return busy;
+}
+
+// Refresh cached SD card stats safely under sdMutex
+void refreshSdStats() {
+  if (!sdReady || !sdMutex) return;
+  if (xSemaphoreTake(sdMutex, pdMS_TO_TICKS(150)) == pdTRUE) {
+    sdTotalBytesCached = SD_MMC.totalBytes();
+    sdUsedBytesCached = SD_MMC.usedBytes();
+    lastSdStatsRefreshMs = millis();
+    xSemaphoreGive(sdMutex);
+  }
+}
+
+// Ensure every parent directory of `filePath` exists (MUST hold sdMutex)
+bool ensureSdParentDirsLocked(const String &filePath) {
+  int pos = 1;
+  while (true) {
+    int nextSlash = filePath.indexOf('/', pos);
+    if (nextSlash < 0) break;
+    String sub = filePath.substring(0, nextSlash);
+    if (!sub.isEmpty() && !SD_MMC.exists(sub.c_str())) {
+      if (!SD_MMC.mkdir(sub.c_str())) return false;
+    }
+    pos = nextSlash + 1;
+  }
+  return true;
+}
+
+// Ensure full directory path exists (MUST hold sdMutex)
+bool ensureSdDirLocked(const String &dirPath) {
+  if (dirPath.isEmpty() || dirPath == "/") return true;
+  if (SD_MMC.exists(dirPath.c_str())) return true;
+  if (!ensureSdParentDirsLocked(dirPath)) return false;
+  return SD_MMC.mkdir(dirPath.c_str());
+}
+
+// Recursively remove a directory inside /songs/ (MUST hold sdMutex)
+bool removeSdDirRecursiveLocked(const String &dirPath) {
+  File dir = SD_MMC.open(dirPath.c_str());
+  if (!dir) return true;
+  if (!dir.isDirectory()) {
+    dir.close();
+    return SD_MMC.remove(dirPath.c_str());
+  }
+
+  std::vector<String> subDirs;
+  std::vector<String> files;
+  for (File entry = dir.openNextFile(); entry; entry = dir.openNextFile()) {
+    String name = String(entry.name());
+    String full = name.startsWith("/") ? name : (dirPath + "/" + name);
+    if (entry.isDirectory()) subDirs.push_back(full);
+    else files.push_back(full);
+    entry.close();
+  }
+  dir.close();
+
+  for (const String &f : files) {
+    if (!SD_MMC.remove(f.c_str())) return false;
+  }
+  for (const String &d : subDirs) {
+    if (!removeSdDirRecursiveLocked(d)) return false;
+  }
+  return SD_MMC.rmdir(dirPath.c_str());
+}
+
+// Cleans orphaned .part files left by power loss during an upload (MUST hold sdMutex)
+void cleanupStalePartFilesLocked(const String &dirPath, uint8_t depth = 0) {
+  if (depth > 3) return;
+  File dir = SD_MMC.open(dirPath.c_str());
+  if (!dir || !dir.isDirectory()) {
+    if (dir) dir.close();
+    return;
+  }
+  std::vector<String> subDirs;
+  std::vector<String> staleParts;
+  for (File entry = dir.openNextFile(); entry; entry = dir.openNextFile()) {
+    String name = String(entry.name());
+    String full = name.startsWith("/") ? name : (dirPath + "/" + name);
+    if (entry.isDirectory()) {
+      subDirs.push_back(full);
+    } else if (full.endsWith(".part")) {
+      staleParts.push_back(full);
+    }
+    entry.close();
+  }
+  dir.close();
+
+  for (const String &p : staleParts) {
+    Serial.printf("[SD] Cleaning stale temp upload: %s\n", p.c_str());
+    SD_MMC.remove(p.c_str());
+  }
+  for (const String &d : subDirs) {
+    cleanupStalePartFilesLocked(d, depth + 1);
+  }
+}
+
+bool initSdCard() {
+  if (!sdMutex) return false;
+  if (xSemaphoreTake(sdMutex, pdMS_TO_TICKS(3000)) != pdTRUE) return false;
+
+  SD_MMC.setPins(SD_MMC_CLK_PIN, SD_MMC_CMD_PIN, SD_MMC_D0_PIN);
+  // 1-bit mode, NEVER auto-format user's music SD card, up to SD_MAX_OPEN_FILES concurrent handles
+  if (!SD_MMC.begin("/sdcard", true, false, SDMMC_FREQ_DEFAULT, SD_MAX_OPEN_FILES)) {
+    Serial.println("[SD] SD_MMC mount failed! Check card seating or pins (CLK=39, CMD=38, D0=40).");
+    sdReady = false;
+    xSemaphoreGive(sdMutex);
+    return false;
+  }
+
+  uint8_t cardType = SD_MMC.cardType();
+  if (cardType == CARD_NONE) {
+    Serial.println("[SD] No SD card inserted!");
+    sdReady = false;
+    xSemaphoreGive(sdMutex);
+    return false;
+  }
+
+  if (cardType == CARD_MMC) sdCardTypeStr = "MMC";
+  else if (cardType == CARD_SD) sdCardTypeStr = "SDSC";
+  else if (cardType == CARD_SDHC) sdCardTypeStr = "SDHC";
+  else sdCardTypeStr = "UNKNOWN";
+
+  sdReady = true;
+  sdTotalBytesCached = SD_MMC.totalBytes();
+  sdUsedBytesCached = SD_MMC.usedBytes();
+  lastSdStatsRefreshMs = millis();
+
+  // Auto-create mandatory root directories: /db, /db/songs, /db/playlists, /songs
+  ensureSdDirLocked(SD_DIR_DB);
+  ensureSdDirLocked(SD_DIR_DB_SONGS);
+  ensureSdDirLocked(SD_DIR_DB_PL);
+  ensureSdDirLocked(SD_DIR_SONGS);
+
+  // Create default /db/settings.json if missing (so config.html loads cleanly on first boot)
+  if (!SD_MMC.exists(SD_SETTINGS_PATH)) {
+    File sf = SD_MMC.open(SD_SETTINGS_PATH, FILE_WRITE);
+    if (sf) {
+      sf.print(
+        "{\n"
+        "  \"deviceName\": \"ESP MusicStation\",\n"
+        "  \"mdns\": \"musicstation.local\",\n"
+        "  \"wifiMode\": \"STA_AP_FALLBACK\",\n"
+        "  \"requirePin\": false,\n"
+        "  \"defaultRepeat\": \"all\",\n"
+        "  \"spectrumEnabled\": true,\n"
+        "  \"spectrumFftSize\": 256,\n"
+        "  \"shardSizeLimit\": 500\n"
+        "}\n");
+      sf.close();
+    }
+  }
+
+  // Create default empty /db/index.json if missing
+  if (!SD_MMC.exists(SD_INDEX_PATH)) {
+    File inf = SD_MMC.open(SD_INDEX_PATH, FILE_WRITE);
+    if (inf) {
+      inf.print("{\n  \"schema\": 2,\n  \"nextId\": 1,\n  \"updated\": 0,\n  \"folders\": [],\n  \"playlists\": []\n}\n");
+      inf.close();
+    }
+  }
+
+  // Remove any leftover .part files from interrupted uploads
+  cleanupStalePartFilesLocked(SD_DIR_SONGS);
+  cleanupStalePartFilesLocked(SD_DIR_DB);
+
+  Serial.printf("[SD] Mounted %s: %.2f GB used / %.2f GB total\n",
+                sdCardTypeStr,
+                sdUsedBytesCached / 1073741824.0,
+                sdTotalBytesCached / 1073741824.0);
+  xSemaphoreGive(sdMutex);
+  return true;
+}
+
+// Custom Zero-RAM-Copy SD Card Streaming Response:
+// - Own independent File handle per playback/download client
+// - Full HTTP 206 Partial Content (Range) support for ID3v2 headers & MP3 seeking
+// - Protected by FreeRTOS sdMutex with non-blocking RESPONSE_TRY_AGAIN backoff
+// - Automatically locks/unlocks path in activeStreams[] to prevent overwrite while playing
+class SdStreamResponse : public AsyncAbstractResponse {
+private:
+  File _file;
+  size_t _remaining = 0;
+  int8_t _slotIdx = -1;
+  bool _valid = false;
+
+  void closeHandleAndUnlock() {
+    if (_file) {
+      if (sdMutex && xSemaphoreTake(sdMutex, pdMS_TO_TICKS(500)) == pdTRUE) {
+        _file.close();
+        xSemaphoreGive(sdMutex);
+      } else {
+        _file.close();
+      }
+    }
+    if (_slotIdx >= 0) {
+      releasePlaybackSlot(_slotIdx);
+      _slotIdx = -1;
+    }
+    _valid = false;
+  }
+
+public:
+  SdStreamResponse(const String &sdPath, const String &contentType,
+                   int httpCode, size_t startOffset, size_t length, size_t totalSize,
+                   bool lockForPlayback) {
+    _code = httpCode;
+    _contentType = contentType;
+    _contentLength = length;
+    _sendContentLength = true;
+    _chunked = false;
+    _remaining = length;
+
+    addHeader("Accept-Ranges", "bytes");
+    if (httpCode == 206 && length > 0) {
+      char crBuf[64];
+      snprintf(crBuf, sizeof(crBuf), "bytes %u-%u/%u",
+               (unsigned)startOffset,
+               (unsigned)(startOffset + length - 1),
+               (unsigned)totalSize);
+      addHeader("Content-Range", crBuf);
+    }
+
+    if (lockForPlayback) {
+      _slotIdx = acquirePlaybackSlot(sdPath.c_str());
+    }
+
+    if (sdReady && sdMutex && xSemaphoreTake(sdMutex, pdMS_TO_TICKS(500)) == pdTRUE) {
+      _file = SD_MMC.open(sdPath.c_str(), FILE_READ);
+      if (_file && !_file.isDirectory()) {
+        if (startOffset == 0 || _file.seek(startOffset)) {
+          _valid = true;
+        } else {
+          _file.close();
+        }
+      } else if (_file) {
+        _file.close();
+      }
+      xSemaphoreGive(sdMutex);
+    }
+
+    if (!_valid && _slotIdx >= 0) {
+      releasePlaybackSlot(_slotIdx);
+      _slotIdx = -1;
+    }
+  }
+
+  ~SdStreamResponse() override {
+    closeHandleAndUnlock();
+  }
+
+  bool _sourceValid() const override {
+    return _valid;
+  }
+
+  size_t _fillBuffer(uint8_t *buf, size_t maxLen) override {
+    if (!_valid || !_file || _remaining == 0) {
+      closeHandleAndUnlock();
+      return 0;
+    }
+
+    size_t toRead = _remaining;
+    if (toRead > maxLen) toRead = maxLen;
+    if (toRead > SD_STREAM_CHUNK_BYTES) toRead = SD_STREAM_CHUNK_BYTES;
+
+    // Short mutex wait: yield cleanly via RESPONSE_TRY_AGAIN if SD is momentarily busy
+    if (!sdMutex || xSemaphoreTake(sdMutex, pdMS_TO_TICKS(25)) != pdTRUE) {
+      return RESPONSE_TRY_AGAIN;
+    }
+
+    size_t bytesRead = _file.read(buf, toRead);
+    xSemaphoreGive(sdMutex);
+
+    if (bytesRead == 0) {
+      closeHandleAndUnlock();
+      return 0;
+    }
+
+    _remaining -= bytesRead;
+    recordDownloadBytes(bytesRead);
+
+    if (_slotIdx >= 0 && streamSlotMutex && xSemaphoreTake(streamSlotMutex, 0) == pdTRUE) {
+      activeStreams[_slotIdx].lastReadMs = millis();
+      xSemaphoreGive(streamSlotMutex);
+    }
+
+    if (_remaining == 0) {
+      closeHandleAndUnlock();
+    }
+    return bytesRead;
+  }
+};
+
+// Parses HTTP Range header ("bytes=start-end", "bytes=start-", "bytes=-suffix")
+bool parseHttpRangeHeader(const String &rangeHdr, size_t totalSize,
+                          size_t &outStart, size_t &outEnd) {
+  if (totalSize == 0) return false;
+  String h = rangeHdr;
+  h.trim();
+  if (!h.startsWith("bytes=")) return false;
+  h.remove(0, 6);
+  int comma = h.indexOf(',');
+  if (comma >= 0) h = h.substring(0, comma);
+  int dash = h.indexOf('-');
+  if (dash < 0) return false;
+
+  String startStr = h.substring(0, dash);
+  String endStr = h.substring(dash + 1);
+  startStr.trim();
+  endStr.trim();
+
+  if (startStr.isEmpty() && endStr.isEmpty()) return false;
+
+  if (startStr.isEmpty()) {
+    // Suffix byte range: last N bytes
+    size_t suffix = (size_t)strtoul(endStr.c_str(), nullptr, 10);
+    if (suffix == 0) return false;
+    outStart = (suffix >= totalSize) ? 0 : (totalSize - suffix);
+    outEnd = totalSize - 1;
+    return true;
+  }
+
+  outStart = (size_t)strtoul(startStr.c_str(), nullptr, 10);
+  if (outStart >= totalSize) return false;
+
+  if (endStr.isEmpty()) {
+    outEnd = totalSize - 1;
+  } else {
+    outEnd = (size_t)strtoul(endStr.c_str(), nullptr, 10);
+    if (outEnd >= totalSize) outEnd = totalSize - 1;
+  }
+  return outStart <= outEnd;
+}
+
+void serveSdFile(AsyncWebServerRequest *req, const String &sdPath) {
+  if (!sdReady) {
+    req->send(503, "application/json", "{\"ok\":false,\"error\":\"SD card not mounted\"}");
+    return;
+  }
+  if (ESP.getFreeHeap() < MIN_FREE_HEAP_FOR_FILES) {
+    req->send(503, "text/plain", "Low memory - retry shortly");
+    return;
+  }
+
+  size_t totalSize = 0;
+  bool exists = false;
+
+  if (xSemaphoreTake(sdMutex, pdMS_TO_TICKS(500)) == pdTRUE) {
+    File f = SD_MMC.open(sdPath.c_str(), FILE_READ);
+    if (f && !f.isDirectory()) {
+      exists = true;
+      totalSize = f.size();
+    }
+    if (f) f.close();
+    xSemaphoreGive(sdMutex);
+  } else {
+    req->send(503, "text/plain", "SD busy");
+    return;
+  }
+
+  if (!exists) {
+    req->send(404, "text/plain", "SD file not found");
+    return;
+  }
+
+  String contentType = getContentTypeForSdPath(sdPath);
+  bool isSongFile = sdPath.startsWith("/songs/");
+  int httpCode = 200;
+  size_t startOffset = 0;
+  size_t endOffset = (totalSize > 0) ? (totalSize - 1) : 0;
+
+  if (req->hasHeader("Range")) {
+    String rangeVal = req->getHeader("Range")->value();
+    if (!parseHttpRangeHeader(rangeVal, totalSize, startOffset, endOffset)) {
+      AsyncWebServerResponse *r416 = req->beginResponse(416, "text/plain", "Range Not Satisfiable");
+      char cr[40];
+      snprintf(cr, sizeof(cr), "bytes */%u", (unsigned)totalSize);
+      r416->addHeader("Content-Range", cr);
+      req->send(r416);
+      return;
+    }
+    httpCode = 206;
+  }
+
+  size_t sendLen = (totalSize == 0) ? 0 : (endOffset - startOffset + 1);
+
+  if (totalSize == 0) {
+    AsyncWebServerResponse *emptyRes = req->beginResponse(200, contentType, "");
+    emptyRes->addHeader("Accept-Ranges", "bytes");
+    emptyRes->addHeader("Cache-Control", isSongFile ? "public, max-age=3600" : "no-store");
+    req->send(emptyRes);
+    return;
+  }
+
+  SdStreamResponse *res = new (std::nothrow) SdStreamResponse(
+    sdPath, contentType, httpCode, startOffset, sendLen, totalSize, isSongFile);
+
+  if (!res || !res->_sourceValid()) {
+    delete res;
+    req->send(500, "text/plain", "Failed to open SD stream");
+    return;
+  }
+
+  res->addHeader("Cache-Control", isSongFile ? "public, max-age=3600" : "no-store");
+  req->send(res);
+}
+
+// ============================================================================
+// 13. NVS PERSISTENCE & RUNTIME CONFIG SYNC
+// ============================================================================
+void loadNetworkAndTimeFromNvs() {
+  Preferences p;
+
+  p.begin("hubnet", true);
+  netCfg.dhcp = p.getBool("dhcp", true);
+  netCfg.staticIp = p.getString("sip", "");
+  netCfg.subnet = p.getString("mask", "255.255.255.0");
+  netCfg.gateway = p.getString("gw", "192.168.0.1");
+  netCfg.dns = p.getString("dns", "8.8.8.8");
+  netCfg.apName = p.getString("apName", "ESP MUSIC STATION");
+  netCfg.apPass = p.getString("apPass", "");
+  netCfg.apTimeout = p.getInt("apTo", 180);
+  netCfg.mdnsEnabled = p.getBool("mdnsEn", true);
+  netCfg.mdnsHost = sanitizeMdnsHost(p.getString("mdns", "musicstation"));
+  p.end();
+
+  if (netCfg.apName.isEmpty()) netCfg.apName = "ESP MUSIC STATION";
+  if (netCfg.apTimeout < 30 || netCfg.apTimeout > 600) netCfg.apTimeout = 180;
+
+  p.begin("hubtime", true);
+  String storedNtp = p.getString("ntp", "pool.ntp.org");
+  tzOffsetHours = p.getFloat("tz", 5.5f);
+  lastSyncTimeStr = p.getString("lastSync", "Never");
+  p.end();
+
+  storedNtp.trim();
+  if (storedNtp.isEmpty()) storedNtp = "pool.ntp.org";
+  strncpy(ntpServerBuf, storedNtp.c_str(), sizeof(ntpServerBuf) - 1);
+  ntpServerBuf[sizeof(ntpServerBuf) - 1] = '\0';
+  gmtOffsetSec = (long)lroundf(tzOffsetHours * 3600.0f);
+}
+
+void saveNetworkToNvs() {
+  Preferences p;
+  p.begin("hubnet", false);
+  p.putBool("dhcp", netCfg.dhcp);
+  p.putString("sip", netCfg.staticIp);
+  p.putString("mask", netCfg.subnet);
+  p.putString("gw", netCfg.gateway);
+  p.putString("dns", netCfg.dns);
+  p.putString("apName", netCfg.apName);
+  p.putString("apPass", netCfg.apPass);
+  p.putInt("apTo", netCfg.apTimeout);
+  p.putBool("mdnsEn", netCfg.mdnsEnabled);
+  p.putString("mdns", netCfg.mdnsHost);
+  p.end();
+}
+
+void saveTimeToNvs() {
+  Preferences p;
+  p.begin("hubtime", false);
+  p.putString("ntp", (const char *)ntpServerBuf);
+  p.putFloat("tz", tzOffsetHours);
+  p.putString("lastSync", lastSyncTimeStr);
+  p.end();
+}
+
+bool getSavedWifiCredentials(String &ssid, String &pass) {
+  Preferences p;
+  p.begin("wfcfg", true);
+  ssid = p.getString("ssid", "");
+  pass = p.getString("pass", "");
+  p.end();
+  return !ssid.isEmpty();
+}
+
+void saveCurrentWifiCredentials() {
+  String curSsid = WiFi.SSID();
+  if (curSsid.isEmpty()) return;
+  Preferences p;
+  p.begin("wfcfg", false);
+  p.putString("ssid", curSsid);
+  p.putString("pass", WiFi.psk());
+  p.end();
+}
+
+void clearSavedWifiCredentials() {
+  Preferences p;
+  p.begin("wfcfg", false);
+  p.remove("ssid");
+  p.remove("pass");
+  p.end();
+}
+
+void loadPlayerSettingsFromSd() {
+  if (!sdReady || !sdMutex) return;
+  if (xSemaphoreTake(sdMutex, pdMS_TO_TICKS(500)) != pdTRUE) return;
+
+  if (SD_MMC.exists(SD_SETTINGS_PATH)) {
+    File f = SD_MMC.open(SD_SETTINGS_PATH, FILE_READ);
+    if (f) {
+      JsonDocument doc(&psramAllocator);
+      if (!deserializeJson(doc, f)) {
+        if (doc["deviceName"].is<const char *>()) {
+          String dn = String(doc["deviceName"].as<const char *>());
+          dn.trim();
+          if (!dn.isEmpty()) playerCfg.deviceName = dn;
+        }
+        if (doc["requirePin"].is<bool>()) {
+          playerCfg.requirePin = doc["requirePin"].as<bool>();
+        }
+        if (doc["pin"].is<const char *>()) {
+          String pn = String(doc["pin"].as<const char *>());
+          if (!pn.isEmpty()) playerCfg.pin = pn;
+        }
+        if (doc["mdns"].is<const char *>()) {
+          String newMdns = sanitizeMdnsHost(String(doc["mdns"].as<const char *>()));
+          if (newMdns != netCfg.mdnsHost) {
+            netCfg.mdnsHost = newMdns;
+            saveNetworkToNvs();
+            pendingMdnsRefresh = true;
+          }
+        }
+      }
+      f.close();
+    }
+  }
+  xSemaphoreGive(sdMutex);
+}
+
+bool syncRuntimeFromConfigFile(const char *path) {
+  if (!hubFS) return false;
+  File f = hubFS->open(path, "r");
+  if (!f) return false;
+
+  JsonDocument filter(&psramAllocator);
+  filter["network"] = true;
+  filter["admin"]["time"] = true;
+
+  JsonDocument doc(&psramAllocator);
+  DeserializationError err = deserializeJson(doc, f, DeserializationOption::Filter(filter));
+  f.close();
+  if (err) return false;
+
+  bool ipChanged = false;
+  bool mdnsChanged = false;
+  bool timeChanged = false;
+
+  if (doc["network"].is<JsonObject>()) {
+    JsonObject net = doc["network"].as<JsonObject>();
+    bool newDhcp = strcmp(net["mode"] | "dhcp", "static") != 0;
+    String newSip = String(net["staticIp"] | "");
+    String newMask = String(net["subnet"] | "255.255.255.0");
+    String newGw = String(net["gateway"] | "192.168.0.1");
+    String newDns = String(net["dns"] | "8.8.8.8");
+    String newApName = String(net["apName"] | "ESP MUSIC STATION");
+    String newApPass = String(net["apPass"] | "");
+    int newApTo = net["apTimeout"] | 180;
+    bool newMdnsEn = net["mdnsEnabled"].is<bool>() ? net["mdnsEnabled"].as<bool>() : true;
+    String newMdns = sanitizeMdnsHost(String(net["mdns"] | "musicstation.local"));
+
+    newSip.trim();
+    newMask.trim();
+    newGw.trim();
+    newDns.trim();
+    newApName.trim();
+    if (newApName.isEmpty()) newApName = "ESP MUSIC STATION";
+    if (newApTo < 30 || newApTo > 600) newApTo = 180;
+
+    if (newDhcp != netCfg.dhcp || (!newDhcp && (newSip != netCfg.staticIp || newMask != netCfg.subnet || newGw != netCfg.gateway || newDns != netCfg.dns))) {
+      ipChanged = true;
+    }
+    if (newMdnsEn != netCfg.mdnsEnabled || newMdns != netCfg.mdnsHost) {
+      mdnsChanged = true;
+    }
+
+    netCfg.dhcp = newDhcp;
+    netCfg.staticIp = newSip;
+    netCfg.subnet = newMask;
+    netCfg.gateway = newGw;
+    netCfg.dns = newDns;
+    netCfg.apName = newApName;
+    netCfg.apPass = newApPass;
+    netCfg.apTimeout = newApTo;
+    netCfg.mdnsEnabled = newMdnsEn;
+    netCfg.mdnsHost = newMdns;
+    saveNetworkToNvs();
+  }
+
+  if (doc["admin"]["time"].is<JsonObject>()) {
+    JsonObject tmObj = doc["admin"]["time"].as<JsonObject>();
+    String newNtp = String(tmObj["ntpServer"] | (const char *)ntpServerBuf);
+    newNtp.trim();
+    if (newNtp.isEmpty()) newNtp = "pool.ntp.org";
+
+    float newTz = tzOffsetHours;
+    if (!tmObj["tzOffset"].isNull()) newTz = tmObj["tzOffset"].as<String>().toFloat();
+
+    if (strcmp(ntpServerBuf, newNtp.c_str()) != 0 || fabsf(newTz - tzOffsetHours) > 0.01f) {
+      strncpy(ntpServerBuf, newNtp.c_str(), sizeof(ntpServerBuf) - 1);
+      ntpServerBuf[sizeof(ntpServerBuf) - 1] = '\0';
+      tzOffsetHours = newTz;
+      gmtOffsetSec = (long)lroundf(tzOffsetHours * 3600.0f);
+      saveTimeToNvs();
+      timeChanged = true;
+    }
+  }
+
+  if (mdnsChanged) pendingMdnsRefresh = true;
+  if (timeChanged) pendingNtpResync = true;
+  if (ipChanged) {
+    pendingIpReapply = true;
+    ipReapplyAt = millis() + 900;
+  }
+  return true;
+}
+
+// ============================================================================
+// 14. WIFI, STATIC IP, mDNS & WIFIMANAGER AP PORTAL
+// ============================================================================
+bool applyStationIpConfig() {
+  WiFi.mode(WIFI_STA);
+  WiFi.setHostname(netCfg.mdnsHost.c_str());
+
+  if (!netCfg.dhcp) {
+    IPAddress ip, gw, mask, dns;
+    if (ip.fromString(netCfg.staticIp) && gw.fromString(netCfg.gateway) && mask.fromString(netCfg.subnet) && dns.fromString(netCfg.dns)) {
+      WiFi.config(ip, gw, mask, dns);
+      return true;
+    }
+    Serial.println("[WIFI] Static IP invalid - falling back to DHCP");
+    oledPostAlert("WIFI WARNING", "Static IP invalid!", "Fallback to DHCP", "", 4000, true);
+  }
+
+  IPAddress zero(0, 0, 0, 0);
+  WiFi.config(zero, zero, zero, zero);
+  return true;
+}
+
+void startOrRefreshMdns() {
+  if (mdnsMutex && xSemaphoreTake(mdnsMutex, pdMS_TO_TICKS(1000)) != pdTRUE) return;
+  if (mdnsRunning) {
+    MDNS.end();
+    mdnsRunning = false;
+  }
+  if (netCfg.mdnsEnabled && WiFi.status() == WL_CONNECTED) {
+    if (MDNS.begin(netCfg.mdnsHost.c_str())) {
+      MDNS.addService("http", "tcp", 80);
+      mdnsRunning = true;
+      Serial.printf("[MDNS] Active: http://%s.local\n", netCfg.mdnsHost.c_str());
+    } else {
+      Serial.println("[MDNS] Failed to start");
+    }
+  }
+  if (mdnsMutex) xSemaphoreGive(mdnsMutex);
+}
+
+bool runWifiConfigPortal(bool forgetBeforeStart = false, bool restartOnSuccess = true) {
+  portalActive = true;
+  Serial.println("[WIFI] Launching Configuration Portal...");
+
+  if (webServerRunning) {
+    ws.closeAll();
+    server.end();
+    webServerRunning = false;
+  }
+  if (mdnsMutex && xSemaphoreTake(mdnsMutex, pdMS_TO_TICKS(1000)) == pdTRUE) {
+    if (mdnsRunning) {
+      MDNS.end();
+      mdnsRunning = false;
+    }
+    xSemaphoreGive(mdnsMutex);
+  }
+
+  if (forgetBeforeStart) {
+    clearSavedWifiCredentials();
+    WiFi.disconnect(true, true);
+  } else {
+    WiFi.disconnect(false, false);
+  }
+  delay(200);
+  WiFi.softAPdisconnect(true);
+  delay(100);
+  WiFi.mode(WIFI_AP_STA);
+  delay(100);
+
+  WiFiManager wm;
+  wm.setConfigPortalTimeout(netCfg.apTimeout);
+  wm.setConnectTimeout(15);
+  wm.setBreakAfterConfig(true);
+
+  startApLedBlink();
+  oledShowApMode();
+
+  bool connected = false;
+  if (netCfg.apPass.length() >= 8 && netCfg.apPass.length() <= 63) {
+    connected = wm.startConfigPortal(netCfg.apName.c_str(), netCfg.apPass.c_str());
+  } else {
+    connected = wm.startConfigPortal(netCfg.apName.c_str());
+  }
+
+  stopApLedBlink();
+
+  if (connected && WiFi.status() == WL_CONNECTED) {
+    Serial.printf("[WIFI] Connected via Portal: %s (%s)\n",
+                  WiFi.SSID().c_str(), WiFi.localIP().toString().c_str());
+    WiFi.setSleep(false);
+    saveCurrentWifiCredentials();
+    notifyStorage();
+    if (restartOnSuccess) {
+      serviceNotifyStorage();
+      delay(95);
+      serviceNotifyStorage();
+      delay(300);
+      ESP.restart();
+    }
+    portalActive = false;
+    return true;
+  }
+
+  Serial.println("[WIFI] Portal closed/timed out - restoring Station & Server");
+  WiFi.softAPdisconnect(true);
+  WiFi.mode(WIFI_STA);
+  delay(150);
+
+  String ssid, pass;
+  if (getSavedWifiCredentials(ssid, pass)) {
+    applyStationIpConfig();
+    WiFi.setAutoReconnect(true);
+    WiFi.begin(ssid.c_str(), pass.c_str());
+  }
+  setupWebServer();
+  portalActive = false;
+  oledForceRedraw = true;
+  return false;
+}
+
+bool connectToSavedWiFi() {
+  String ssid, pass;
+  if (!getSavedWifiCredentials(ssid, pass)) {
+    Serial.println("[WIFI] No saved credentials - opening AP Portal");
+    return runWifiConfigPortal(false, true);
+  }
+
+  Serial.printf("[WIFI] Connecting to %s...\n", ssid.c_str());
+  applyStationIpConfig();
+  WiFi.setAutoReconnect(true);
+  WiFi.setSleep(false);
+  WiFi.begin(ssid.c_str(), pass.c_str());
+  oledShowBoot(("WiFi:" + ssid.substring(0, 14)).c_str(), 70);
+
+  for (int i = 0; i < WIFI_BOOT_MAX_ATTEMPTS; i++) {
+    if (WiFi.status() == WL_CONNECTED) {
+      Serial.printf("[WIFI] Connected! IP: %s  GW: %s\n",
+                    WiFi.localIP().toString().c_str(),
+                    WiFi.gatewayIP().toString().c_str());
+      oledShowBoot(("IP:" + WiFi.localIP().toString()).c_str(), 82);
+      WiFi.setSleep(false);
+      return true;
+    }
+    delay(500);
+  }
+
+  Serial.println("[WIFI] Router not ready yet - continuing in background");
+  return false;
+}
+
+// ============================================================================
+// 15. AUTHENTICATION, PIN GUARD & 5s+10s HARDWARE BOOT FORGET
+// ============================================================================
+bool secureEquals(const char *a, const char *b) {
+  if (!a || !b) return false;
+  size_t la = strlen(a), lb = strlen(b);
+  size_t maxLen = (la > lb) ? la : lb;
+  uint8_t diff = (uint8_t)(la ^ lb);
+  for (size_t i = 0; i < maxLen; i++) {
+    uint8_t ca = (i < la) ? (uint8_t)a[i] : 0;
+    uint8_t cb = (i < lb) ? (uint8_t)b[i] : 0;
+    diff |= (uint8_t)(ca ^ cb);
+  }
+  return diff == 0;
+}
+
+void sha256HexLower(const char *input, char outHex[65]) {
+  uint8_t hash[32];
+  mbedtls_sha256_context ctx;
+  mbedtls_sha256_init(&ctx);
+  mbedtls_sha256_starts(&ctx, 0);
+  mbedtls_sha256_update(&ctx, reinterpret_cast<const uint8_t *>(input), strlen(input));
+  mbedtls_sha256_finish(&ctx, hash);
+  mbedtls_sha256_free(&ctx);
+  static const char HEX_CHARS[] = "0123456789abcdef";
+  for (int i = 0; i < 32; i++) {
+    outHex[i * 2] = HEX_CHARS[(hash[i] >> 4) & 0x0F];
+    outHex[i * 2 + 1] = HEX_CHARS[hash[i] & 0x0F];
+  }
+  outHex[64] = '\0';
+}
+
+void hubHashCredential(const String &username, const String &password, char outBuf[21]) {
+  String cleanUser = username;
+  cleanUser.trim();
+  String raw = cleanUser + ":" + password + ":" + HUB_AUTH_SALT;
+
+  uint32_t h1 = 0xdeadbeefUL ^ (uint32_t)raw.length();
+  uint32_t h2 = 0x41c6ce57UL ^ (uint32_t)raw.length();
+  for (size_t i = 0; i < raw.length(); i++) {
+    uint32_t ch = (uint8_t)raw[i];
+    h1 = (h1 ^ ch) * 2654435761UL;
+    h2 = (h2 ^ ch) * 1597334677UL;
+  }
+  h1 = ((h1 ^ (h1 >> 16)) * 2246822507UL) ^ ((h2 ^ (h2 >> 13)) * 3266489909UL);
+  h2 = ((h2 ^ (h2 >> 16)) * 2246822507UL) ^ ((h1 ^ (h1 >> 13)) * 3266489909UL);
+  snprintf(outBuf, 21, "sha:%08lx%08lx", (unsigned long)h2, (unsigned long)h1);
+}
+
+bool passwordMatchesStored(const String &storedRaw, const String &provided) {
+  if (storedRaw.isEmpty()) return false;
+  if (secureEquals(storedRaw.c_str(), provided.c_str())) return true;
+  if (storedRaw.length() == 64) {
+    char computed[65];
+    sha256HexLower(provided.c_str(), computed);
+    String storedLower = storedRaw;
+    storedLower.toLowerCase();
+    if (secureEquals(storedLower.c_str(), computed)) return true;
+  }
+  return false;
+}
+
+bool isAdminRoleEntry(JsonObjectConst u) {
+  if (u["isAdmin"].is<bool>() && u["isAdmin"].as<bool>()) return true;
+  if (u["role"].is<const char *>()) {
+    String r = u["role"].as<const char *>();
+    r.trim();
+    r.toLowerCase();
+    return (r == "admin" || r == "superadmin" || r == "administrator");
+  }
+  return false;
+}
+
+bool verifyUploadAdminCredentials(const String &user, const String &pass) {
+  String cleanUser = user;
+  cleanUser.trim();
+  if (cleanUser.isEmpty() || pass.isEmpty()) return false;
+
+  char computedHubHash[21];
+  hubHashCredential(cleanUser, pass, computedHubHash);
+
+  bool anyAdminInConfig = false;
+  bool matched = false;
+
+  if (hubFS && fsMutex && xSemaphoreTake(fsMutex, pdMS_TO_TICKS(1000)) == pdTRUE) {
+    if (hubFS->exists(CONFIG_PATH)) {
+      File f = hubFS->open(CONFIG_PATH, "r");
+      if (f) {
+        JsonDocument doc(&psramAllocator);
+        if (!deserializeJson(doc, f)) {
+          auto checkUserArray = [&](JsonArrayConst arr) {
+            for (JsonVariantConst item : arr) {
+              if (!item.is<JsonObjectConst>()) continue;
+              JsonObjectConst u = item.as<JsonObjectConst>();
+              if (!isAdminRoleEntry(u)) continue;
+
+              const char *uName = u["username"] | (u["user"] | (u["name"] | ""));
+              const char *uHash = u["passHash"] | "";
+              const char *uPass = u["password"] | (u["pass"] | (u["pin"] | ""));
+              if (uName[0] != '\0' && (uHash[0] != '\0' || uPass[0] != '\0')) {
+                anyAdminInConfig = true;
+                if (secureEquals(uName, cleanUser.c_str())) {
+                  if (uHash[0] != '\0' && secureEquals(uHash, computedHubHash)) matched = true;
+                  else if (uPass[0] != '\0' && passwordMatchesStored(String(uPass), pass)) matched = true;
+                }
+              }
+            }
+          };
+          if (doc["admin"]["users"].is<JsonArrayConst>()) checkUserArray(doc["admin"]["users"].as<JsonArrayConst>());
+          if (doc["users"].is<JsonArrayConst>()) checkUserArray(doc["users"].as<JsonArrayConst>());
+          if (doc["auth"]["users"].is<JsonArrayConst>()) checkUserArray(doc["auth"]["users"].as<JsonArrayConst>());
+        }
+        f.close();
+      }
+    }
+    xSemaphoreGive(fsMutex);
+  }
+
+  if (!anyAdminInConfig) {
+    return secureEquals(cleanUser.c_str(), UPLOAD_DEFAULT_ADMIN_USER) && secureEquals(pass.c_str(), UPLOAD_DEFAULT_ADMIN_PASS);
+  }
+  return matched;
+}
+
+void generateUploadSessionToken(IPAddress clientIp) {
+  uint8_t raw[32];
+  esp_fill_random(raw, sizeof(raw));
+  static const char HEX_CHARS[] = "0123456789abcdef";
+  for (int i = 0; i < 32; i++) {
+    uploadSessionToken[i * 2] = HEX_CHARS[(raw[i] >> 4) & 0x0F];
+    uploadSessionToken[i * 2 + 1] = HEX_CHARS[raw[i] & 0x0F];
+  }
+  uploadSessionToken[64] = '\0';
+  uploadSessionIp = clientIp;
+  uploadSessionLastSeenMs = millis();
+}
+
+void invalidateUploadSession() {
+  memset(uploadSessionToken, 0, sizeof(uploadSessionToken));
+  uploadSessionIp = IPAddress(0, 0, 0, 0);
+  uploadSessionLastSeenMs = 0;
+}
+
+bool isUploadRequestAuthorized(AsyncWebServerRequest *req) {
+  if (!req || !asyncReqMutex || !req->hasHeader("X-Upload-Token")) return false;
+  String hdr = req->getHeader("X-Upload-Token")->value();
+  if (hdr.length() != 64) return false;
+
+  bool ok = false;
+  if (xSemaphoreTake(asyncReqMutex, pdMS_TO_TICKS(200)) == pdTRUE) {
+    if (!uploadAuthLocked && uploadSessionToken[0] != '\0') {
+      bool expired = (millis() - uploadSessionLastSeenMs) > UPLOAD_SESSION_TTL_MS;
+      bool ipMatch = (req->client() && req->client()->remoteIP() == uploadSessionIp);
+      if (!expired && ipMatch && secureEquals(uploadSessionToken, hdr.c_str())) {
+        uploadSessionLastSeenMs = millis();
+        ok = true;
+      } else if (expired) {
+        invalidateUploadSession();
+      }
+    }
+    xSemaphoreGive(asyncReqMutex);
+  }
+  return ok;
+}
+
+// Checks X-Pin header for SD Card write/management endpoints when requirePin is enabled
+bool isSdApiPinAuthorized(AsyncWebServerRequest *req) {
+  if (!playerCfg.requirePin) return true;
+  if (!req || !req->hasHeader("X-Pin")) return false;
+  String provided = req->getHeader("X-Pin")->value();
+  return secureEquals(provided.c_str(), playerCfg.pin.c_str());
+}
+
+bool resetAllUsersToDefaultAdmin() {
+  if (!hubFS || !fsMutex) return false;
+  bool saved = false;
+
+  if (xSemaphoreTake(fsMutex, pdMS_TO_TICKS(1500)) == pdTRUE) {
+    JsonDocument doc(&psramAllocator);
+    if (hubFS->exists(CONFIG_PATH)) {
+      File rf = hubFS->open(CONFIG_PATH, "r");
+      if (rf) {
+        DeserializationError err = deserializeJson(doc, rf);
+        rf.close();
+        if (err || !doc.is<JsonObject>()) {
+          doc.clear();
+          doc.to<JsonObject>();
+        }
+      }
+    } else {
+      doc.to<JsonObject>();
+    }
+
+    doc.remove("users");
+    if (doc["auth"].is<JsonObject>()) doc["auth"].remove("users");
+    if (doc["admin"].is<JsonObject>()) {
+      doc["admin"].remove("users");
+      doc["admin"].remove("username");
+      doc["admin"].remove("password");
+    }
+
+    char defaultHash[21];
+    hubHashCredential(UPLOAD_DEFAULT_ADMIN_USER, UPLOAD_DEFAULT_ADMIN_PASS, defaultHash);
+
+    JsonArray users = doc["admin"]["users"].to<JsonArray>();
+    JsonObject defAdmin = users.add<JsonObject>();
+    defAdmin["username"] = UPLOAD_DEFAULT_ADMIN_USER;
+    defAdmin["passHash"] = (const char *)defaultHash;
+    defAdmin["role"] = "admin";
+
+    if (hubFS->exists(CONFIG_TMP_PATH)) hubFS->remove(CONFIG_TMP_PATH);
+    File wf = hubFS->open(CONFIG_TMP_PATH, "w");
+    if (wf) {
+      size_t written = serializeJson(doc, wf);
+      wf.flush();
+      wf.close();
+      if (written > 0) {
+        if (hubFS->exists(CONFIG_PATH)) hubFS->remove(CONFIG_PATH);
+        saved = hubFS->rename(CONFIG_TMP_PATH, CONFIG_PATH);
+      }
+      if (!saved && hubFS->exists(CONFIG_TMP_PATH)) hubFS->remove(CONFIG_TMP_PATH);
+    }
+    clearPsramCacheLocked();
+    xSemaphoreGive(fsMutex);
+  }
+
+  if (saved && asyncReqMutex && xSemaphoreTake(asyncReqMutex, pdMS_TO_TICKS(300)) == pdTRUE) {
+    uploadAuthFailedAttempts = 0;
+    uploadAuthLocked = false;
+    invalidateUploadSession();
+    snprintf(bootIdStr, sizeof(bootIdStr), "%08lX", (unsigned long)esp_random());
+    xSemaphoreGive(asyncReqMutex);
+  }
+  return saved;
+}
+
+void serviceUploadForgetButton() {
+  if (ufState != UF_WAIT_PRESS && ufState != UF_HOLDING) return;
+  unsigned long now = millis();
+  bool pressed = (digitalRead(BOOT_BUTTON) == LOW);
+
+  if (ufState == UF_WAIT_PRESS) {
+    if (pressed) {
+      ufState = UF_HOLDING;
+      ufHoldStartMs = now;
+      ufReleaseSinceMs = 0;
+      setBuiltinLed(true, 40, 24, 0);
+    } else if ((int32_t)(now - ufWindowDeadlineMs) >= 0) {
+      ufState = UF_TIMEOUT;
+      strncpy(ufStatusMsg, "Timed out: BOOT button was not pressed within 5 seconds.", sizeof(ufStatusMsg) - 1);
+      oledPostAlert("RESET TIMEOUT", "BOOT not pressed", "within 5 seconds", "", 4000, false);
+      setBuiltinLed(false);
+    }
+    return;
+  }
+
+  if (ufState == UF_HOLDING) {
+    if (!pressed) {
+      if (ufReleaseSinceMs == 0) ufReleaseSinceMs = now;
+      if (now - ufReleaseSinceMs >= UPLOAD_FORGET_DEBOUNCE_MS) {
+        ufState = UF_RELEASED_EARLY;
+        strncpy(ufStatusMsg, "Cancelled: BOOT button was released before 10 seconds.", sizeof(ufStatusMsg) - 1);
+        oledPostAlert("RESET CANCELLED", "BOOT released", "before 10 seconds", "", 4000, false);
+        setBuiltinLed(false);
+        return;
+      }
+    } else {
+      ufReleaseSinceMs = 0;
+    }
+
+    if (now - ufHoldStartMs >= UPLOAD_FORGET_HOLD_MS) {
+      setBuiltinLed(false);
+      if (ufResetUsersOnDone) {
+        if (resetAllUsersToDefaultAdmin()) {
+          ufState = UF_DONE;
+          strncpy(ufStatusMsg, "All users erased. Default admin esp / 456456 created.", sizeof(ufStatusMsg) - 1);
+          notifyStorage();
+          oledPostAlert("RESET COMPLETE", "Default: esp/456456", "", "", 5000, false);
+        } else {
+          ufState = UF_RELEASED_EARLY;
+          strncpy(ufStatusMsg, "Flash write error while resetting users.", sizeof(ufStatusMsg) - 1);
+        }
+      } else {
+        ufState = UF_DONE;
+        strncpy(ufStatusMsg, "BOOT button verified. Proceeding with reset...", sizeof(ufStatusMsg) - 1);
+        notifyStorage();
+        oledPostAlert("RESET VERIFIED", "BOOT Confirmed OK", "", "", 4000, false);
+      }
+    }
+  }
+}
+
+// ============================================================================
+// 16. STREAMING UPLOADS: SD CARD (.part -> ATOMIC RENAME) & FLASH STORAGE
+// ============================================================================
+
+// --- SD Card Raw Streaming Upload: POST /api/upload?path=... ---
+void abortSdUploadIfOwner(AsyncWebServerRequest *req) {
+  if (!sdMutex) return;
+  if (xSemaphoreTake(sdMutex, pdMS_TO_TICKS(1000)) == pdTRUE) {
+    if (sdUploadSession.active && sdUploadSession.owner == req) {
+      if (sdUploadSession.file) sdUploadSession.file.close();
+      if (sdReady && sdUploadSession.tmpPath[0] != '\0' && SD_MMC.exists(sdUploadSession.tmpPath)) {
+        SD_MMC.remove(sdUploadSession.tmpPath);
+      }
+      sdUploadSession.active = false;
+      sdUploadSession.owner = nullptr;
+      Serial.printf("[SD-UP] Aborted & cleaned temp file: %s\n", sdUploadSession.tmpPath);
+    }
+    xSemaphoreGive(sdMutex);
+  }
+}
+
+void handleSdRawUploadBody(AsyncWebServerRequest *req, uint8_t *data, size_t len,
+                           size_t index, size_t total) {
+  if (!sdMutex) return;
+
+  if (index == 0) {
+    if (xSemaphoreTake(sdMutex, pdMS_TO_TICKS(1500)) != pdTRUE) return;
+
+    if (sdUploadSession.active) {
+      xSemaphoreGive(sdMutex);
+      return;  // finalizeSdRawUpload will reply 503 Busy
+    }
+
+    sdUploadSession.active = true;
+    sdUploadSession.owner = req;
+    sdUploadSession.expectedTotal = total;
+    sdUploadSession.bytesWritten = 0;
+    sdUploadSession.failed = false;
+    sdUploadSession.errorCode = 200;
+    sdUploadSession.finalPath[0] = '\0';
+    sdUploadSession.tmpPath[0] = '\0';
+    sdUploadSession.errorMsg[0] = '\0';
+
+    req->onDisconnect([req]() {
+      abortSdUploadIfOwner(req);
+    });
+
+    if (!isSdApiPinAuthorized(req)) {
+      sdUploadSession.failed = true;
+      sdUploadSession.errorCode = 401;
+      strncpy(sdUploadSession.errorMsg, "Invalid or missing PIN", sizeof(sdUploadSession.errorMsg) - 1);
+    } else if (!sdReady) {
+      sdUploadSession.failed = true;
+      sdUploadSession.errorCode = 503;
+      strncpy(sdUploadSession.errorMsg, "SD card not mounted", sizeof(sdUploadSession.errorMsg) - 1);
+    } else if (ESP.getFreeHeap() < MIN_FREE_HEAP_FOR_UPLOAD) {
+      sdUploadSession.failed = true;
+      sdUploadSession.errorCode = 503;
+      strncpy(sdUploadSession.errorMsg, "Low internal memory", sizeof(sdUploadSession.errorMsg) - 1);
+    } else if (!req->hasParam("path")) {
+      sdUploadSession.failed = true;
+      sdUploadSession.errorCode = 400;
+      strncpy(sdUploadSession.errorMsg, "Missing ?path= parameter", sizeof(sdUploadSession.errorMsg) - 1);
+    } else {
+      String cleanPath = sanitizeSdPath(req->getParam("path")->value(), false);
+      if (cleanPath.isEmpty()) {
+        sdUploadSession.failed = true;
+        sdUploadSession.errorCode = 400;
+        strncpy(sdUploadSession.errorMsg, "Invalid SD path (must be inside songs/ or db/)", sizeof(sdUploadSession.errorMsg) - 1);
+      } else if (isPathOrPrefixStreaming(cleanPath.c_str(), false)) {
+        // Protect active playback file from being overwritten
+        sdUploadSession.failed = true;
+        sdUploadSession.errorCode = 409;
+        strncpy(sdUploadSession.errorMsg, "File is currently being played", sizeof(sdUploadSession.errorMsg) - 1);
+      } else {
+        uint64_t totalB = SD_MMC.totalBytes();
+        uint64_t usedB = SD_MMC.usedBytes();
+        uint64_t freeB = (totalB > usedB) ? (totalB - usedB) : 0;
+        if (total > 0 && freeB < ((uint64_t)total + 65536ULL)) {
+          sdUploadSession.failed = true;
+          sdUploadSession.errorCode = 507;
+          strncpy(sdUploadSession.errorMsg, "Insufficient SD card space", sizeof(sdUploadSession.errorMsg) - 1);
+        } else if (!ensureSdParentDirsLocked(cleanPath)) {
+          sdUploadSession.failed = true;
+          sdUploadSession.errorCode = 500;
+          strncpy(sdUploadSession.errorMsg, "Failed to create parent folder on SD", sizeof(sdUploadSession.errorMsg) - 1);
+        } else {
+          strncpy(sdUploadSession.finalPath, cleanPath.c_str(), sizeof(sdUploadSession.finalPath) - 1);
+          snprintf(sdUploadSession.tmpPath, sizeof(sdUploadSession.tmpPath), "%s.part", sdUploadSession.finalPath);
+
+          if (SD_MMC.exists(sdUploadSession.tmpPath)) {
+            SD_MMC.remove(sdUploadSession.tmpPath);
+          }
+          sdUploadSession.file = SD_MMC.open(sdUploadSession.tmpPath, FILE_WRITE);
+          if (!sdUploadSession.file) {
+            sdUploadSession.failed = true;
+            sdUploadSession.errorCode = 500;
+            strncpy(sdUploadSession.errorMsg, "Failed to create temporary .part file on SD", sizeof(sdUploadSession.errorMsg) - 1);
+          }
+        }
+      }
+    }
+    xSemaphoreGive(sdMutex);
+  }
+
+  if (len == 0) return;
+
+  if (xSemaphoreTake(sdMutex, pdMS_TO_TICKS(2000)) != pdTRUE) return;
+  if (sdUploadSession.active && sdUploadSession.owner == req && !sdUploadSession.failed && sdUploadSession.file) {
+    size_t written = sdUploadSession.file.write(data, len);
+    sdUploadSession.bytesWritten += written;
+    if (written > 0) recordUploadBytes(written);
+    if (written != len) {
+      sdUploadSession.failed = true;
+      sdUploadSession.errorCode = 507;
+      strncpy(sdUploadSession.errorMsg, "SD write failed (card full or removed)", sizeof(sdUploadSession.errorMsg) - 1);
+    }
+  }
+  xSemaphoreGive(sdMutex);
+}
+
+void finalizeSdRawUpload(AsyncWebServerRequest *req) {
+  if (!sdMutex || !sdReady) {
+    req->send(503, "application/json", "{\"ok\":false,\"error\":\"SD card unavailable\"}");
+    return;
+  }
+
+  if (xSemaphoreTake(sdMutex, pdMS_TO_TICKS(2000)) != pdTRUE) {
+    req->send(503, "application/json", "{\"ok\":false,\"error\":\"SD card busy\"}");
+    return;
+  }
+
+  if (!sdUploadSession.active || sdUploadSession.owner != req) {
+    xSemaphoreGive(sdMutex);
+    req->send(503, "application/json", "{\"ok\":false,\"error\":\"Another SD upload in progress\"}");
+    return;
+  }
+
+  if (sdUploadSession.file) {
+    sdUploadSession.file.flush();
+    sdUploadSession.file.close();
+  }
+
+  bool ok = !sdUploadSession.failed;
+  int errCode = sdUploadSession.errorCode;
+  String errMsg = sdUploadSession.errorMsg;
+  String finalPath = sdUploadSession.finalPath;
+  String tmpPath = sdUploadSession.tmpPath;
+  size_t bytes = sdUploadSession.bytesWritten;
+
+  if (ok && sdUploadSession.expectedTotal > 0 && bytes != sdUploadSession.expectedTotal) {
+    ok = false;
+    errCode = 400;
+    errMsg = "Incomplete upload received";
+  }
+
+  // Re-verify target file wasn't opened for playback while .part was transferring
+  if (ok && isPathOrPrefixStreaming(finalPath.c_str(), false)) {
+    ok = false;
+    errCode = 409;
+    errMsg = "File is currently being played";
+  }
+
+  // Atomic commit: remove old target -> rename .part -> finalPath
+  if (ok) {
+    if (SD_MMC.exists(finalPath.c_str())) {
+      if (!SD_MMC.remove(finalPath.c_str())) {
+        ok = false;
+        errCode = 500;
+        errMsg = "Could not replace existing file on SD";
+      }
+    }
+    if (ok && !SD_MMC.rename(tmpPath.c_str(), finalPath.c_str())) {
+      ok = false;
+      errCode = 500;
+      errMsg = "Failed to finalize .part file rename";
+    }
+  }
+
+  if (!ok && !tmpPath.isEmpty() && SD_MMC.exists(tmpPath.c_str())) {
+    SD_MMC.remove(tmpPath.c_str());
+  }
+
+  if (ok) {
+    sdTotalBytesCached = SD_MMC.totalBytes();
+    sdUsedBytesCached = SD_MMC.usedBytes();
+    lastSdStatsRefreshMs = millis();
+  }
+
+  sdUploadSession.active = false;
+  sdUploadSession.owner = nullptr;
+  xSemaphoreGive(sdMutex);
+
+  if (ok) {
+    Serial.printf("[SD-UP] OK -> %s (%u B)\n", finalPath.c_str(), (unsigned)bytes);
+    if (finalPath == SD_SETTINGS_PATH) {
+      loadPlayerSettingsFromSd();
+    }
+    notifyStorage();
+
+    JsonDocument out(&psramAllocator);
+    out["ok"] = true;
+    out["path"] = finalPath;
+    out["bytes"] = (uint32_t)bytes;
+    AsyncResponseStream *res = req->beginResponseStream("application/json");
+    res->addHeader("Cache-Control", "no-store");
+    serializeJson(out, *res);
+    req->send(res);
+  } else {
+    Serial.printf("[SD-UP] FAIL (%d) %s -> %s\n", errCode, finalPath.c_str(), errMsg.c_str());
+    JsonDocument out(&psramAllocator);
+    out["ok"] = false;
+    out["error"] = errMsg.isEmpty() ? "SD upload failed" : errMsg;
+    AsyncResponseStream *res = req->beginResponseStream("application/json");
+    res->setCode(errCode >= 400 ? errCode : 500);
+    res->addHeader("Cache-Control", "no-store");
+    serializeJson(out, *res);
+    req->send(res);
+  }
+}
+
+// --- Flash Multipart Upload (/api/fs/upload) ---
+void abortFsFileUploadIfOwner(AsyncWebServerRequest *req) {
+  if (!fsMutex) return;
+  if (xSemaphoreTake(fsMutex, pdMS_TO_TICKS(500)) == pdTRUE) {
+    if (fsUploadSession.active && fsUploadSession.owner == req) {
+      if (fsUploadSession.file) fsUploadSession.file.close();
+      fsUploadSession.active = false;
+      fsUploadSession.owner = nullptr;
+    }
+    xSemaphoreGive(fsMutex);
+  }
+}
+
+void handleFsFileUploadChunk(AsyncWebServerRequest *req, const String &filename,
+                             size_t index, uint8_t *data, size_t len, bool final) {
+  if (!fsMutex) return;
+
+  if (index == 0) {
+    if (!isUploadRequestAuthorized(req)) return;
+    if (xSemaphoreTake(fsMutex, pdMS_TO_TICKS(1000)) != pdTRUE) return;
+    if (fsUploadSession.active) {
+      xSemaphoreGive(fsMutex);
+      return;
+    }
+
+    fsUploadSession.active = true;
+    fsUploadSession.owner = req;
+    fsUploadSession.bytesWritten = 0;
+    fsUploadSession.ok = false;
+    fsUploadSession.path[0] = '\0';
+    fsUploadSession.errorMsg[0] = '\0';
+
+    req->onDisconnect([req]() {
+      abortFsFileUploadIfOwner(req);
+    });
+
+    String cleanPath = sanitizeFlashUploadPath(filename);
+    if (!hubFS) {
+      strncpy(fsUploadSession.errorMsg, "Flash FS not mounted", sizeof(fsUploadSession.errorMsg) - 1);
+    } else if (cleanPath.isEmpty()) {
+      strncpy(fsUploadSession.errorMsg, "Invalid filename", sizeof(fsUploadSession.errorMsg) - 1);
+    } else {
+      strncpy(fsUploadSession.path, cleanPath.c_str(), sizeof(fsUploadSession.path) - 1);
+      if (hubFS->exists(fsUploadSession.path)) hubFS->remove(fsUploadSession.path);
+      fsUploadSession.file = hubFS->open(fsUploadSession.path, "w");
+      if (!fsUploadSession.file) {
+        strncpy(fsUploadSession.errorMsg, "Failed to create file in flash", sizeof(fsUploadSession.errorMsg) - 1);
+      } else {
+        fsUploadSession.ok = true;
+      }
+    }
+    xSemaphoreGive(fsMutex);
+  }
+
+  if (len > 0) {
+    if (xSemaphoreTake(fsMutex, pdMS_TO_TICKS(1000)) == pdTRUE) {
+      if (fsUploadSession.active && fsUploadSession.owner == req && fsUploadSession.ok && fsUploadSession.file) {
+        size_t written = fsUploadSession.file.write(data, len);
+        fsUploadSession.bytesWritten += written;
+        if (written > 0) recordUploadBytes(written);
+        if (written != len) {
+          fsUploadSession.ok = false;
+          strncpy(fsUploadSession.errorMsg, "Flash write failed (storage full)", sizeof(fsUploadSession.errorMsg) - 1);
+        }
+      }
+      xSemaphoreGive(fsMutex);
+    }
+  }
+
+  if (final) {
+    if (xSemaphoreTake(fsMutex, pdMS_TO_TICKS(1000)) == pdTRUE) {
+      if (fsUploadSession.active && fsUploadSession.owner == req) {
+        if (fsUploadSession.file) {
+          fsUploadSession.file.flush();
+          fsUploadSession.file.close();
+        }
+        clearPsramCacheLocked();
+        Serial.printf("[FLASH-UP] %s -> %s (%u B)\n",
+                      fsUploadSession.ok ? "OK" : "FAIL",
+                      fsUploadSession.path,
+                      (unsigned)fsUploadSession.bytesWritten);
+      }
+      xSemaphoreGive(fsMutex);
+    }
+  }
+}
+
+// --- Flash Streaming Upload (/api/config) ---
+void abortFlashStreamIfOwner(AsyncWebServerRequest *req) {
+  if (!fsMutex) return;
+  if (xSemaphoreTake(fsMutex, pdMS_TO_TICKS(500)) == pdTRUE) {
+    if (flashUploadSession.active && flashUploadSession.owner == req) {
+      if (flashUploadSession.file) flashUploadSession.file.close();
+      if (hubFS && flashUploadSession.tmpPath && hubFS->exists(flashUploadSession.tmpPath)) {
+        hubFS->remove(flashUploadSession.tmpPath);
+      }
+      flashUploadSession.active = false;
+      flashUploadSession.owner = nullptr;
+    }
+    xSemaphoreGive(fsMutex);
+  }
+}
+
+void handleFlashStreamBody(AsyncWebServerRequest *req, uint8_t *data, size_t len,
+                           size_t index, size_t total) {
+  if (!fsMutex) return;
+  if (index == 0) {
+    if (xSemaphoreTake(fsMutex, pdMS_TO_TICKS(500)) != pdTRUE) return;
+    if (flashUploadSession.active) {
+      xSemaphoreGive(fsMutex);
+      return;
+    }
+
+    flashUploadSession.active = true;
+    flashUploadSession.owner = req;
+    flashUploadSession.tmpPath = CONFIG_TMP_PATH;
+    flashUploadSession.finalPath = CONFIG_PATH;
+    flashUploadSession.maxBytes = MAX_CONFIG_BYTES;
+    flashUploadSession.bytesWritten = 0;
+    flashUploadSession.failed = false;
+    flashUploadSession.errorCode = 200;
+    flashUploadSession.errorMsg[0] = '\0';
+    flashUploadSession.firstNonWs = 0;
+    flashUploadSession.lastNonWs = 0;
+
+    req->onDisconnect([req]() {
+      abortFlashStreamIfOwner(req);
+    });
+
+    if (!hubFS) {
+      flashUploadSession.failed = true;
+      flashUploadSession.errorCode = 500;
+      strncpy(flashUploadSession.errorMsg, "Flash FS not mounted", sizeof(flashUploadSession.errorMsg) - 1);
+    } else if (total == 0 || total > MAX_CONFIG_BYTES) {
+      flashUploadSession.failed = true;
+      flashUploadSession.errorCode = 413;
+      strncpy(flashUploadSession.errorMsg, "Payload exceeds limit", sizeof(flashUploadSession.errorMsg) - 1);
+    } else {
+      if (hubFS->exists(CONFIG_TMP_PATH)) hubFS->remove(CONFIG_TMP_PATH);
+      flashUploadSession.file = hubFS->open(CONFIG_TMP_PATH, "w");
+      if (!flashUploadSession.file) {
+        flashUploadSession.failed = true;
+        flashUploadSession.errorCode = 500;
+        strncpy(flashUploadSession.errorMsg, "Failed to open flash file", sizeof(flashUploadSession.errorMsg) - 1);
+      }
+    }
+    xSemaphoreGive(fsMutex);
+  }
+
+  if (len == 0) return;
+
+  if (xSemaphoreTake(fsMutex, pdMS_TO_TICKS(500)) != pdTRUE) return;
+  if (flashUploadSession.active && flashUploadSession.owner == req && !flashUploadSession.failed) {
+    if (flashUploadSession.bytesWritten + len > flashUploadSession.maxBytes) {
+      flashUploadSession.failed = true;
+      flashUploadSession.errorCode = 413;
+      strncpy(flashUploadSession.errorMsg, "Payload exceeds limit", sizeof(flashUploadSession.errorMsg) - 1);
+    } else {
+      for (size_t i = 0; i < len; i++) {
+        char c = (char)data[i];
+        if (c != ' ' && c != '\t' && c != '\r' && c != '\n') {
+          if (flashUploadSession.firstNonWs == 0) flashUploadSession.firstNonWs = c;
+          flashUploadSession.lastNonWs = c;
+        }
+      }
+      size_t written = flashUploadSession.file.write(data, len);
+      flashUploadSession.bytesWritten += written;
+      if (written > 0) recordUploadBytes(written);
+      if (written != len) {
+        flashUploadSession.failed = true;
+        flashUploadSession.errorCode = 507;
+        strncpy(flashUploadSession.errorMsg, "Flash storage full", sizeof(flashUploadSession.errorMsg) - 1);
+      }
+    }
+  }
+  xSemaphoreGive(fsMutex);
+}
+
+void finalizeFlashStreamUpload(AsyncWebServerRequest *req) {
+  if (!fsMutex || !hubFS) {
+    req->send(500, "application/json", "{\"ok\":false,\"error\":\"Storage unavailable\"}");
+    return;
+  }
+  if (xSemaphoreTake(fsMutex, pdMS_TO_TICKS(1000)) != pdTRUE) {
+    req->send(503, "application/json", "{\"ok\":false,\"error\":\"Storage busy\"}");
+    return;
+  }
+  if (!flashUploadSession.active || flashUploadSession.owner != req) {
+    xSemaphoreGive(fsMutex);
+    req->send(503, "application/json", "{\"ok\":false,\"error\":\"Another save in progress\"}");
+    return;
+  }
+
+  if (flashUploadSession.file) {
+    flashUploadSession.file.flush();
+    flashUploadSession.file.close();
+  }
+
+  bool ok = !flashUploadSession.failed && flashUploadSession.bytesWritten > 0;
+  int errCode = flashUploadSession.errorCode;
+  String errMsg = flashUploadSession.errorMsg;
+
+  if (ok && !(flashUploadSession.firstNonWs == '{' && flashUploadSession.lastNonWs == '}')) {
+    ok = false;
+    errCode = 400;
+    errMsg = "Malformed JSON payload";
+  }
+  if (ok && !syncRuntimeFromConfigFile(CONFIG_TMP_PATH)) {
+    ok = false;
+    errCode = 400;
+    errMsg = "Invalid configuration JSON";
+  }
+  if (ok) {
+    if (hubFS->exists(CONFIG_PATH)) hubFS->remove(CONFIG_PATH);
+    if (!hubFS->rename(CONFIG_TMP_PATH, CONFIG_PATH)) {
+      ok = false;
+      errCode = 500;
+      errMsg = "Atomic file commit failed";
+    }
+  }
+  if (!ok && hubFS->exists(CONFIG_TMP_PATH)) hubFS->remove(CONFIG_TMP_PATH);
+
+  flashUploadSession.active = false;
+  flashUploadSession.owner = nullptr;
+  xSemaphoreGive(fsMutex);
+
+  if (!ok) {
+    JsonDocument d(&psramAllocator);
+    d["ok"] = false;
+    d["error"] = errMsg.isEmpty() ? "Save failed" : errMsg;
+    AsyncResponseStream *res = req->beginResponseStream("application/json");
+    res->setCode(errCode >= 400 ? errCode : 500);
+    serializeJson(d, *res);
+    req->send(res);
+    return;
+  }
+
+  notifyStorage();
+  req->send(200, "application/json", "{\"ok\":true}");
+}
+
+// Small JSON body collector
+void handleSmallJsonBody(AsyncWebServerRequest *req, uint8_t *data, size_t len,
+                         size_t index, size_t total) {
+  if (index == 0) {
+    SmallJsonBody *buf = new (std::nothrow) SmallJsonBody();
+    req->_tempObject = buf;
+    req->onDisconnect([req]() {
+      if (req->_tempObject) {
+        delete static_cast<SmallJsonBody *>(req->_tempObject);
+        req->_tempObject = nullptr;
+      }
+    });
+    if (buf && total > MAX_SMALL_JSON_BYTES) buf->overflow = true;
+  }
+  SmallJsonBody *buf = static_cast<SmallJsonBody *>(req->_tempObject);
+  if (!buf || buf->overflow) return;
+  if (buf->len + len > MAX_SMALL_JSON_BYTES) {
+    buf->overflow = true;
+    return;
+  }
+  memcpy(buf->data + buf->len, data, len);
+  buf->len += len;
+  buf->data[buf->len] = '\0';
+}
+
+// ============================================================================
+// 17. PSRAM-CACHED STATIC WEB FILE SERVING (SPIFFS / FFat)
+// ============================================================================
+bool getOrLoadPsramAsset(const char *path, const uint8_t *&outData,
+                         size_t &outLen, bool &outIsGzip) {
+  if (!hasPsram || !hubFS || !fsMutex) return false;
+  if (xSemaphoreTake(fsMutex, pdMS_TO_TICKS(500)) != pdTRUE) return false;
+
+  for (size_t i = 0; i < MAX_PSRAM_CACHE_ENTRIES; i++) {
+    if (psramCache[i].valid && strcmp(psramCache[i].path, path) == 0) {
+      outData = psramCache[i].data;
+      outLen = psramCache[i].len;
+      outIsGzip = psramCache[i].isGzip;
+      xSemaphoreGive(fsMutex);
+      return true;
+    }
+  }
+
+  int freeSlot = -1;
+  for (size_t i = 0; i < MAX_PSRAM_CACHE_ENTRIES; i++) {
+    if (!psramCache[i].valid) {
+      freeSlot = (int)i;
+      break;
+    }
+  }
+  if (freeSlot < 0) {
+    xSemaphoreGive(fsMutex);
+    return false;
+  }
+
+  char gzPath[56];
+  snprintf(gzPath, sizeof(gzPath), "%s.gz", path);
+
+  const char *actualPath = nullptr;
+  bool isGz = false;
+  if (hubFS->exists(gzPath)) {
+    actualPath = gzPath;
+    isGz = true;
+  } else if (hubFS->exists(path)) {
+    actualPath = path;
+    isGz = false;
+  } else {
+    xSemaphoreGive(fsMutex);
+    return false;
+  }
+
+  File f = hubFS->open(actualPath, "r");
+  if (!f) {
+    xSemaphoreGive(fsMutex);
+    return false;
+  }
+
+  size_t sz = f.size();
+  if (sz == 0 || sz > MAX_PSRAM_CACHE_FILE_BYTES || ESP.getFreePsram() < (sz + 262144UL)) {
+    f.close();
+    xSemaphoreGive(fsMutex);
+    return false;
+  }
+
+  uint8_t *buf = static_cast<uint8_t *>(heap_caps_malloc(sz, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  if (!buf) {
+    f.close();
+    xSemaphoreGive(fsMutex);
+    return false;
+  }
+
+  size_t readBytes = f.read(buf, sz);
+  f.close();
+  if (readBytes != sz) {
+    free(buf);
+    xSemaphoreGive(fsMutex);
+    return false;
+  }
+
+  strncpy(psramCache[freeSlot].path, path, sizeof(psramCache[freeSlot].path) - 1);
+  psramCache[freeSlot].path[sizeof(psramCache[freeSlot].path) - 1] = '\0';
+  psramCache[freeSlot].data = buf;
+  psramCache[freeSlot].len = sz;
+  psramCache[freeSlot].isGzip = isGz;
+  psramCache[freeSlot].valid = true;
+  psramCacheTotalBytes += sz;
+
+  outData = buf;
+  outLen = sz;
+  outIsGzip = isGz;
+  xSemaphoreGive(fsMutex);
+
+  Serial.printf("[PSRAM] Cached %s (%u B, gzip=%d)\n", actualPath, (unsigned)sz, isGz ? 1 : 0);
+  return true;
+}
+
+void sendWebFile(AsyncWebServerRequest *req, const char *path,
+                 const char *contentType, bool cacheStatic = false) {
+  if (!hubFS) {
+    req->send(500, "text/plain", "Flash filesystem not mounted");
+    return;
+  }
+  if (ESP.getFreeHeap() < MIN_FREE_HEAP_FOR_FILES) {
+    req->send(503, "text/plain", "Low memory - retry shortly");
+    return;
+  }
+
+  // Fast path: serve from 8 MB OPI PSRAM cache
+  if (hasPsram) {
+    const uint8_t *data = nullptr;
+    size_t len = 0;
+    bool isGzip = false;
+    if (getOrLoadPsramAsset(path, data, len, isGzip)) {
+      AsyncWebServerResponse *res = req->beginChunkedResponse(
+        contentType,
+        [data, len](uint8_t *buffer, size_t maxLen, size_t index) -> size_t {
+          if (index >= len) return 0;
+          size_t toCopy = len - index;
+          if (toCopy > maxLen) toCopy = maxLen;
+          memcpy(buffer, data + index, toCopy);
+          recordDownloadBytes(toCopy);
+          return toCopy;
+        });
+      if (isGzip) res->addHeader("Content-Encoding", "gzip");
+      res->addHeader("Cache-Control", cacheStatic ? "public, max-age=86400" : "no-store");
+      req->send(res);
+      return;
+    }
+  }
+
+  // Fallback: direct from flash
+  char gzPath[56];
+  snprintf(gzPath, sizeof(gzPath), "%s.gz", path);
+
+  if (hubFS->exists(gzPath) || hubFS->exists(path)) {
+    AsyncWebServerResponse *res = req->beginResponse(*hubFS, String(path), contentType, false);
+    res->addHeader("Cache-Control", cacheStatic ? "public, max-age=86400" : "no-store");
+    req->send(res);
+    return;
+  }
+
+  // Auto-open built-in /upload page when player.html.gz hasn't been uploaded yet
+  if (strcmp(path, "/player.html") == 0) {
+    Serial.println("[HTTP] /player.html(.gz) missing -> redirecting to /upload");
+    req->redirect("/upload");
+    return;
+  }
+
+  req->send(404, "text/plain", "UI asset not found in flash (open /upload to add data/ files)");
+}
+
+void sendStoredFlashJson(AsyncWebServerRequest *req, const char *path, const char *emptyFallback) {
+  if (!hubFS) {
+    req->send(500, "application/json", "{\"error\":\"Flash FS not mounted\"}");
+    return;
+  }
+  if (hubFS->exists(path)) {
+    AsyncWebServerResponse *res = req->beginResponse(*hubFS, path, "application/json");
+    res->addHeader("Cache-Control", "no-store");
+    req->send(res);
+    return;
+  }
+  AsyncWebServerResponse *res = req->beginResponse(200, "application/json", emptyFallback);
+  res->addHeader("Cache-Control", "no-store");
+  req->send(res);
+}
+
+// ============================================================================
+// 18. WEBSOCKET LIVE TELEMETRY (CLIENTS, SPEEDS, RAM, PSRAM, SD USAGE)
+// ============================================================================
+void onWsEvent(AsyncWebSocket *srv, AsyncWebSocketClient *client,
+               AwsEventType type, void *arg, uint8_t *data, size_t len) {
+  (void)srv;
+  (void)arg;
+  (void)data;
+  (void)len;
+  if (type == WS_EVT_CONNECT) {
+    Serial.printf("[WS] Client #%u connected (%s) | Total: %u\n",
+                  (unsigned)client->id(),
+                  client->remoteIP().toString().c_str(),
+                  (unsigned)ws.count());
+    oledForceRedraw = true;
+  } else if (type == WS_EVT_DISCONNECT) {
+    Serial.printf("[WS] Client #%u disconnected | Total: %u\n",
+                  (unsigned)client->id(),
+                  (unsigned)ws.count());
+    oledForceRedraw = true;
+  }
+}
+
+void buildTelemetryJson(JsonDocument &d) {
+  bool connected = (WiFi.status() == WL_CONNECTED);
+  uint32_t totalHeap = ESP.getHeapSize();
+  uint32_t freeHeap = ESP.getFreeHeap();
+  uint32_t usedHeap = (totalHeap > freeHeap) ? (totalHeap - freeHeap) : 0;
+  uint32_t psramTotal = hasPsram ? ESP.getPsramSize() : 0;
+  uint32_t psramFree = hasPsram ? ESP.getFreePsram() : 0;
+  uint32_t psramUsed = (psramTotal > psramFree) ? (psramTotal - psramFree) : 0;
+  uint64_t sdFreeB = (sdTotalBytesCached > sdUsedBytesCached) ? (sdTotalBytesCached - sdUsedBytesCached) : 0;
+
+  char uptimeBuf[24];
+  formatUptimeStr(uptimeBuf, sizeof(uptimeBuf));
+
+  d["board"] = HUB_BOARD_NAME;
+  d["deviceName"] = playerCfg.deviceName;
+  d["wifiOk"] = connected;
+  d["ssid"] = connected ? WiFi.SSID() : "";
+  d["ip"] = connected ? WiFi.localIP().toString() : "0.0.0.0";
+  d["gateway"] = connected ? WiFi.gatewayIP().toString() : netCfg.gateway;
+  d["subnet"] = connected ? WiFi.subnetMask().toString() : netCfg.subnet;
+  d["dns"] = connected ? WiFi.dnsIP().toString() : netCfg.dns;
+  d["mac"] = WiFi.macAddress();
+  d["rssi"] = connected ? WiFi.RSSI() : 0;
+  d["mdns"] = netCfg.mdnsHost + ".local";
+  d["bootId"] = (const char *)bootIdStr;
+  d["uptime"] = (const char *)uptimeBuf;
+  d["cpuTemp"] = roundf(temperatureRead() * 10.0f) / 10.0f;
+  d["cpuMhz"] = ESP.getCpuFreqMHz();
+  d["flashMb"] = ESP.getFlashChipSize() / (1024UL * 1024UL);
+  d["fsType"] = fsTypeName;
+  d["timeSynced"] = timeSynced;
+  d["lastSync"] = lastSyncTimeStr;
+
+  // RAM & PSRAM Telemetry
+  d["ramUsedKb"] = usedHeap / 1024;
+  d["ramTotalKb"] = totalHeap / 1024;
+  d["freeHeap"] = freeHeap;
+  d["minHeap"] = ESP.getMinFreeHeap();
+  d["maxBlock"] = ESP.getMaxAllocHeap();
+  d["psramOk"] = hasPsram;
+  d["psramTotalKb"] = psramTotal / 1024;
+  d["psramUsedKb"] = psramUsed / 1024;
+  d["psramFreeKb"] = psramFree / 1024;
+  d["psramCacheKb"] = roundf((psramCacheTotalBytes / 1024.0f) * 10.0f) / 10.0f;
+
+  // Flash UI Storage
+  d["storageUsedKb"] = roundf((fsUsedBytes() / 1024.0f) * 10.0f) / 10.0f;
+  d["storageTotalKb"] = roundf((fsTotalBytes() / 1024.0f) * 10.0f) / 10.0f;
+
+  // SD Card Usage
+  d["sdOk"] = sdReady;
+  d["sdType"] = sdCardTypeStr;
+  d["sdTotalMb"] = roundf((sdTotalBytesCached / 1048576.0f) * 10.0f) / 10.0f;
+  d["sdUsedMb"] = roundf((sdUsedBytesCached / 1048576.0f) * 10.0f) / 10.0f;
+  d["sdFreeMb"] = roundf((sdFreeB / 1048576.0f) * 10.0f) / 10.0f;
+
+  // Live Connections & Transfer Speeds
+  d["wsClients"] = (uint32_t)ws.count();
+  d["activeStreams"] = (uint8_t)activeStreamCount;
+  d["uploadBps"] = (uint32_t)currentUploadBps;
+  d["downloadBps"] = (uint32_t)currentDownloadBps;
+  d["uploadKbps"] = roundf((currentUploadBps / 1024.0f) * 10.0f) / 10.0f;
+  d["downloadKbps"] = roundf((currentDownloadBps / 1024.0f) * 10.0f) / 10.0f;
+}
+
+void serviceWebSocketTelemetry() {
+  unsigned long now = millis();
+  if (now - lastWsBroadcastMs < 1000UL) return;
+  lastWsBroadcastMs = now;
+
+  ws.cleanupClients();
+  if (ws.count() == 0 || portalActive) return;
+
+  JsonDocument d(&psramAllocator);
+  d["type"] = "telemetry";
+  d["wsClients"] = (uint32_t)ws.count();
+  d["activeStreams"] = (uint8_t)activeStreamCount;
+  d["uploadBps"] = (uint32_t)currentUploadBps;
+  d["downloadBps"] = (uint32_t)currentDownloadBps;
+  d["uploadKbps"] = roundf((currentUploadBps / 1024.0f) * 10.0f) / 10.0f;
+  d["downloadKbps"] = roundf((currentDownloadBps / 1024.0f) * 10.0f) / 10.0f;
+  d["ramUsedKb"] = (ESP.getHeapSize() - ESP.getFreeHeap()) / 1024;
+  d["ramTotalKb"] = ESP.getHeapSize() / 1024;
+  d["psramUsedKb"] = hasPsram ? ((ESP.getPsramSize() - ESP.getFreePsram()) / 1024) : 0;
+  d["psramTotalKb"] = hasPsram ? (ESP.getPsramSize() / 1024) : 0;
+  d["sdOk"] = sdReady;
+  d["sdUsedMb"] = roundf((sdUsedBytesCached / 1048576.0f) * 10.0f) / 10.0f;
+  d["sdTotalMb"] = roundf((sdTotalBytesCached / 1048576.0f) * 10.0f) / 10.0f;
+  d["rssi"] = (WiFi.status() == WL_CONNECTED) ? WiFi.RSSI() : 0;
+  d["cpuTemp"] = roundf(temperatureRead() * 10.0f) / 10.0f;
+
+  String out;
+  serializeJson(d, out);
+  ws.textAll(out);
+}
+
+// ============================================================================
+// 19. WEB SERVER ROUTES (REGISTERED ONCE — SAFE RELAUNCH ON RECONNECT)
+// ============================================================================
+void setupWebServer() {
+  static bool routesRegistered = false;
+  if (routesRegistered) {
+    if (!webServerRunning) {
+      server.begin();
+      webServerRunning = true;
+      Serial.println("[SERVER] Web server relaunched");
+    }
+    return;
+  }
+  routesRegistered = true;
+
+  ws.onEvent(onWsEvent);
+  server.addHandler(&ws);
+
+  // CORS headers (supports GET, POST, DELETE, OPTIONS + X-Pin + Range)
+  DefaultHeaders::Instance().addHeader("Access-Control-Allow-Origin", "*");
+  DefaultHeaders::Instance().addHeader("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
+  DefaultHeaders::Instance().addHeader("Access-Control-Allow-Headers",
+                                       "Content-Type, Range, X-Pin, X-API-Key, X-Session-Token, X-Upload-Token");
+  DefaultHeaders::Instance().addHeader("Access-Control-Expose-Headers", "Content-Range, Accept-Ranges, Content-Length");
+
+  // --- Health Check ---
+  server.on("/ping", ASYNC_GET, [](AsyncWebServerRequest *req) {
+    req->send(200, "text/plain", "pong");
+  });
+
+  // ==========================================================================
+  // A. BUILT-IN /upload FLASH FILE MANAGER & AUTH ROUTES
+  // ==========================================================================
+  server.on("/upload", ASYNC_GET, [](AsyncWebServerRequest *req) {
+    size_t totalLen = sizeof(UPLOAD_HTML) - 1;
+    AsyncWebServerResponse *res = req->beginChunkedResponse(
+      "text/html",
+      [totalLen](uint8_t *buffer, size_t maxLen, size_t index) -> size_t {
+        if (index >= totalLen) return 0;
+        size_t toCopy = totalLen - index;
+        if (toCopy > maxLen) toCopy = maxLen;
+        memcpy_P(buffer, UPLOAD_HTML + index, toCopy);
+        return toCopy;
+      });
+    res->addHeader("Cache-Control", "no-store");
+    req->send(res);
+  });
+
+  server.on("/api/upload-auth/status", ASYNC_GET, [](AsyncWebServerRequest *req) {
+    JsonDocument d(&psramAllocator);
+    if (xSemaphoreTake(asyncReqMutex, pdMS_TO_TICKS(200)) == pdTRUE) {
+      d["locked"] = uploadAuthLocked;
+      d["failedAttempts"] = uploadAuthFailedAttempts;
+      d["remainingAttempts"] = (uploadAuthFailedAttempts >= UPLOAD_AUTH_MAX_ATTEMPTS)
+                                 ? 0
+                                 : (UPLOAD_AUTH_MAX_ATTEMPTS - uploadAuthFailedAttempts);
+      xSemaphoreGive(asyncReqMutex);
+    }
+    AsyncResponseStream *res = req->beginResponseStream("application/json");
+    res->addHeader("Cache-Control", "no-store");
+    serializeJson(d, *res);
+    req->send(res);
+  });
+
+  server.on(
+    "/api/upload-auth/login", ASYNC_POST,
+    [](AsyncWebServerRequest *req) {
+      SmallJsonBody *buf = static_cast<SmallJsonBody *>(req->_tempObject);
+      String user, pass;
+      if (buf && !buf->overflow && buf->len > 0) {
+        JsonDocument in(&psramAllocator);
+        if (!deserializeJson(in, buf->data)) {
+          user = String(in["username"] | "");
+          pass = String(in["password"] | "");
+          user.trim();
+        }
+      }
+      if (buf) {
+        delete buf;
+        req->_tempObject = nullptr;
+      }
+
+      bool alreadyLocked = false;
+      if (xSemaphoreTake(asyncReqMutex, pdMS_TO_TICKS(200)) == pdTRUE) {
+        alreadyLocked = uploadAuthLocked;
+        xSemaphoreGive(asyncReqMutex);
+      }
+      if (alreadyLocked) {
+        req->send(423, "application/json",
+                  "{\"ok\":false,\"locked\":true,\"remainingAttempts\":0,"
+                  "\"error\":\"Locked after 3 failed attempts. Fresh hardware restart required.\"}");
+        return;
+      }
+
+      bool valid = verifyUploadAdminCredentials(user, pass);
+      JsonDocument out(&psramAllocator);
+      int httpCode = 401;
+
+      if (xSemaphoreTake(asyncReqMutex, pdMS_TO_TICKS(300)) == pdTRUE) {
+        if (valid) {
+          uploadAuthFailedAttempts = 0;
+          IPAddress ip = req->client() ? req->client()->remoteIP() : IPAddress(0, 0, 0, 0);
+          generateUploadSessionToken(ip);
+          out["ok"] = true;
+          out["token"] = (const char *)uploadSessionToken;
+          httpCode = 200;
+        } else {
+          if (uploadAuthFailedAttempts < UPLOAD_AUTH_MAX_ATTEMPTS) uploadAuthFailedAttempts++;
+          if (uploadAuthFailedAttempts >= UPLOAD_AUTH_MAX_ATTEMPTS) {
+            uploadAuthLocked = true;
+            invalidateUploadSession();
+            oledForceRedraw = true;
+          }
+          uint8_t rem = (uploadAuthFailedAttempts >= UPLOAD_AUTH_MAX_ATTEMPTS)
+                          ? 0
+                          : (UPLOAD_AUTH_MAX_ATTEMPTS - uploadAuthFailedAttempts);
+          out["ok"] = false;
+          out["locked"] = uploadAuthLocked;
+          out["remainingAttempts"] = rem;
+          out["error"] = uploadAuthLocked
+                           ? "Maximum attempts reached. Restart required."
+                           : "Invalid admin username or password";
+          httpCode = uploadAuthLocked ? 423 : 401;
+        }
+        xSemaphoreGive(asyncReqMutex);
+      }
+
+      AsyncResponseStream *res = req->beginResponseStream("application/json");
+      res->setCode(httpCode);
+      res->addHeader("Cache-Control", "no-store");
+      serializeJson(out, *res);
+      req->send(res);
+    },
+    nullptr, handleSmallJsonBody);
+
+  server.on("/api/upload-auth/logout", ASYNC_POST, [](AsyncWebServerRequest *req) {
+    if (isUploadRequestAuthorized(req) && xSemaphoreTake(asyncReqMutex, pdMS_TO_TICKS(200)) == pdTRUE) {
+      invalidateUploadSession();
+      xSemaphoreGive(asyncReqMutex);
+    }
+    req->send(200, "application/json", "{\"ok\":true}");
+  });
+
+  server.on("/api/upload-auth/forget/start", ASYNC_POST, [](AsyncWebServerRequest *req) {
+    if (xSemaphoreTake(asyncReqMutex, pdMS_TO_TICKS(200)) != pdTRUE) {
+      req->send(503, "application/json", "{\"ok\":false,\"error\":\"Busy\"}");
+      return;
+    }
+    bool confirmOnly = req->hasParam("mode") && req->getParam("mode")->value() == "confirm";
+    ufResetUsersOnDone = !confirmOnly;
+    ufState = UF_WAIT_PRESS;
+    ufWindowDeadlineMs = millis() + UPLOAD_FORGET_PRESS_WINDOW_MS;
+    ufHoldStartMs = 0;
+    ufReleaseSinceMs = 0;
+    ufStatusMsg[0] = '\0';
+    xSemaphoreGive(asyncReqMutex);
+    req->send(200, "application/json", "{\"ok\":true,\"pressWindowMs\":5000,\"holdMs\":10000}");
+  });
+
+  server.on("/api/upload-auth/forget/status", ASYNC_GET, [](AsyncWebServerRequest *req) {
+    JsonDocument d(&psramAllocator);
+    unsigned long now = millis();
+    if (xSemaphoreTake(asyncReqMutex, pdMS_TO_TICKS(200)) == pdTRUE) {
+      switch (ufState) {
+        case UF_WAIT_PRESS:
+          d["state"] = "wait_press";
+          d["remainingMs"] = ((int32_t)(ufWindowDeadlineMs - now) > 0) ? (uint32_t)(ufWindowDeadlineMs - now) : 0;
+          break;
+        case UF_HOLDING:
+          d["state"] = "holding";
+          d["heldMs"] = (uint32_t)(now - ufHoldStartMs);
+          break;
+        case UF_DONE:
+          d["state"] = "done";
+          d["message"] = (const char *)ufStatusMsg;
+          break;
+        case UF_TIMEOUT:
+          d["state"] = "timeout";
+          d["message"] = (const char *)ufStatusMsg;
+          break;
+        case UF_RELEASED_EARLY:
+          d["state"] = "released_early";
+          d["message"] = (const char *)ufStatusMsg;
+          break;
+        default:
+          d["state"] = "idle";
+          break;
+      }
+      xSemaphoreGive(asyncReqMutex);
+    }
+    AsyncResponseStream *res = req->beginResponseStream("application/json");
+    res->addHeader("Cache-Control", "no-store");
+    serializeJson(d, *res);
+    req->send(res);
+  });
+
+  server.on("/api/fs/reboot", ASYNC_POST, [](AsyncWebServerRequest *req) {
+    if (!isUploadRequestAuthorized(req)) {
+      req->send(401, "application/json", "{\"ok\":false,\"error\":\"Unauthorized\"}");
+      return;
+    }
+    req->send(200, "application/json", "{\"ok\":true,\"msg\":\"Restarting...\"}");
+    restartPending = true;
+    oledPostAlert("REBOOTING", "Restart requested", "Please wait...", "", 0, true);
+    restartAt = millis() + 600;
+  });
+
+  server.on("/api/fs/list", ASYNC_GET, [](AsyncWebServerRequest *req) {
+    if (!isUploadRequestAuthorized(req)) {
+      req->send(401, "application/json", "{\"ok\":false,\"error\":\"Unauthorized\"}");
+      return;
+    }
+    JsonDocument doc(&psramAllocator);
+    uint64_t totalB = fsTotalBytes();
+    uint64_t usedB = fsUsedBytes();
+    doc["board"] = HUB_BOARD_NAME;
+    doc["fsType"] = fsTypeName;
+    doc["usedBytes"] = usedB;
+    doc["totalBytes"] = totalB;
+    doc["freeBytes"] = (totalB > usedB) ? (totalB - usedB) : 0;
+    doc["psramOk"] = hasPsram;
+    doc["psramTotalBytes"] = hasPsram ? ESP.getPsramSize() : 0;
+    doc["sdOk"] = sdReady;
+
+    JsonArray arr = doc["files"].to<JsonArray>();
+    if (hubFS && xSemaphoreTake(fsMutex, pdMS_TO_TICKS(1000)) == pdTRUE) {
+      File root = hubFS->open("/");
+      if (root) {
+        for (File f = root.openNextFile(); f; f = root.openNextFile()) {
+          if (f.isDirectory()) continue;
+          String name = String(f.name());
+          if (!name.startsWith("/")) name = String("/") + name;
+          JsonObject item = arr.add<JsonObject>();
+          item["name"] = name;
+          item["size"] = (uint32_t)f.size();
+        }
+        root.close();
+      }
+      xSemaphoreGive(fsMutex);
+    }
+
+    AsyncResponseStream *res = req->beginResponseStream("application/json");
+    res->addHeader("Cache-Control", "no-store");
+    serializeJson(doc, *res);
+    req->send(res);
+  });
+
+  server.on(
+    "/api/fs/upload", ASYNC_POST,
+    [](AsyncWebServerRequest *req) {
+      if (!isUploadRequestAuthorized(req)) {
+        req->send(401, "application/json", "{\"ok\":false,\"error\":\"Unauthorized\"}");
+        return;
+      }
+      bool ok = false;
+      size_t bytes = 0;
+      String path, err;
+
+      if (fsMutex && xSemaphoreTake(fsMutex, pdMS_TO_TICKS(1000)) == pdTRUE) {
+        if (fsUploadSession.active && fsUploadSession.owner == req) {
+          if (fsUploadSession.file) {
+            fsUploadSession.file.flush();
+            fsUploadSession.file.close();
+          }
+          ok = fsUploadSession.ok;
+          bytes = fsUploadSession.bytesWritten;
+          path = fsUploadSession.path;
+          err = fsUploadSession.errorMsg;
+          fsUploadSession.active = false;
+          fsUploadSession.owner = nullptr;
+        } else {
+          err = "No file received or uploader busy";
+        }
+        xSemaphoreGive(fsMutex);
+      } else {
+        err = "Storage busy";
+      }
+
+      JsonDocument out(&psramAllocator);
+      out["ok"] = ok;
+      if (ok) {
+        out["path"] = path;
+        out["bytes"] = (uint32_t)bytes;
+        notifyStorage();
+      } else {
+        out["error"] = err.isEmpty() ? "Upload failed" : err;
+      }
+
+      AsyncResponseStream *res = req->beginResponseStream("application/json");
+      res->setCode(ok ? 200 : 500);
+      res->addHeader("Cache-Control", "no-store");
+      serializeJson(out, *res);
+      req->send(res);
+    },
+    handleFsFileUploadChunk);
+
+  server.on("/api/fs/delete", ASYNC_POST, [](AsyncWebServerRequest *req) {
+    if (!isUploadRequestAuthorized(req)) {
+      req->send(401, "application/json", "{\"ok\":false,\"error\":\"Unauthorized\"}");
+      return;
+    }
+    if (!hubFS || !req->hasParam("path")) {
+      req->send(400, "application/json", "{\"ok\":false,\"error\":\"Missing path\"}");
+      return;
+    }
+    String p = sanitizeFlashUploadPath(req->getParam("path")->value());
+    if (p.isEmpty()) {
+      req->send(400, "application/json", "{\"ok\":false,\"error\":\"Invalid path\"}");
+      return;
+    }
+
+    bool removed = false;
+    if (xSemaphoreTake(fsMutex, pdMS_TO_TICKS(1000)) == pdTRUE) {
+      if (hubFS->exists(p.c_str())) removed = hubFS->remove(p.c_str());
+      clearPsramCacheLocked();
+      xSemaphoreGive(fsMutex);
+    }
+    if (removed) {
+      notifyStorage();
+      req->send(200, "application/json", "{\"ok\":true}");
+    } else {
+      req->send(404, "application/json", "{\"ok\":false,\"error\":\"File not found\"}");
+    }
+  });
+
+  // ==========================================================================
+  // B. HOSTED MUSICSTATION WEB UI ASSETS (SPIFFS / FFat + PSRAM CACHE)
+  // ==========================================================================
+  server.on("/", ASYNC_GET, [](AsyncWebServerRequest *req) {
+    sendWebFile(req, "/player.html", "text/html", false);
+  });
+  server.on("/player.html", ASYNC_GET, [](AsyncWebServerRequest *req) {
+    sendWebFile(req, "/player.html", "text/html", false);
+  });
+  server.on("/config.html", ASYNC_GET, [](AsyncWebServerRequest *req) {
+    sendWebFile(req, "/config.html", "text/html", false);
+  });
+  server.on("/sdCard.html", ASYNC_GET, [](AsyncWebServerRequest *req) {
+    sendWebFile(req, "/sdCard.html", "text/html", false);
+  });
+  server.on("/songUpload.html", ASYNC_GET, [](AsyncWebServerRequest *req) {
+    sendWebFile(req, "/songUpload.html", "text/html", false);
+  });
+
+  // SVG Icons & Web Manifest (Cached 24h)
+  server.on("/player.svg", ASYNC_GET, [](AsyncWebServerRequest *req) {
+    sendWebFile(req, "/player.svg", "image/svg+xml", true);
+  });
+  server.on("/config.svg", ASYNC_GET, [](AsyncWebServerRequest *req) {
+    sendWebFile(req, "/config.svg", "image/svg+xml", true);
+  });
+  server.on("/upload.svg", ASYNC_GET, [](AsyncWebServerRequest *req) {
+    sendWebFile(req, "/upload.svg", "image/svg+xml", true);
+  });
+  server.on("/sdCard.svg", ASYNC_GET, [](AsyncWebServerRequest *req) {
+    sendWebFile(req, "/sdCard.svg", "image/svg+xml", true);
+  });
+  server.on("/manifest.webmanifest", ASYNC_GET, [](AsyncWebServerRequest *req) {
+    sendWebFile(req, "/manifest.webmanifest", "application/manifest+json", true);
+  });
+
+  // ==========================================================================
+  // C. SD CARD MUSIC & DB REST API (Used by sdCard.html, songUpload.html, config.html)
+  // ==========================================================================
+
+  // GET /api/ls — Scans /songs/*, /db/songs/*.json, /db/playlists/pl_*.json
+  server.on("/api/ls", ASYNC_GET, [](AsyncWebServerRequest *req) {
+    if (!isSdApiPinAuthorized(req)) {
+      req->send(401, "application/json", "{\"ok\":false,\"error\":\"Invalid PIN\"}");
+      return;
+    }
+    if (!sdReady) {
+      req->send(503, "application/json", "{\"ok\":false,\"error\":\"SD card not mounted\"}");
+      return;
+    }
+
+    JsonDocument doc(&psramAllocator);
+    JsonObject foldersObj = doc["folders"].to<JsonObject>();
+    JsonArray existingSongJsons = doc["existingSongJsons"].to<JsonArray>();
+    JsonArray existingPlaylists = doc["existingPlaylists"].to<JsonArray>();
+
+    if (xSemaphoreTake(sdMutex, pdMS_TO_TICKS(3000)) != pdTRUE) {
+      req->send(503, "application/json", "{\"ok\":false,\"error\":\"SD card busy\"}");
+      return;
+    }
+
+    ensureSdDirLocked(SD_DIR_SONGS);
+    ensureSdDirLocked(SD_DIR_DB_SONGS);
+    ensureSdDirLocked(SD_DIR_DB_PL);
+
+    // 1. Scan /songs/<folder>/*.mp3
+    File songsRoot = SD_MMC.open(SD_DIR_SONGS);
+    if (songsRoot && songsRoot.isDirectory()) {
+      std::vector<String> folderNames;
+      for (File f = songsRoot.openNextFile(); f; f = songsRoot.openNextFile()) {
+        if (f.isDirectory()) {
+          String nm = String(f.name());
+          int sl = nm.lastIndexOf('/');
+          if (sl >= 0) nm = nm.substring(sl + 1);
+          if (!nm.isEmpty() && !nm.startsWith(".")) folderNames.push_back(nm);
+        }
+        f.close();
+      }
+      songsRoot.close();
+      std::sort(folderNames.begin(), folderNames.end());
+
+      for (const String &fid : folderNames) {
+        JsonArray mp3Arr = foldersObj[fid].to<JsonArray>();
+        String subPath = String(SD_DIR_SONGS) + "/" + fid;
+        File subDir = SD_MMC.open(subPath.c_str());
+        if (subDir && subDir.isDirectory()) {
+          std::vector<String> mp3s;
+          for (File mf = subDir.openNextFile(); mf; mf = subDir.openNextFile()) {
+            if (!mf.isDirectory()) {
+              String mName = String(mf.name());
+              int sl = mName.lastIndexOf('/');
+              if (sl >= 0) mName = mName.substring(sl + 1);
+              String lower = mName;
+              lower.toLowerCase();
+              if (lower.endsWith(".mp3") && !mName.startsWith(".")) {
+                mp3s.push_back(mName);
+              }
+            }
+            mf.close();
+          }
+          subDir.close();
+          std::sort(mp3s.begin(), mp3s.end());
+          for (const String &m : mp3s) mp3Arr.add(m);
+        }
+      }
+    } else if (songsRoot) {
+      songsRoot.close();
+    }
+
+    // 2. Scan /db/songs/*.json
+    File dbSongsDir = SD_MMC.open(SD_DIR_DB_SONGS);
+    if (dbSongsDir && dbSongsDir.isDirectory()) {
+      for (File jf = dbSongsDir.openNextFile(); jf; jf = dbSongsDir.openNextFile()) {
+        if (!jf.isDirectory()) {
+          String jName = String(jf.name());
+          int sl = jName.lastIndexOf('/');
+          if (sl >= 0) jName = jName.substring(sl + 1);
+          String lower = jName;
+          lower.toLowerCase();
+          if (lower.endsWith(".json")) existingSongJsons.add(jName);
+        }
+        jf.close();
+      }
+      dbSongsDir.close();
+    } else if (dbSongsDir) {
+      dbSongsDir.close();
+    }
+
+    // 3. Scan /db/playlists/pl_*.json
+    File dbPlDir = SD_MMC.open(SD_DIR_DB_PL);
+    if (dbPlDir && dbPlDir.isDirectory()) {
+      for (File pf = dbPlDir.openNextFile(); pf; pf = dbPlDir.openNextFile()) {
+        if (!pf.isDirectory()) {
+          String pName = String(pf.name());
+          int sl = pName.lastIndexOf('/');
+          if (sl >= 0) pName = pName.substring(sl + 1);
+          String lower = pName;
+          lower.toLowerCase();
+          if (lower.startsWith("pl_") && lower.endsWith(".json")) existingPlaylists.add(pName);
+        }
+        pf.close();
+      }
+      dbPlDir.close();
+    } else if (dbPlDir) {
+      dbPlDir.close();
+    }
+
+    xSemaphoreGive(sdMutex);
+
+    AsyncResponseStream *res = req->beginResponseStream("application/json");
+    res->addHeader("Cache-Control", "no-store");
+    serializeJson(doc, *res);
+    req->send(res);
+  });
+
+  // POST /api/upload?path=songs/... or db/... (Raw body streaming -> .part -> atomic rename)
+  server.on(
+    "/api/upload", ASYNC_POST,
+    [](AsyncWebServerRequest *req) {
+      finalizeSdRawUpload(req);
+    },
+    nullptr,
+    handleSdRawUploadBody);
+
+  // POST /api/mkdir?path=songs/<folder>
+  server.on("/api/mkdir", ASYNC_POST, [](AsyncWebServerRequest *req) {
+    if (!isSdApiPinAuthorized(req)) {
+      req->send(401, "application/json", "{\"ok\":false,\"error\":\"Invalid PIN\"}");
+      return;
+    }
+    if (!sdReady || !req->hasParam("path")) {
+      req->send(400, "application/json", "{\"ok\":false,\"error\":\"SD unavailable or missing path\"}");
+      return;
+    }
+    String dirPath = sanitizeSdPath(req->getParam("path")->value(), true);
+    if (dirPath.isEmpty()) {
+      req->send(400, "application/json", "{\"ok\":false,\"error\":\"Invalid directory path\"}");
+      return;
+    }
+
+    bool ok = false;
+    if (xSemaphoreTake(sdMutex, pdMS_TO_TICKS(1500)) == pdTRUE) {
+      ok = ensureSdDirLocked(dirPath);
+      xSemaphoreGive(sdMutex);
+    }
+    if (ok) {
+      notifyStorage();
+      req->send(200, "application/json", "{\"ok\":true}");
+    } else {
+      req->send(500, "application/json", "{\"ok\":false,\"error\":\"Failed to create folder\"}");
+    }
+  });
+
+  // POST /api/rename?from=...&to=...
+  server.on("/api/rename", ASYNC_POST, [](AsyncWebServerRequest *req) {
+    if (!isSdApiPinAuthorized(req)) {
+      req->send(401, "application/json", "{\"ok\":false,\"error\":\"Invalid PIN\"}");
+      return;
+    }
+    if (!sdReady || !req->hasParam("from") || !req->hasParam("to")) {
+      req->send(400, "application/json", "{\"ok\":false,\"error\":\"Missing from/to params\"}");
+      return;
+    }
+    String fromPath = sanitizeSdPath(req->getParam("from")->value(), false);
+    String toPath = sanitizeSdPath(req->getParam("to")->value(), false);
+    if (fromPath.isEmpty() || toPath.isEmpty()) {
+      req->send(400, "application/json", "{\"ok\":false,\"error\":\"Invalid rename paths\"}");
+      return;
+    }
+    if (isPathOrPrefixStreaming(fromPath.c_str(), true) || isPathOrPrefixStreaming(toPath.c_str(), true)) {
+      req->send(409, "application/json", "{\"ok\":false,\"error\":\"Target is currently being played\"}");
+      return;
+    }
+
+    bool ok = false;
+    if (xSemaphoreTake(sdMutex, pdMS_TO_TICKS(1500)) == pdTRUE) {
+      ensureSdParentDirsLocked(toPath);
+      ok = SD_MMC.rename(fromPath.c_str(), toPath.c_str());
+      xSemaphoreGive(sdMutex);
+    }
+    if (ok) {
+      notifyStorage();
+      req->send(200, "application/json", "{\"ok\":true}");
+    } else {
+      req->send(500, "application/json", "{\"ok\":false,\"error\":\"SD rename failed\"}");
+    }
+  });
+
+  // DELETE /api/file?path=...
+  server.on("/api/file", ASYNC_DELETE, [](AsyncWebServerRequest *req) {
+    if (!isSdApiPinAuthorized(req)) {
+      req->send(401, "application/json", "{\"ok\":false,\"error\":\"Invalid PIN\"}");
+      return;
+    }
+    if (!sdReady || !req->hasParam("path")) {
+      req->send(400, "application/json", "{\"ok\":false,\"error\":\"SD unavailable or missing path\"}");
+      return;
+    }
+    String p = sanitizeSdPath(req->getParam("path")->value(), false);
+    if (p.isEmpty()) {
+      req->send(400, "application/json", "{\"ok\":false,\"error\":\"Invalid file path\"}");
+      return;
+    }
+    if (isPathOrPrefixStreaming(p.c_str(), false)) {
+      req->send(409, "application/json", "{\"ok\":false,\"error\":\"Cannot delete a file currently being played\"}");
+      return;
+    }
+
+    bool ok = false;
+    if (xSemaphoreTake(sdMutex, pdMS_TO_TICKS(1500)) == pdTRUE) {
+      if (!SD_MMC.exists(p.c_str())) {
+        ok = true;  // Idempotent for staged batch saves
+      } else {
+        ok = SD_MMC.remove(p.c_str());
+      }
+      if (ok) {
+        sdTotalBytesCached = SD_MMC.totalBytes();
+        sdUsedBytesCached = SD_MMC.usedBytes();
+      }
+      xSemaphoreGive(sdMutex);
+    }
+    if (ok) {
+      notifyStorage();
+      req->send(200, "application/json", "{\"ok\":true}");
+    } else {
+      req->send(500, "application/json", "{\"ok\":false,\"error\":\"Failed to delete SD file\"}");
+    }
+  });
+
+  // DELETE /api/folder?path=songs/<folder>
+  server.on("/api/folder", ASYNC_DELETE, [](AsyncWebServerRequest *req) {
+    if (!isSdApiPinAuthorized(req)) {
+      req->send(401, "application/json", "{\"ok\":false,\"error\":\"Invalid PIN\"}");
+      return;
+    }
+    if (!sdReady || !req->hasParam("path")) {
+      req->send(400, "application/json", "{\"ok\":false,\"error\":\"SD unavailable or missing path\"}");
+      return;
+    }
+    String p = sanitizeSdPath(req->getParam("path")->value(), false);
+    if (p.isEmpty() || !p.startsWith("/songs/")) {
+      req->send(400, "application/json", "{\"ok\":false,\"error\":\"Only subfolders inside songs/ can be deleted\"}");
+      return;
+    }
+    if (isPathOrPrefixStreaming(p.c_str(), true)) {
+      req->send(409, "application/json", "{\"ok\":false,\"error\":\"A song in this folder is currently being played\"}");
+      return;
+    }
+
+    bool ok = false;
+    if (xSemaphoreTake(sdMutex, pdMS_TO_TICKS(3000)) == pdTRUE) {
+      ok = !SD_MMC.exists(p.c_str()) || removeSdDirRecursiveLocked(p);
+      if (ok) {
+        sdTotalBytesCached = SD_MMC.totalBytes();
+        sdUsedBytesCached = SD_MMC.usedBytes();
+      }
+      xSemaphoreGive(sdMutex);
+    }
+    if (ok) {
+      notifyStorage();
+      req->send(200, "application/json", "{\"ok\":true}");
+    } else {
+      req->send(500, "application/json", "{\"ok\":false,\"error\":\"Failed to delete folder\"}");
+    }
+  });
+
+  // ==========================================================================
+  // D. SYSTEM, NETWORK, CONFIG, TIME & RESET ROUTES
+  // ==========================================================================
+  server.on("/api/status", ASYNC_GET, [](AsyncWebServerRequest *req) {
+    JsonDocument d(&psramAllocator);
+    buildTelemetryJson(d);
+    AsyncResponseStream *res = req->beginResponseStream("application/json");
+    res->addHeader("Cache-Control", "no-store");
+    serializeJson(d, *res);
+    req->send(res);
+  });
+
+  server.on("/api/config", ASYNC_GET, [](AsyncWebServerRequest *req) {
+    sendStoredFlashJson(req, CONFIG_PATH, "{}");
+  });
+
+  server.on(
+    "/api/config", ASYNC_POST,
+    [](AsyncWebServerRequest *req) {
+      finalizeFlashStreamUpload(req);
+    },
+    nullptr, handleFlashStreamBody);
+
+  server.on(
+    "/api/time/sync", ASYNC_POST,
+    [](AsyncWebServerRequest *req) {
+      SmallJsonBody *buf = static_cast<SmallJsonBody *>(req->_tempObject);
+      if (buf && !buf->overflow && buf->len > 0) {
+        JsonDocument doc(&psramAllocator);
+        if (!deserializeJson(doc, buf->data)) {
+          String srv = String(doc["ntpServer"] | (const char *)ntpServerBuf);
+          srv.trim();
+          if (!srv.isEmpty()) {
+            strncpy(ntpServerBuf, srv.c_str(), sizeof(ntpServerBuf) - 1);
+            ntpServerBuf[sizeof(ntpServerBuf) - 1] = '\0';
+          }
+          if (!doc["tzOffset"].isNull()) {
+            tzOffsetHours = doc["tzOffset"].as<String>().toFloat();
+            gmtOffsetSec = (long)lroundf(tzOffsetHours * 3600.0f);
+          }
+          saveTimeToNvs();
+        }
+      }
+      if (buf) {
+        delete buf;
+        req->_tempObject = nullptr;
+      }
+
+      bool started = syncTime();
+      char formatted[32] = "";
+      struct tm ti;
+      if (readCurrentLocalTime(&ti)) {
+        formatSyncTimestamp(&ti, formatted, sizeof(formatted));
+        lastSyncTimeStr = String(formatted);
+        saveTimeToNvs();
+      }
+
+      JsonDocument out(&psramAllocator);
+      out["ok"] = started;
+      out["synced"] = timeSynced;
+      out["formattedTime"] = (const char *)formatted;
+      AsyncResponseStream *res = req->beginResponseStream("application/json");
+      serializeJson(out, *res);
+      req->send(res);
+    },
+    nullptr, handleSmallJsonBody);
+
+  server.on(
+    "/api/wifi/portal", ASYNC_POST,
+    [](AsyncWebServerRequest *req) {
+      bool forget = false;
+      SmallJsonBody *buf = static_cast<SmallJsonBody *>(req->_tempObject);
+      if (buf && !buf->overflow && buf->len > 0) {
+        JsonDocument doc(&psramAllocator);
+        if (!deserializeJson(doc, buf->data)) {
+          forget = doc["forget"] | false;
+          String apN = String(doc["apName"] | netCfg.apName.c_str());
+          apN.trim();
+          if (!apN.isEmpty()) netCfg.apName = apN;
+          if (doc["apPass"].is<const char *>()) netCfg.apPass = String(doc["apPass"].as<const char *>());
+          int to = doc["apTimeout"] | netCfg.apTimeout;
+          if (to >= 30 && to <= 600) netCfg.apTimeout = to;
+          saveNetworkToNvs();
+        }
+      }
+      if (buf) {
+        delete buf;
+        req->_tempObject = nullptr;
+      }
+      req->send(200, "application/json", "{\"ok\":true}");
+      portalForgetWifi = forget;
+      portalStartAt = millis() + 450;
+      portalPending = true;
+    },
+    nullptr, handleSmallJsonBody);
+
+  server.on("/api/reboot", ASYNC_POST, [](AsyncWebServerRequest *req) {
+    if (uploadAuthLocked) {
+      req->send(423, "application/json", "{\"ok\":false,\"error\":\"Locked - physical restart required\"}");
+      return;
+    }
+    req->send(200, "application/json", "{\"ok\":true,\"msg\":\"Restarting...\"}");
+    restartPending = true;
+    oledPostAlert("REBOOTING", "Restart requested", "Please wait...", "", 0, true);
+    restartAt = millis() + 600;
+  });
+
+  server.on("/api/reset", ASYNC_POST, [](AsyncWebServerRequest *req) {
+    if (uploadAuthLocked) {
+      req->send(423, "application/json", "{\"ok\":false,\"error\":\"Locked - physical restart required\"}");
+      return;
+    }
+    String mode = req->hasParam("mode") ? req->getParam("mode")->value() : "settings";
+    mode.trim();
+    mode.toLowerCase();
+
+    if (mode == "settings") {
+      bool wasStatic = !netCfg.dhcp;
+      Preferences p;
+      p.begin("hubnet", false);
+      p.clear();
+      p.end();
+      p.begin("hubtime", false);
+      p.clear();
+      p.end();
+      timeSynced = false;
+      loadNetworkAndTimeFromNvs();
+      pendingMdnsRefresh = true;
+      pendingNtpResync = true;
+      if (wasStatic) {
+        pendingIpReapply = true;
+        ipReapplyAt = millis() + 1500;
+      }
+      notifyStorage();
+      req->send(200, "application/json", "{\"ok\":true,\"mode\":\"settings\"}");
+      return;
+    }
+
+    if (mode == "factory") {
+      // Clears flash config + WiFi NVS ONLY (never deletes your music library on SD card!)
+      if (hubFS && xSemaphoreTake(fsMutex, pdMS_TO_TICKS(1000)) == pdTRUE) {
+        if (hubFS->exists(CONFIG_PATH)) hubFS->remove(CONFIG_PATH);
+        if (hubFS->exists(CONFIG_TMP_PATH)) hubFS->remove(CONFIG_TMP_PATH);
+        xSemaphoreGive(fsMutex);
+      }
+      Preferences p;
+      p.begin("hubnet", false);
+      p.clear();
+      p.end();
+      p.begin("hubtime", false);
+      p.clear();
+      p.end();
+      clearSavedWifiCredentials();
+      timeSynced = false;
+      loadNetworkAndTimeFromNvs();
+      notifyStorage();
+      req->send(200, "application/json", "{\"ok\":true,\"mode\":\"factory\",\"rebooting\":true}");
+      factoryWifiWipePending = true;
+      oledPostAlert("!! FACTORY RESET !!", "Cleared settings", "SD music kept safe", "Rebooting now", 0, true);
+      restartPending = true;
+      restartAt = millis() + 800;
+      return;
+    }
+
+    req->send(400, "application/json", "{\"ok\":false,\"error\":\"Invalid reset mode\"}");
+  });
+
+  // ==========================================================================
+  // E. SD CARD DYNAMIC FILE SERVING (/songs/* & /db/*) + CORS PREFLIGHT
+  // ==========================================================================
+  server.onNotFound([](AsyncWebServerRequest *req) {
+    if (req->method() == ASYNC_OPTIONS) {
+      req->send(204);
+      return;
+    }
+
+    if (req->method() == ASYNC_GET) {
+      String url = req->url();
+      if (url.startsWith("/songs/") || url.startsWith("/db/")) {
+        String cleanSd = sanitizeSdPath(url, false);
+        if (!cleanSd.isEmpty()) {
+          serveSdFile(req, cleanSd);
+          return;
+        }
+      }
+    }
+
+    if (req->url().startsWith("/api/")) {
+      req->send(404, "application/json", "{\"ok\":false,\"error\":\"API route not found\"}");
+      return;
+    }
+    req->send(404, "text/plain", "Not found");
+  });
+
+  server.begin();
+  webServerRunning = true;
+  Serial.println("[SERVER] Web server listening on port 80 (WS: /ws | Flash Uploader: /upload)");
+}
+
+// ============================================================================
+// 20. SETUP
+// ============================================================================
+void setup() {
+  std::set_new_handler(oomNewHandler);
+  setCpuFrequencyMhz(240);
+
+  fsMutex = xSemaphoreCreateMutex();
+  sdMutex = xSemaphoreCreateMutex();
+  streamSlotMutex = xSemaphoreCreateMutex();
+  asyncReqMutex = xSemaphoreCreateMutex();
+  mdnsMutex = xSemaphoreCreateMutex();
+
+  pinMode(UPLOAD_LED_PIN, OUTPUT);
+  pinMode(DOWNLOAD_LED_PIN, OUTPUT);
+  pinMode(BUZZER_PIN, OUTPUT);
+  pinMode(BOOT_BUTTON, INPUT_PULLUP);
+  digitalWrite(UPLOAD_LED_PIN, LOW);
+  digitalWrite(DOWNLOAD_LED_PIN, LOW);
+  digitalWrite(BUZZER_PIN, LOW);
+  setBuiltinLed(false);
+
+  snprintf(bootIdStr, sizeof(bootIdStr), "%08lX", (unsigned long)esp_random());
+
+  Serial.begin(115200);
+#if defined(ARDUINO_USB_CDC_ON_BOOT) && ARDUINO_USB_CDC_ON_BOOT
+  unsigned long serialWaitStart = millis();
+  while (!Serial && (millis() - serialWaitStart < 1500)) delay(10);
+#endif
+
+  hasPsram = psramFound() && (ESP.getPsramSize() > 0);
+
+  Serial.println("\n==========================================");
+  Serial.printf("  ESP MusicStation Starting (%s)\n", HUB_BOARD_NAME);
+  Serial.printf("  Chip: %s @ %lu MHz | Flash: %lu MB\n",
+                ESP.getChipModel(),
+                (unsigned long)ESP.getCpuFreqMHz(),
+                (unsigned long)(ESP.getFlashChipSize() / (1024UL * 1024UL)));
+  Serial.printf("  Boot ID: %s | Internal Heap: %lu B\n",
+                bootIdStr, (unsigned long)ESP.getFreeHeap());
+  if (hasPsram) {
+    Serial.printf("  PSRAM: ACTIVE (%lu KB free / %lu KB total)\n",
+                  (unsigned long)(ESP.getFreePsram() / 1024UL),
+                  (unsigned long)(ESP.getPsramSize() / 1024UL));
+  } else {
+    Serial.println("  PSRAM: Disabled (Enable OPI PSRAM in Tools!)");
+  }
+  Serial.println("==========================================");
+
+  initI2cDisplayBus();
+  oledShowBoot(hasPsram ? "PSRAM: 8MB Active" : "PSRAM: Off", 15);
+
+  beepShort(1);
+  delay(800);
+
+  // 1. Mount Flash Storage (SPIFFS / FFat) for gzipped web UI files
+  if (!initFlashStorage()) {
+    Serial.println("[ERROR] Flash storage mount failed!");
+    oledShowBoot("FLASH MOUNT FAIL!", 30);
+  } else {
+    if (hubFS->exists(CONFIG_TMP_PATH)) hubFS->remove(CONFIG_TMP_PATH);
+    Serial.printf("[OK] %s mounted (%llu / %llu KB used)\n",
+                  fsTypeName,
+                  (unsigned long long)(fsUsedBytes() / 1024ULL),
+                  (unsigned long long)(fsTotalBytes() / 1024ULL));
+    oledShowBoot((String("Flash: ") + fsTypeName + " OK").c_str(), 32);
+  }
+
+  // 2. Mount Built-in SD_MMC Card & Auto-Create /db/ and /songs/
+  if (initSdCard()) {
+    char sdBuf[22];
+    snprintf(sdBuf, sizeof(sdBuf), "SD OK: %.1fGB", sdTotalBytesCached / 1073741824.0f);
+    oledShowBoot(sdBuf, 48);
+  } else {
+    oledShowBoot("SD CARD MISSING!", 48);
+  }
+
+  // 3. Load NVS Network/Time & SD Player Settings
+  loadNetworkAndTimeFromNvs();
+  loadPlayerSettingsFromSd();
+  oledShowBoot("Config Loaded", 58);
+
+  // Hold BOOT at startup to reset Static IP to DHCP & open AP Portal
+  if (digitalRead(BOOT_BUTTON) == LOW) {
+    oledShowBoot("BOOT Held -> AP", 62);
+    beepShort(2);
+    netCfg.dhcp = true;
+    saveNetworkToNvs();
+    runWifiConfigPortal(false, true);
+  }
+
+  // Event-driven WiFi notifications
+  WiFi.onEvent([](WiFiEvent_t event, WiFiEventInfo_t info) {
+    (void)info;
+    if (event == ARDUINO_EVENT_WIFI_STA_GOT_IP) {
+      wifiGotIpFlag = true;
+      wifiDisconnectedFlag = false;
+    } else if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) {
+      wifiDisconnectedFlag = true;
+    }
+  });
+
+  // 4. Connect WiFi & Launch Web Server
+  connectToSavedWiFi();
+  setupWebServer();
+  oledShowBoot("Web Server: Port 80", 88);
+  lastWifiRetryMs = millis();
+
+  if (WiFi.status() == WL_CONNECTED) {
+    WiFi.setSleep(false);
+    startOrRefreshMdns();
+    oledShowBoot(("mDNS:" + netCfg.mdnsHost).c_str(), 94);
+    syncTime();
+    oledShowBoot("MusicStation Ready!", 100);
+    delay(900);
+    wifiGotIpFlag = false;
+  } else {
+    oledShowBoot("WiFi Pending...", 100);
+    delay(500);
+  }
+
+  oledForceRedraw = true;
+  Serial.printf("[READY] http://%s  |  http://%s.local  |  Flash Uploader: /upload\n",
+                WiFi.localIP().toString().c_str(),
+                netCfg.mdnsHost.c_str());
+}
+
+// ============================================================================
+// 21. MAIN LOOP (NON-BLOCKING & SELF-HEALING)
+// ============================================================================
+void loop() {
+  unsigned long now = millis();
+
+  // 1. WiFi IP Acquired / Restored
+  if (wifiGotIpFlag) {
+    wifiGotIpFlag = false;
+    WiFi.setSleep(false);
+    Serial.printf("[WIFI] IP Ready: %s\n", WiFi.localIP().toString().c_str());
+    oledPostAlert("WIFI CONNECTED", WiFi.SSID().c_str(), WiFi.localIP().toString().c_str(), "Server & mDNS OK", 3000, false);
+    setupWebServer();
+    startOrRefreshMdns();
+    syncTime();
+  }
+
+  // 2. Apply Updated Static IP / DHCP
+  if (pendingIpReapply && (int32_t)(now - ipReapplyAt) >= 0) {
+    pendingIpReapply = false;
+    String ssid, pass;
+    if (getSavedWifiCredentials(ssid, pass)) {
+      oledPostAlert("NETWORK UPDATE", "Applying new IP...", "Reconnecting WiFi", "", 4000, false);
+      WiFi.disconnect(false, false);
+      delay(100);
+      applyStationIpConfig();
+      WiFi.begin(ssid.c_str(), pass.c_str());
+    }
+  }
+
+  // 3. Background WiFi Auto-Reconnect
+  if (!portalPending && !restartPending && WiFi.status() != WL_CONNECTED && (now - lastWifiRetryMs >= WIFI_RETRY_INTERVAL_MS)) {
+    lastWifiRetryMs = now;
+    String ssid, pass;
+    if (getSavedWifiCredentials(ssid, pass)) {
+      Serial.println("[WIFI] Reconnecting in background...");
+      applyStationIpConfig();
+      WiFi.disconnect(false, false);
+      WiFi.begin(ssid.c_str(), pass.c_str());
+    }
+  }
+
+  // 4. mDNS & NTP Background Sync
+  if (pendingMdnsRefresh) {
+    pendingMdnsRefresh = false;
+    startOrRefreshMdns();
+  }
+  if (pendingNtpResync) {
+    pendingNtpResync = false;
+    syncTime();
+  }
+  if (syncTimestampPending) {
+    syncTimestampPending = false;
+    updateLastSyncTimestamp();
+  }
+  if (WiFi.status() == WL_CONNECTED) {
+    unsigned long syncInterval = timeSynced ? NTP_PERIODIC_SYNC_MS : NTP_RETRY_UNSYNCED_MS;
+    if (now - lastNtpSyncAttemptMs >= syncInterval) {
+      syncTime();
+    }
+  }
+
+  // 5. Periodic SD Stats Refresh (every 30s when idle)
+  if (sdReady && !sdUploadSession.active && (now - lastSdStatsRefreshMs >= 30000UL)) {
+    refreshSdStats();
+  }
+
+  // 6. Hardware Feedback, Dynamic Upload/Download LEDs, BOOT Forget, WS & OLED
+  serviceNotifyStorage();
+  serviceTrafficAndLeds();
+  serviceUploadForgetButton();
+  serviceWebSocketTelemetry();
+  serviceOledDisplay();
+
+  // 7. Launch WiFiManager AP Portal safely after HTTP response flushes
+  if (portalPending && (int32_t)(now - portalStartAt) >= 0) {
+    portalPending = false;
+    runWifiConfigPortal(portalForgetWifi, true);
+  }
+
+  // 8. Sustained Critical Low-Heap Self-Recovery
+  if (ESP.getFreeHeap() < CRITICAL_LOW_HEAP_BYTES) {
+    if (lowHeapSinceMs == 0) lowHeapSinceMs = now;
+    if (!restartPending && (now - lowHeapSinceMs >= 5000UL)) {
+      Serial.println("[MEM] Sustained critical low heap - restarting cleanly");
+      char heapBuf[22];
+      snprintf(heapBuf, sizeof(heapBuf), "Heap: %lu B", (unsigned long)ESP.getFreeHeap());
+      oledPostAlert("!! LOW MEMORY !!", heapBuf, "Critical threshold", "Auto-restarting...", 0, true);
+      restartPending = true;
+      restartAt = now + 200;
+    }
+  } else {
+    lowHeapSinceMs = 0;
+  }
+
+  // 9. Deferred Clean Reboot
+  if (restartPending && (int32_t)(now - restartAt) >= 0) {
+    restartPending = false;
+    ws.closeAll();
+    if (webServerRunning) server.end();
+    if (mdnsRunning) MDNS.end();
+    if (factoryWifiWipePending) {
+      factoryWifiWipePending = false;
+      WiFi.disconnect(true, true);
+      delay(150);
+    }
+    delay(50);
+    ESP.restart();
+  }
+
+  delay(2);
+}

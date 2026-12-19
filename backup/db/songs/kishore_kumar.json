@@ -1,1 +1,23 @@
-{}
+{
+  "210": [
+    "songs/kishore_kumar/Aaj_Tu_Gair_Sahi.mp3",
+    "Aaj Tu Gair Sahi",
+    "Kishore Kumar",
+    "kishore_kumar",
+    395
+  ],
+  "211": [
+    "songs/kishore_kumar/Are_Jane_Kaise_Kab_Kahan.mp3",
+    "Are Jane Kaise Kab Kahan",
+    "Kishore Kumar, Lata Mangeshka",
+    "kishore_kumar",
+    324
+  ],
+  "212": [
+    "songs/kishore_kumar/Maine_Tujhe_Kabhi.mp3",
+    "Maine Tujhe Kabhi",
+    "Kishore Kumar, Asha Bhosle",
+    "kishore_kumar",
+    364
+  ]
+}

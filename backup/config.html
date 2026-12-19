@@ -1569,6 +1569,53 @@
         flex: 1;
       }
 
+      /* Clickable Active mDNS Hostname Link */
+      .mdns-link {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 5px 10px;
+        border-radius: 9px;
+        border: 1px solid rgba(125, 211, 252, 0.34);
+        background: rgba(56, 189, 248, 0.14);
+        color: var(--accent-info);
+        font-size: 0.78rem;
+        font-weight: 600;
+        text-decoration: none;
+        white-space: nowrap;
+        max-width: 100%;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        transition:
+          background 0.15s,
+          border-color 0.15s,
+          transform 0.12s;
+      }
+
+      .mdns-link:hover:not(.disabled) {
+        background: rgba(56, 189, 248, 0.24);
+        border-color: rgba(125, 211, 252, 0.6);
+        color: #ffffff;
+      }
+
+      .mdns-link:active:not(.disabled) {
+        transform: scale(0.96);
+      }
+
+      .mdns-link.disabled {
+        pointer-events: none;
+        opacity: 0.5;
+        background: rgba(255, 255, 255, 0.06);
+        border-color: rgba(255, 255, 255, 0.12);
+        color: var(--text-muted);
+      }
+
+      .mdns-link svg {
+        width: 13px;
+        height: 13px;
+        flex-shrink: 0;
+      }
+
       /* === Responsive Adaptation (Tablet & Phone Friendly for WiFi Config) === */
       @media (max-width: 1200px) {
         .cfg-grid.cols-4 {
@@ -2073,7 +2120,7 @@
                         <path d="M8.53 16.11a6 6 0 0 1 6.95 0"></path>
                         <line x1="12" y1="20" x2="12.01" y2="20"></line>
                       </svg>
-                      <span class="cfg-card-title">Connection Status</span>
+                      <span class="cfg-card-title">Network Status</span>
                     </div>
                     <span id="netConnBadge" class="tag-pill ok">Connected</span>
                   </div>
@@ -2350,6 +2397,39 @@
                         Default
                       </button>
                     </div>
+                  </div>
+
+                  <div class="toggle-row" style="margin-top: auto">
+                    <div class="toggle-info">
+                      <span class="toggle-title">Active Hostname</span>
+                      <span class="toggle-sub"
+                        >Click to open MPlayer using mDNS</span
+                      >
+                    </div>
+                    <a
+                      id="mdnsActiveLink"
+                      class="mdns-link"
+                      href="http://mplayer.local"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title="Open active mDNS address"
+                    >
+                      <span id="mdnsActiveText">http://mplayer.local</span>
+                      <svg
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2.1"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                      >
+                        <path
+                          d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"
+                        ></path>
+                        <polyline points="15 3 21 3 21 9"></polyline>
+                        <line x1="10" y1="14" x2="21" y2="3"></line>
+                      </svg>
+                    </a>
                   </div>
                 </div>
 
@@ -4065,6 +4145,16 @@
         };
       });
 
+      function mergeDefined(target, source) {
+        if (!source || typeof source !== "object") return target;
+        for (const [k, v] of Object.entries(source)) {
+          if (v !== undefined && v !== null && v !== "") {
+            target[k] = v;
+          }
+        }
+        return target;
+      }
+
       // === Config Normalization & Dirty Tracking ===
       function normalizeConfig(raw) {
         const base = DEFAULT_CONFIG();
@@ -4074,7 +4164,7 @@
         out.deviceName = raw.deviceName || base.deviceName;
 
         if (raw.network && typeof raw.network === "object") {
-          Object.assign(out.network, raw.network);
+          mergeDefined(out.network, raw.network);
         }
         if (raw.mdns && !raw.network?.mdns) out.network.mdns = raw.mdns;
         if (raw.wifiMode && !raw.network?.wifiMode)
@@ -4085,9 +4175,9 @@
         }
 
         if (raw.admin && typeof raw.admin === "object") {
-          Object.assign(out.admin, raw.admin);
+          mergeDefined(out.admin, raw.admin);
           if (raw.admin.policy && typeof raw.admin.policy === "object") {
-            Object.assign(out.admin.policy, raw.admin.policy);
+            mergeDefined(out.admin.policy, raw.admin.policy);
           }
           if (Array.isArray(raw.admin.users) && raw.admin.users.length) {
             out.admin.users = clone(raw.admin.users);
@@ -4098,7 +4188,7 @@
         }
 
         if (raw.player && typeof raw.player === "object") {
-          Object.assign(out.player, raw.player);
+          mergeDefined(out.player, raw.player);
         }
         if (raw.defaultRepeat && !raw.player?.defaultRepeat)
           out.player.defaultRepeat = raw.defaultRepeat;
@@ -4193,22 +4283,29 @@
       };
 
       // === ESP32 REST API Helpers ===
-      async function apiJson(method, url, bodyObj = null) {
+      async function apiJson(method, url, bodyObj = null, timeoutMs = 3500) {
         const headers = pinHdr();
         let body = null;
         if (bodyObj !== null) {
           headers["Content-Type"] = "application/json";
           body = JSON.stringify(bodyObj);
         }
-        const res = await fetch(url, {
-          method,
-          headers,
-          body,
-          cache: "no-store",
-        });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const text = await res.text();
-        return text ? JSON.parse(text) : { ok: true };
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+        try {
+          const res = await fetch(url, {
+            method,
+            headers,
+            body,
+            cache: "no-store",
+            signal: ctrl.signal,
+          });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const text = await res.text();
+          return text ? JSON.parse(text) : { ok: true };
+        } finally {
+          clearTimeout(timer);
+        }
       }
 
       async function loadConfigFromSource() {
@@ -4281,6 +4378,7 @@
             rssi,
             signalPct: pct,
             mac: data.mac || telemetry.mac,
+            mdns: data.mdns || telemetry.mdns || "",
             wifiMode: data.wifiMode || draftConfig.network.wifiMode,
             ipMode: data.ipMode || draftConfig.network.ipMode,
             cpuTemp: Number(data.cpuTemp ?? data.temperature ?? 44.5),
@@ -4459,6 +4557,27 @@
           ? net.mdns
           : "Disabled";
 
+        // Active clickable mDNS hostname (uses saved/live active hostname)
+        const activeMdnsEnabled = Boolean(savedConfig.network.mdnsEnabled);
+        const activeHost =
+          telemetry.mdns || savedConfig.network.mdns || "mplayer.local";
+        const linkEl = $("mdnsActiveLink");
+        const linkTxt = $("mdnsActiveText");
+        if (linkEl && linkTxt) {
+          if (activeMdnsEnabled) {
+            const url = `http://${activeHost}`;
+            linkEl.href = url;
+            linkTxt.textContent = url;
+            linkEl.classList.remove("disabled");
+            linkEl.removeAttribute("aria-disabled");
+          } else {
+            linkEl.removeAttribute("href");
+            linkTxt.textContent = "Disabled";
+            linkEl.classList.add("disabled");
+            linkEl.setAttribute("aria-disabled", "true");
+          }
+        }
+
         // Network: IP Assignment
         const isStatic = net.ipMode === "static";
         $("btnIpDhcp").classList.toggle("active", !isStatic);
@@ -4473,7 +4592,7 @@
           .forEach((el) => (el.disabled = !isStatic));
         $("ipModeHint").textContent = isStatic
           ? "Static IP assigns MPlayer to a fixed local address"
-          : "DHCP automatically obtains an IP address Router";
+          : "DHCP automatically obtains an IP address from Router";
 
         // Admin: Time
         $("ntpServer").value = adm.ntpServer || "pool.ntp.org";
@@ -4941,17 +5060,37 @@
         renderConfigUI();
       };
 
+      $("mdnsHost").addEventListener("input", () => {
+        draftConfig.network.mdns = $("mdnsHost").value;
+        markDirty("network.mdns");
+      });
+
       $("mdnsHost").addEventListener("change", () => {
         draftConfig.network.mdns = normalizeMdns($("mdnsHost").value);
         markDirty("network.mdns");
         renderConfigUI();
       });
 
+      // Prevent mdnsHost blur/change from racing with the Default button click
+      $("btnMdnsDefault").addEventListener("mousedown", (e) => {
+        e.preventDefault();
+      });
+
       $("btnMdnsDefault").onclick = () => {
-        draftConfig.network.mdns = "mplayer.local";
-        markDirty("network.mdns");
+        const defaultHost = "mplayer.local";
+        $("mdnsHost").value = defaultHost;
+        draftConfig.network.mdns = defaultHost;
+        if (savedConfig.network.mdns !== defaultHost) {
+          markDirty("network.mdns");
+          log(
+            "mDNS hostname reset to mplayer.local. Click Save All to apply.",
+            "dirty",
+          );
+        } else {
+          dirtyKeys.delete("network.mdns");
+          log("mDNS hostname is set to default (mplayer.local).", "ok");
+        }
         renderConfigUI();
-        log("mDNS hostname reset to mplayer.local.", "dirty");
       };
 
       // === Storage Actions ===
@@ -5453,6 +5592,9 @@
       async function loadConfigAndTelemetry() {
         elBtnRefresh.classList.add("spinning");
         enterBusy();
+        // Immediately render defaults so fields are never blank while fetching
+        renderConfigUI();
+        tickClock();
         try {
           savedConfig = await loadConfigFromSource();
           draftConfig = clone(savedConfig);
@@ -5461,6 +5603,11 @@
           await fetchTelemetry();
           tickClock();
           log("Configuration loaded.", "ok");
+        } catch (err) {
+          savedConfig = DEFAULT_CONFIG();
+          draftConfig = clone(savedConfig);
+          renderConfigUI();
+          log(`Loaded defaults (${err.message || "offline"}).`, "err");
         } finally {
           elBtnRefresh.classList.remove("spinning");
           exitBusy();

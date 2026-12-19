@@ -1,10 +1,56 @@
 {
+  "schema": 2,
   "deviceName": "ESP32 MusicBox",
-  "mdns": "music.local",
+  "mdns": "mp3server.local",
   "wifiMode": "STA_AP_FALLBACK",
   "requirePin": false,
   "defaultRepeat": "all",
   "spectrumEnabled": true,
   "spectrumFftSize": 256,
-  "shardSizeLimit": 500
+  "network": {
+    "wifiMode": "STA_AP_FALLBACK",
+    "apSsid": "MPlayer-Setup",
+    "apPassword": "",
+    "ipMode": "dhcp",
+    "staticIp": "192.168.1.120",
+    "subnet": "255.255.255.0",
+    "gateway": "192.168.1.1",
+    "dns1": "8.8.8.8",
+    "dns2": "1.1.1.1",
+    "mdnsEnabled": true,
+    "mdns": "mp3server.local",
+    "savedNetworks": []
+  },
+  "admin": {
+    "ntpServer": "pool.ntp.org",
+    "ntpServer2": "time.google.com",
+    "timeFormat": "24h",
+    "timeZone": "Asia/Kolkata",
+    "lastSyncEpoch": 0,
+    "users": [
+      {
+        "id": "u_admin",
+        "username": "admin",
+        "role": "admin",
+        "createdAt": 1797653520
+      }
+    ],
+    "policy": {
+      "requireLogin": false,
+      "verificationMode": "password",
+      "pin": "",
+      "sessionTimeoutMin": 60,
+      "maxLoginAttempts": 5,
+      "lockoutMin": 10,
+      "allowGuestPlayback": true,
+      "allowStandardUpload": false
+    }
+  },
+  "player": {
+    "defaultRepeat": "all",
+    "defaultVolume": 70,
+    "autoResume": true,
+    "spectrumEnabled": true,
+    "spectrumFftSize": 256
+  }
 }

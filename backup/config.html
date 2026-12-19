@@ -1949,6 +1949,12 @@
           display: none;
         }
       }
+      #adminLiveClock {
+        height: 30px;
+        padding: 0 11px;
+        font-size: 0.75rem;
+        font-variant-numeric: tabular-nums;
+      }
     </style>
   </head>
   <body style="background: #070910; color: #f8fafc">
@@ -3216,39 +3222,107 @@
                         >Time Zone</label
                       >
                       <select id="timeZone" class="glass-select">
-                        <option value="Asia/Kolkata">
-                          Asia/Kolkata — IST (UTC+05:30)
+                        <option value="Etc/GMT+12">
+                          (UTC-12:00) Pacific — International Date Line West
                         </option>
-                        <option value="UTC">UTC (UTC+00:00)</option>
-                        <option value="Europe/London">
-                          Europe/London — GMT/BST
+                        <option value="Pacific/Pago_Pago">
+                          (UTC-11:00) Oceania — Pago Pago, Midway
                         </option>
-                        <option value="Europe/Berlin">
-                          Europe/Berlin — CET/CEST
+                        <option value="Pacific/Honolulu">
+                          (UTC-10:00) Oceania — Honolulu, Hawaii
                         </option>
-                        <option value="Asia/Dubai">
-                          Asia/Dubai — GST (UTC+04:00)
-                        </option>
-                        <option value="Asia/Dhaka">
-                          Asia/Dhaka — BST (UTC+06:00)
-                        </option>
-                        <option value="Asia/Singapore">
-                          Asia/Singapore — SGT (UTC+08:00)
-                        </option>
-                        <option value="Asia/Tokyo">
-                          Asia/Tokyo — JST (UTC+09:00)
-                        </option>
-                        <option value="Australia/Sydney">
-                          Australia/Sydney — AEST/AEDT
-                        </option>
-                        <option value="America/New_York">
-                          America/New_York — EST/EDT
-                        </option>
-                        <option value="America/Chicago">
-                          America/Chicago — CST/CDT
+                        <option value="America/Anchorage">
+                          (UTC-09:00) North America — Anchorage, Alaska
                         </option>
                         <option value="America/Los_Angeles">
-                          America/Los_Angeles — PST/PDT
+                          (UTC-08:00) North America — Los Angeles, Vancouver
+                        </option>
+                        <option value="America/Denver">
+                          (UTC-07:00) North America — Denver, Phoenix
+                        </option>
+                        <option value="America/Chicago">
+                          (UTC-06:00) North America — Chicago, Mexico City
+                        </option>
+                        <option value="America/New_York">
+                          (UTC-05:00) North America — New York, Toronto, Lima
+                        </option>
+                        <option value="America/Santiago">
+                          (UTC-04:00) South America — Santiago, Caracas, Halifax
+                        </option>
+                        <option value="America/St_Johns">
+                          (UTC-03:30) North America — Newfoundland
+                        </option>
+                        <option value="America/Sao_Paulo">
+                          (UTC-03:00) South America — São Paulo, Buenos Aires
+                        </option>
+                        <option value="Atlantic/South_Georgia">
+                          (UTC-02:00) Atlantic — South Georgia
+                        </option>
+                        <option value="Atlantic/Azores">
+                          (UTC-01:00) Atlantic — Azores, Cape Verde
+                        </option>
+                        <option value="UTC">
+                          (UTC+00:00) UTC — Coordinated Universal Time
+                        </option>
+                        <option value="Europe/London">
+                          (UTC+00:00) Europe — London, Dublin, Lisbon
+                        </option>
+                        <option value="Europe/Berlin">
+                          (UTC+01:00) Europe &amp; Africa — Berlin, Paris, Lagos
+                        </option>
+                        <option value="Africa/Cairo">
+                          (UTC+02:00) Africa &amp; Europe — Cairo, Johannesburg,
+                          Athens
+                        </option>
+                        <option value="Europe/Moscow">
+                          (UTC+03:00) Europe &amp; Asia — Moscow, Riyadh,
+                          Nairobi
+                        </option>
+                        <option value="Asia/Tehran">
+                          (UTC+03:30) Asia — Tehran
+                        </option>
+                        <option value="Asia/Dubai">
+                          (UTC+04:00) Asia — Dubai, Abu Dhabi, Baku
+                        </option>
+                        <option value="Asia/Kabul">
+                          (UTC+04:30) Asia — Kabul
+                        </option>
+                        <option value="Asia/Karachi">
+                          (UTC+05:00) Asia — Karachi, Tashkent
+                        </option>
+                        <option value="Asia/Kolkata">
+                          (UTC+05:30) Asia — Kolkata, Mumbai, New Delhi (IST)
+                        </option>
+                        <option value="Asia/Kathmandu">
+                          (UTC+05:45) Asia — Kathmandu
+                        </option>
+                        <option value="Asia/Dhaka">
+                          (UTC+06:00) Asia — Dhaka, Almaty
+                        </option>
+                        <option value="Asia/Yangon">
+                          (UTC+06:30) Asia — Yangon
+                        </option>
+                        <option value="Asia/Bangkok">
+                          (UTC+07:00) Asia — Bangkok, Jakarta, Hanoi
+                        </option>
+                        <option value="Asia/Singapore">
+                          (UTC+08:00) Asia &amp; Australia — Singapore, Beijing,
+                          Perth
+                        </option>
+                        <option value="Asia/Tokyo">
+                          (UTC+09:00) Asia — Tokyo, Seoul
+                        </option>
+                        <option value="Australia/Adelaide">
+                          (UTC+09:30) Australia — Adelaide, Darwin
+                        </option>
+                        <option value="Australia/Sydney">
+                          (UTC+10:00) Australia — Sydney, Melbourne, Brisbane
+                        </option>
+                        <option value="Pacific/Noumea">
+                          (UTC+11:00) Oceania — Nouméa, Solomon Islands
+                        </option>
+                        <option value="Pacific/Auckland">
+                          (UTC+12:00) Oceania — Auckland, Fiji
                         </option>
                       </select>
                     </div>
@@ -3378,7 +3452,7 @@
                 <!-- User Verification & Login Policy -->
                 <div
                   class="cfg-card"
-                  data-search="administrator user verification login policy pin session timeout lockout guest authentication security"
+                  data-search="administrator user verification login policy player config session timeout lockout authentication security"
                 >
                   <div class="cfg-card-head">
                     <div class="cfg-card-title-wrap">
@@ -3409,70 +3483,62 @@
 
                   <div class="toggle-row">
                     <div class="toggle-info">
-                      <span class="toggle-title"
-                        >Require Login / Verification</span
+                      <span class="toggle-title">Require Login for Player</span>
+                      <span class="toggle-sub"
+                        >Require users to sign in to access Music Player</span
                       >
+                    </div>
+                    <label class="switch">
+                      <input id="polRequireLoginPlayer" type="checkbox" />
+                      <span class="switch-track"></span>
+                    </label>
+                  </div>
+
+                  <div class="toggle-row">
+                    <div class="toggle-info">
+                      <span class="toggle-title">Require Login for Config</span>
                       <span class="toggle-sub"
                         >Protect configuration, SD manager &amp; uploads</span
                       >
                     </div>
                     <label class="switch">
-                      <input id="polRequireLogin" type="checkbox" />
+                      <input id="polRequireLoginConfig" type="checkbox" />
                       <span class="switch-track"></span>
                     </label>
                   </div>
 
                   <div class="field-grid">
                     <div class="field">
-                      <label class="field-label" for="polVerifyMode"
-                        >Verification Method</label
+                      <label class="field-label" for="polUserVerificationPlayer"
+                        >User Verification (Player)</label
                       >
-                      <select id="polVerifyMode" class="glass-select">
-                        <option value="password">
-                          Username &amp; Password
-                        </option>
-                        <option value="pin">Quick PIN (X-Pin Header)</option>
-                        <option value="both">User Login + PIN Fallback</option>
+                      <select
+                        id="polUserVerificationPlayer"
+                        class="glass-select"
+                      >
+                        <option value="admin">Admin</option>
+                        <option value="standard">Standard</option>
                       </select>
                     </div>
+
                     <div class="field">
-                      <label class="field-label" for="polPin"
-                        >Admin PIN (4–8 digits)</label
+                      <label class="field-label" for="polUserVerificationConfig"
+                        >User Verification (Config)</label
                       >
-                      <div class="pass-wrap">
-                        <input
-                          id="polPin"
-                          class="glass-input"
-                          type="password"
-                          inputmode="numeric"
-                          placeholder="Optional PIN"
-                          autocomplete="new-password"
-                        />
-                        <button
-                          type="button"
-                          class="pass-eye"
-                          data-toggle-pass="polPin"
-                          aria-label="Toggle PIN visibility"
-                        >
-                          <svg
-                            viewBox="0 0 24 24"
-                            fill="none"
-                            stroke="currentColor"
-                            stroke-width="2"
-                          >
-                            <path
-                              d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"
-                            ></path>
-                            <circle cx="12" cy="12" r="3"></circle>
-                          </svg>
-                        </button>
-                      </div>
+                      <select
+                        id="polUserVerificationConfig"
+                        class="glass-select"
+                      >
+                        <option value="admin">Admin</option>
+                        <option value="standard">Standard</option>
+                      </select>
                     </div>
+
                     <div class="field">
-                      <label class="field-label" for="polTimeout"
-                        >Session Timeout</label
+                      <label class="field-label" for="polTimeoutPlayer"
+                        >Session Timeout (Player)</label
                       >
-                      <select id="polTimeout" class="glass-select">
+                      <select id="polTimeoutPlayer" class="glass-select">
                         <option value="15">15 Minutes</option>
                         <option value="30">30 Minutes</option>
                         <option value="60">1 Hour</option>
@@ -3481,6 +3547,21 @@
                         <option value="0">Never Expire</option>
                       </select>
                     </div>
+
+                    <div class="field">
+                      <label class="field-label" for="polTimeoutConfig"
+                        >Session Timeout (Config)</label
+                      >
+                      <select id="polTimeoutConfig" class="glass-select">
+                        <option value="15">15 Minutes</option>
+                        <option value="30">30 Minutes</option>
+                        <option value="60">1 Hour</option>
+                        <option value="240">4 Hours</option>
+                        <option value="1440">24 Hours</option>
+                        <option value="0">Never Expire</option>
+                      </select>
+                    </div>
+
                     <div class="field">
                       <label class="field-label" for="polMaxAttempts"
                         >Max Failed Attempts</label
@@ -3492,7 +3573,8 @@
                         <option value="0">Unlimited</option>
                       </select>
                     </div>
-                    <div class="field span-2">
+
+                    <div class="field">
                       <label class="field-label" for="polLockoutMin"
                         >Lockout Duration (Minutes)</label
                       >
@@ -3505,34 +3587,6 @@
                         value="10"
                       />
                     </div>
-                  </div>
-
-                  <div class="toggle-row">
-                    <div class="toggle-info">
-                      <span class="toggle-title">Allow Guest Playback</span>
-                      <span class="toggle-sub"
-                        >Let visitors play songs without signing in</span
-                      >
-                    </div>
-                    <label class="switch">
-                      <input id="polGuestPlay" type="checkbox" checked />
-                      <span class="switch-track"></span>
-                    </label>
-                  </div>
-
-                  <div class="toggle-row">
-                    <div class="toggle-info">
-                      <span class="toggle-title"
-                        >Allow Standard Users to Upload</span
-                      >
-                      <span class="toggle-sub"
-                        >Grant upload permission on songUpload.html</span
-                      >
-                    </div>
-                    <label class="switch">
-                      <input id="polStdUpload" type="checkbox" />
-                      <span class="switch-track"></span>
-                    </label>
                   </div>
                 </div>
               </div>
@@ -4289,14 +4343,14 @@
             },
           ],
           policy: {
-            requireLogin: false,
-            verificationMode: "password",
-            pin: "",
-            sessionTimeoutMin: 60,
+            requireLoginPlayer: false,
+            requireLoginConfig: false,
+            playerSessionTimeoutMin: 60,
+            configSessionTimeoutMin: 60,
+            userVerificationPlayer: "standard",
+            userVerificationConfig: "admin",
             maxLoginAttempts: 5,
             lockoutMin: 10,
-            allowGuestPlayback: true,
-            allowStandardUpload: false,
           },
         },
         player: {
@@ -4685,7 +4739,7 @@
           }
         }
         if (typeof raw.requirePin === "boolean" && !raw.admin?.policy) {
-          out.admin.policy.requireLogin = raw.requirePin;
+          out.admin.policy.requireLoginConfig = raw.requirePin;
         }
 
         if (raw.player && typeof raw.player === "object") {
@@ -4711,7 +4765,10 @@
         cfg.mdns = normalizeMdns(cfg.network.mdns);
         cfg.network.mdns = cfg.mdns;
         cfg.wifiMode = cfg.network.wifiMode;
-        cfg.requirePin = Boolean(cfg.admin.policy.requireLogin);
+        cfg.requirePin = Boolean(
+          cfg.admin.policy.requireLoginPlayer ||
+          cfg.admin.policy.requireLoginConfig,
+        );
         cfg.defaultRepeat = cfg.player.defaultRepeat;
         cfg.spectrumEnabled = Boolean(cfg.player.spectrumEnabled);
         cfg.spectrumFftSize = Number(cfg.player.spectrumFftSize) || 256;
@@ -5108,18 +5165,21 @@
         renderUsersTable();
 
         // Admin: Policy
-        $("polRequireLogin").checked = Boolean(pol.requireLogin);
-        $("polVerifyMode").value = pol.verificationMode || "password";
-        $("polPin").value = pol.pin || "";
-        $("polTimeout").value = String(pol.sessionTimeoutMin ?? 60);
+        const isProtected = Boolean(
+          pol.requireLoginPlayer || pol.requireLoginConfig,
+        );
+        $("polRequireLoginPlayer").checked = Boolean(pol.requireLoginPlayer);
+        $("polRequireLoginConfig").checked = Boolean(pol.requireLoginConfig);
+        $("polTimeoutPlayer").value = String(pol.playerSessionTimeoutMin ?? 60);
+        $("polTimeoutConfig").value = String(pol.configSessionTimeoutMin ?? 60);
+        $("polUserVerificationPlayer").value =
+          pol.userVerificationPlayer || "standard";
+        $("polUserVerificationConfig").value =
+          pol.userVerificationConfig || "admin";
         $("polMaxAttempts").value = String(pol.maxLoginAttempts ?? 5);
         $("polLockoutMin").value = String(pol.lockoutMin ?? 10);
-        $("polGuestPlay").checked = Boolean(pol.allowGuestPlayback);
-        $("polStdUpload").checked = Boolean(pol.allowStandardUpload);
-        $("policyStatePill").textContent = pol.requireLogin
-          ? "Protected"
-          : "Open";
-        $("policyStatePill").className = pol.requireLogin
+        $("policyStatePill").textContent = isProtected ? "Protected" : "Open";
+        $("policyStatePill").className = isProtected
           ? "tag-pill ok"
           : "tag-pill warn";
 
@@ -5804,24 +5864,43 @@
       });
 
       // Verification & Login Policy Bindings
-      $("polRequireLogin").onchange = () => {
-        draftConfig.admin.policy.requireLogin = $("polRequireLogin").checked;
-        markDirty("admin.policy.requireLogin");
+      $("polRequireLoginPlayer").onchange = () => {
+        draftConfig.admin.policy.requireLoginPlayer = $(
+          "polRequireLoginPlayer",
+        ).checked;
+        markDirty("admin.policy.requireLoginPlayer");
         renderConfigUI();
       };
-      $("polVerifyMode").onchange = () => {
-        draftConfig.admin.policy.verificationMode = $("polVerifyMode").value;
-        markDirty("admin.policy.verificationMode");
+      $("polRequireLoginConfig").onchange = () => {
+        draftConfig.admin.policy.requireLoginConfig = $(
+          "polRequireLoginConfig",
+        ).checked;
+        markDirty("admin.policy.requireLoginConfig");
+        renderConfigUI();
       };
-      $("polPin").oninput = () => {
-        draftConfig.admin.policy.pin = $("polPin").value.trim();
-        markDirty("admin.policy.pin");
-      };
-      $("polTimeout").onchange = () => {
-        draftConfig.admin.policy.sessionTimeoutMin = Number(
-          $("polTimeout").value,
+      $("polTimeoutPlayer").onchange = () => {
+        draftConfig.admin.policy.playerSessionTimeoutMin = Number(
+          $("polTimeoutPlayer").value,
         );
-        markDirty("admin.policy.sessionTimeoutMin");
+        markDirty("admin.policy.playerSessionTimeoutMin");
+      };
+      $("polTimeoutConfig").onchange = () => {
+        draftConfig.admin.policy.configSessionTimeoutMin = Number(
+          $("polTimeoutConfig").value,
+        );
+        markDirty("admin.policy.configSessionTimeoutMin");
+      };
+      $("polUserVerificationPlayer").onchange = () => {
+        draftConfig.admin.policy.userVerificationPlayer = $(
+          "polUserVerificationPlayer",
+        ).value;
+        markDirty("admin.policy.userVerificationPlayer");
+      };
+      $("polUserVerificationConfig").onchange = () => {
+        draftConfig.admin.policy.userVerificationConfig = $(
+          "polUserVerificationConfig",
+        ).value;
+        markDirty("admin.policy.userVerificationConfig");
       };
       $("polMaxAttempts").onchange = () => {
         draftConfig.admin.policy.maxLoginAttempts = Number(
@@ -5835,15 +5914,6 @@
           Number($("polLockoutMin").value) || 10,
         );
         markDirty("admin.policy.lockoutMin");
-      };
-      $("polGuestPlay").onchange = () => {
-        draftConfig.admin.policy.allowGuestPlayback = $("polGuestPlay").checked;
-        markDirty("admin.policy.allowGuestPlayback");
-      };
-      $("polStdUpload").onchange = () => {
-        draftConfig.admin.policy.allowStandardUpload =
-          $("polStdUpload").checked;
-        markDirty("admin.policy.allowStandardUpload");
       };
 
       // === Others Bindings ===
@@ -6103,9 +6173,6 @@
         log("Saving configuration...");
         try {
           const ok = await saveConfigToTarget(draftConfig);
-          if (draftConfig.admin.policy.pin) {
-            safeStorageSet("esp_pin", draftConfig.admin.policy.pin);
-          }
           if (ok) {
             savedConfig = clone(syncFlatMirrors(draftConfig));
             dirtyKeys.clear();

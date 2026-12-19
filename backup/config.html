@@ -1616,6 +1616,273 @@
         flex-shrink: 0;
       }
 
+      /* === Enhanced Storage Pane === */
+      .mem-card {
+        padding: 14px;
+        border-radius: 15px;
+        background: linear-gradient(
+          145deg,
+          rgba(255, 255, 255, 0.065),
+          rgba(255, 255, 255, 0.025)
+        );
+        border: 1px solid rgba(255, 255, 255, 0.09);
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        transition:
+          border-color 0.18s ease,
+          background 0.18s ease;
+      }
+
+      .mem-card:hover {
+        border-color: rgba(255, 255, 255, 0.18);
+        background: linear-gradient(
+          145deg,
+          rgba(255, 255, 255, 0.09),
+          rgba(255, 255, 255, 0.035)
+        );
+      }
+
+      .mem-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+      }
+
+      .mem-title-wrap {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        min-width: 0;
+      }
+
+      .mem-icon {
+        width: 32px;
+        height: 32px;
+        border-radius: 10px;
+        display: grid;
+        place-items: center;
+        flex-shrink: 0;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+      }
+
+      .mem-icon svg {
+        width: 16px;
+        height: 16px;
+      }
+
+      .mem-icon.ram {
+        background: rgba(56, 189, 248, 0.16);
+        border-color: rgba(125, 211, 252, 0.34);
+        color: #7dd3fc;
+      }
+
+      .mem-icon.psram {
+        background: rgba(167, 139, 250, 0.16);
+        border-color: rgba(196, 181, 253, 0.34);
+        color: #c4b5fd;
+      }
+
+      .mem-icon.spiffs {
+        background: rgba(251, 191, 36, 0.15);
+        border-color: rgba(253, 230, 138, 0.34);
+        color: #fde68a;
+      }
+
+      .mem-name {
+        font-size: 0.85rem;
+        font-weight: 700;
+        color: var(--text-primary);
+        line-height: 1.15;
+      }
+
+      .mem-sublabel {
+        font-size: 0.69rem;
+        color: var(--text-muted);
+      }
+
+      .mem-card .metric-big {
+        font-size: 1.16rem;
+      }
+
+      /* SD Card Hero Layout & Pie Chart */
+      .sd-layout {
+        display: grid;
+        grid-template-columns: 225px minmax(0, 1fr);
+        gap: 18px;
+        align-items: center;
+      }
+
+      .sd-chart-col {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 12px;
+        padding: 14px 12px;
+        border-radius: 16px;
+        background: rgba(6, 9, 18, 0.38);
+        border: 1px solid rgba(255, 255, 255, 0.08);
+      }
+
+      .sd-pie-wrap {
+        position: relative;
+        width: 168px;
+        height: 168px;
+        display: grid;
+        place-items: center;
+      }
+
+      .sd-pie-svg {
+        width: 100%;
+        height: 100%;
+        transform: rotate(-90deg);
+        overflow: visible;
+      }
+
+      .sd-pie-track {
+        fill: none;
+        stroke: rgba(255, 255, 255, 0.1);
+        stroke-width: 20;
+      }
+
+      .sd-pie-arc {
+        fill: none;
+        stroke-width: 20;
+        stroke-linecap: round;
+        stroke-dasharray: 402.12;
+        stroke-dashoffset: 402.12;
+        transition:
+          stroke-dashoffset 0.55s cubic-bezier(0.22, 1, 0.36, 1),
+          opacity 0.25s ease;
+        filter: drop-shadow(0 0 8px rgba(56, 189, 248, 0.35));
+      }
+
+      .sd-pie-center {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        text-align: center;
+        pointer-events: none;
+      }
+
+      .sd-pie-pct {
+        font-size: 1.65rem;
+        font-weight: 800;
+        line-height: 1.05;
+        font-variant-numeric: tabular-nums;
+        letter-spacing: -0.02em;
+      }
+
+      .sd-pie-sub {
+        font-size: 0.7rem;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.09em;
+        color: var(--text-muted);
+        margin-top: 2px;
+      }
+
+      .sd-legend {
+        width: 100%;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+
+      .sd-legend-item {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        font-size: 0.74rem;
+        color: var(--text-secondary);
+        font-variant-numeric: tabular-nums;
+      }
+
+      .sd-legend-left {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        color: var(--text-muted);
+      }
+
+      .sd-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        flex-shrink: 0;
+      }
+
+      .sd-dot.used-ok {
+        background: #34d399;
+        box-shadow: 0 0 8px rgba(52, 211, 153, 0.65);
+      }
+
+      .sd-dot.used-warn {
+        background: #fbbf24;
+        box-shadow: 0 0 8px rgba(251, 191, 36, 0.65);
+      }
+
+      .sd-dot.used-danger {
+        background: #f87171;
+        box-shadow: 0 0 8px rgba(248, 113, 113, 0.7);
+      }
+
+      .sd-dot.free {
+        background: rgba(255, 255, 255, 0.24);
+      }
+
+      .sd-info-col {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        min-width: 0;
+      }
+
+      .sd-stats-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px;
+      }
+
+      .sd-stat-tile {
+        padding: 11px 13px;
+        border-radius: 13px;
+        background: rgba(255, 255, 255, 0.045);
+        border: 1px solid rgba(255, 255, 255, 0.085);
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        min-width: 0;
+      }
+
+      .sd-stat-tile .metric-big {
+        font-size: 1.08rem;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .sd-actions-row {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: 2px;
+      }
+
+      .sd-actions-row .glass-btn {
+        height: 35px;
+      }
+
+      .sd-actions-row .spacer {
+        flex: 1;
+      }
+
       /* === Responsive Adaptation (Tablet & Phone Friendly for WiFi Config) === */
       @media (max-width: 1200px) {
         .cfg-grid.cols-4 {
@@ -1673,6 +1940,12 @@
           display: none;
         }
         .panel-subtitle {
+          display: none;
+        }
+        .sd-layout {
+          grid-template-columns: 1fr;
+        }
+        .sd-actions-row .spacer {
           display: none;
         }
       }
@@ -2547,95 +2820,323 @@
 
             <!-- ==================== PANE 2: STORAGE ==================== -->
             <div id="paneStorage" class="pane" data-pane-name="storage">
-              <div class="cfg-grid">
-                <!-- RAM Usage -->
-                <div
-                  class="cfg-card"
-                  data-search="storage ram usage heap memory internal free"
-                >
-                  <div class="cfg-card-head">
-                    <span class="cfg-card-title">RAM</span>
-                    <span id="stRamPctBadge" class="tag-pill info">--%</span>
+              <!-- SECTION 1: ESP32 Onboard Memory & Flash -->
+              <div
+                class="cfg-card"
+                data-search="storage esp32 onboard internal ram psram spiffs heap flash memory"
+              >
+                <div class="cfg-card-head">
+                  <div class="cfg-card-title-wrap">
+                    <svg
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    >
+                      <rect x="4" y="4" width="16" height="16" rx="2"></rect>
+                      <rect x="9" y="9" width="6" height="6"></rect>
+                      <line x1="9" y1="1" x2="9" y2="4"></line>
+                      <line x1="15" y1="1" x2="15" y2="4"></line>
+                      <line x1="9" y1="20" x2="9" y2="23"></line>
+                      <line x1="15" y1="20" x2="15" y2="23"></line>
+                      <line x1="20" y1="9" x2="23" y2="9"></line>
+                      <line x1="20" y1="14" x2="23" y2="14"></line>
+                      <line x1="1" y1="9" x2="4" y2="9"></line>
+                      <line x1="1" y1="14" x2="4" y2="14"></line>
+                    </svg>
+                    <span class="cfg-card-title">ESP32</span>
                   </div>
-                  <div class="metric-big" id="stRamBig">-- / --</div>
-                  <div class="meter-track">
-                    <div id="stRamBar" class="meter-fill"></div>
-                  </div>
-                  <div class="metric-sub">
-                    <span id="stRamFree">Free: --</span>
-                    <span id="stRamMin">Min Free Heap: --</span>
-                  </div>
-                </div>
-
-                <!-- PSRAM Usage -->
-                <div
-                  class="cfg-card"
-                  data-search="storage psram usage external spi memory"
-                >
-                  <div class="cfg-card-head">
-                    <span class="cfg-card-title">PSRAM</span>
-                    <span id="stPsramPctBadge" class="tag-pill info">--%</span>
-                  </div>
-                  <div class="metric-big" id="stPsramBig">-- / --</div>
-                  <div class="meter-track">
-                    <div id="stPsramBar" class="meter-fill"></div>
-                  </div>
-                  <div class="metric-sub">
-                    <span id="stPsramFree">Free: --</span>
-                    <span id="stPsramState">Status: --</span>
-                  </div>
-                </div>
-
-                <!-- SPIFFS Usage -->
-                <div
-                  class="cfg-card"
-                  data-search="storage spiffs usage flash filesystem web ui"
-                >
-                  <div class="cfg-card-head">
-                    <span class="cfg-card-title">SPIFFS</span>
-                    <span id="stSpiffsPctBadge" class="tag-pill info">--%</span>
-                  </div>
-                  <div class="metric-big" id="stSpiffsBig">-- / --</div>
-                  <div class="meter-track">
-                    <div id="stSpiffsBar" class="meter-fill"></div>
-                  </div>
-                  <div class="metric-sub">
-                    <span id="stSpiffsFree">Free: --</span>
-                    <span>System &amp; UI Assets</span>
-                  </div>
-                </div>
-
-                <!-- SD Card Usage + Format -->
-                <div
-                  class="cfg-card"
-                  data-search="storage sd card format fat32 music songs library"
-                >
-                  <div class="cfg-card-head">
-                    <span class="cfg-card-title">SD Card</span>
-                    <span id="stSdStateBadge" class="tag-pill ok">Mounted</span>
-                  </div>
-                  <div class="metric-big" id="stSdBig">-- / --</div>
-                  <div class="meter-track">
-                    <div id="stSdBar" class="meter-fill"></div>
-                  </div>
-                  <div class="metric-sub">
-                    <span id="stSdFree">Free: --</span>
-                    <span id="stSdType">Type: --</span>
-                  </div>
-                  <div
-                    class="field-row"
-                    style="justify-content: space-between; margin-top: 4px"
+                  <span id="stEspChipBadge" class="tag-pill neutral"
+                    >ESP32-S3 • 16 MB</span
                   >
-                    <a href="sdCard.html" class="glass-btn sm"
-                      >Manage SD Files</a
+                </div>
+
+                <div class="cfg-grid cols-3">
+                  <!-- Internal RAM -->
+                  <div class="mem-card">
+                    <div class="mem-head">
+                      <div class="mem-title-wrap">
+                        <div class="mem-icon ram" aria-hidden="true">
+                          <svg
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="2"
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                          >
+                            <rect
+                              x="3"
+                              y="7"
+                              width="18"
+                              height="10"
+                              rx="2"
+                            ></rect>
+                            <line x1="7" y1="7" x2="7" y2="4"></line>
+                            <line x1="12" y1="7" x2="12" y2="4"></line>
+                            <line x1="17" y1="7" x2="17" y2="4"></line>
+                            <line x1="7" y1="20" x2="7" y2="17"></line>
+                            <line x1="12" y1="20" x2="12" y2="17"></line>
+                            <line x1="17" y1="20" x2="17" y2="17"></line>
+                          </svg>
+                        </div>
+                        <div>
+                          <div class="mem-name">RAM</div>
+                          <div class="mem-sublabel">Internal Heap</div>
+                        </div>
+                      </div>
+                      <span id="stRamPctBadge" class="tag-pill info">--%</span>
+                    </div>
+
+                    <div class="metric-big" id="stRamBig">-- / --</div>
+                    <div class="meter-track">
+                      <div id="stRamBar" class="meter-fill"></div>
+                    </div>
+                    <div class="metric-sub">
+                      <span id="stRamFree">Free: --</span>
+                      <span id="stRamMin">Min: --</span>
+                    </div>
+                  </div>
+
+                  <!-- PSRAM -->
+                  <div class="mem-card">
+                    <div class="mem-head">
+                      <div class="mem-title-wrap">
+                        <div class="mem-icon psram" aria-hidden="true">
+                          <svg
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="2"
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                          >
+                            <polygon
+                              points="12 2 2 7 12 12 22 7 12 2"
+                            ></polygon>
+                            <polyline points="2 17 12 22 22 17"></polyline>
+                            <polyline points="2 12 12 17 22 12"></polyline>
+                          </svg>
+                        </div>
+                        <div>
+                          <div class="mem-name">PSRAM</div>
+                          <div class="mem-sublabel">External SPI RAM</div>
+                        </div>
+                      </div>
+                      <span id="stPsramPctBadge" class="tag-pill info"
+                        >--%</span
+                      >
+                    </div>
+
+                    <div class="metric-big" id="stPsramBig">-- / --</div>
+                    <div class="meter-track">
+                      <div id="stPsramBar" class="meter-fill"></div>
+                    </div>
+                    <div class="metric-sub">
+                      <span id="stPsramFree">Free: --</span>
+                      <span id="stPsramState">Status: --</span>
+                    </div>
+                  </div>
+
+                  <!-- SPIFFS -->
+                  <div class="mem-card">
+                    <div class="mem-head">
+                      <div class="mem-title-wrap">
+                        <div class="mem-icon spiffs" aria-hidden="true">
+                          <svg
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="2"
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                          >
+                            <ellipse cx="12" cy="5" rx="9" ry="3"></ellipse>
+                            <path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"></path>
+                            <path
+                              d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"
+                            ></path>
+                          </svg>
+                        </div>
+                        <div>
+                          <div class="mem-name">SPIFFS</div>
+                          <div class="mem-sublabel">System &amp; Web UI</div>
+                        </div>
+                      </div>
+                      <span id="stSpiffsPctBadge" class="tag-pill info"
+                        >--%</span
+                      >
+                    </div>
+
+                    <div class="metric-big" id="stSpiffsBig">-- / --</div>
+                    <div class="meter-track">
+                      <div id="stSpiffsBar" class="meter-fill"></div>
+                    </div>
+                    <div class="metric-sub">
+                      <span id="stSpiffsFree">Free: --</span>
+                      <span>Flash FS</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- SECTION 2: SD Card Storage + Pie Chart -->
+              <div
+                class="cfg-card"
+                data-search="storage sd card pie chart format fat32 music songs library capacity"
+              >
+                <div class="cfg-card-head">
+                  <div class="cfg-card-title-wrap">
+                    <svg
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
                     >
-                    <button
-                      id="btnFormatSd"
-                      class="glass-btn danger sm"
-                      type="button"
-                    >
-                      Format SD Card
-                    </button>
+                      <path
+                        d="M6 2h9l5 5v13a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z"
+                      ></path>
+                      <line x1="9" y1="6" x2="9" y2="10"></line>
+                      <line x1="12" y1="6" x2="12" y2="10"></line>
+                      <line x1="15" y1="6" x2="15" y2="10"></line>
+                    </svg>
+                    <span class="cfg-card-title">SD CARD</span>
+                  </div>
+                  <span id="stSdStateBadge" class="tag-pill ok">Mounted</span>
+                </div>
+
+                <div class="sd-layout">
+                  <!-- Left: Pie / Donut Chart -->
+                  <div class="sd-chart-col">
+                    <div class="sd-pie-wrap">
+                      <svg
+                        class="sd-pie-svg"
+                        viewBox="0 0 180 180"
+                        role="img"
+                        aria-label="SD Card storage usage pie chart"
+                      >
+                        <defs>
+                          <linearGradient
+                            id="sdGradOk"
+                            x1="0%"
+                            y1="0%"
+                            x2="100%"
+                            y2="100%"
+                          >
+                            <stop offset="0%" stop-color="#4ade80"></stop>
+                            <stop offset="100%" stop-color="#22d3ee"></stop>
+                          </linearGradient>
+                          <linearGradient
+                            id="sdGradWarn"
+                            x1="0%"
+                            y1="0%"
+                            x2="100%"
+                            y2="100%"
+                          >
+                            <stop offset="0%" stop-color="#fbbf24"></stop>
+                            <stop offset="100%" stop-color="#fb923c"></stop>
+                          </linearGradient>
+                          <linearGradient
+                            id="sdGradDanger"
+                            x1="0%"
+                            y1="0%"
+                            x2="100%"
+                            y2="100%"
+                          >
+                            <stop offset="0%" stop-color="#f87171"></stop>
+                            <stop offset="100%" stop-color="#ef4444"></stop>
+                          </linearGradient>
+                        </defs>
+                        <circle
+                          class="sd-pie-track"
+                          cx="90"
+                          cy="90"
+                          r="64"
+                        ></circle>
+                        <circle
+                          id="sdPieArc"
+                          class="sd-pie-arc"
+                          cx="90"
+                          cy="90"
+                          r="64"
+                          stroke="url(#sdGradOk)"
+                        ></circle>
+                      </svg>
+                      <div class="sd-pie-center">
+                        <span id="sdPiePct" class="sd-pie-pct">--%</span>
+                        <span id="sdPieSub" class="sd-pie-sub">Used</span>
+                      </div>
+                    </div>
+
+                    <div class="sd-legend">
+                      <div class="sd-legend-item">
+                        <span class="sd-legend-left">
+                          <i id="sdLegendDotUsed" class="sd-dot used-ok"></i>
+                          <span>Used</span>
+                        </span>
+                        <strong id="sdLegendUsed">--</strong>
+                      </div>
+                      <div class="sd-legend-item">
+                        <span class="sd-legend-left">
+                          <i class="sd-dot free"></i>
+                          <span>Free</span>
+                        </span>
+                        <strong id="sdLegendFree">--</strong>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- Right: Stats, Usage Meter & Actions -->
+                  <div class="sd-info-col">
+                    <div class="sd-stats-grid">
+                      <div class="sd-stat-tile">
+                        <span class="metric-label">Total Capacity</span>
+                        <span id="stSdTotal" class="metric-big">--</span>
+                      </div>
+                      <div class="sd-stat-tile">
+                        <span class="metric-label">Used Space</span>
+                        <span id="stSdUsed" class="metric-big">--</span>
+                      </div>
+                      <div class="sd-stat-tile">
+                        <span class="metric-label">Available Space</span>
+                        <span id="stSdFree" class="metric-big">--</span>
+                      </div>
+                      <div class="sd-stat-tile">
+                        <span class="metric-label">Card / Filesystem</span>
+                        <span id="stSdType" class="metric-big">--</span>
+                      </div>
+                    </div>
+
+                    <div class="field" style="gap: 6px">
+                      <div class="metric-sub">
+                        <span>Storage Utilization</span>
+                        <span id="stSdBarLabel">--% used</span>
+                      </div>
+                      <div class="meter-track" style="height: 8px">
+                        <div id="stSdBar" class="meter-fill ok"></div>
+                      </div>
+                    </div>
+
+                    <div class="sd-actions-row">
+                      <a href="sdCard.html" class="glass-btn"
+                        >Manage SD Files</a
+                      >
+                      <a href="songUpload.html" class="glass-btn"
+                        >Upload Songs</a
+                      >
+                      <span class="spacer"></span>
+                      <button
+                        id="btnFormatSd"
+                        class="glass-btn danger"
+                        type="button"
+                      >
+                        Format SD Card
+                      </button>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -4749,24 +5250,32 @@
           `sig-bars ${signalLevelClass(t.signalPct)}`;
         $("netStatusMac").textContent = `MAC: ${t.mac}`;
 
-        // Storage Pane
+        // Storage Pane — ESP32 Onboard Memory & Flash
+        $("stEspChipBadge").textContent = `${t.chip} • ${t.flashSize}`;
+
+        const ramTone = meterToneClass(ramPct);
         $("stRamPctBadge").textContent = `${ramPct}%`;
+        $("stRamPctBadge").className = `tag-pill ${ramTone}`;
         $("stRamBig").textContent =
           `${fmtBytes(t.ramUsed)} / ${fmtBytes(t.ramTotal)}`;
         $("stRamBar").style.width = `${ramPct}%`;
-        $("stRamBar").className = `meter-fill ${meterToneClass(ramPct)}`;
+        $("stRamBar").className = `meter-fill ${ramTone}`;
         $("stRamFree").textContent =
           `Free: ${fmtBytes(Math.max(0, t.ramTotal - t.ramUsed))}`;
-        $("stRamMin").textContent = `Min Free: ${fmtBytes(t.ramMinFree)}`;
+        $("stRamMin").textContent = `Min: ${fmtBytes(t.ramMinFree)}`;
 
+        const psramTone = meterToneClass(psramPct);
         $("stPsramPctBadge").textContent = t.psramAvailable
           ? `${psramPct}%`
           : "N/A";
+        $("stPsramPctBadge").className = t.psramAvailable
+          ? `tag-pill ${psramTone}`
+          : "tag-pill neutral";
         $("stPsramBig").textContent = t.psramAvailable
           ? `${fmtBytes(t.psramUsed)} / ${fmtBytes(t.psramTotal)}`
           : "Not Detected";
         $("stPsramBar").style.width = t.psramAvailable ? `${psramPct}%` : "0%";
-        $("stPsramBar").className = `meter-fill ${meterToneClass(psramPct)}`;
+        $("stPsramBar").className = `meter-fill ${psramTone}`;
         $("stPsramFree").textContent = t.psramAvailable
           ? `Free: ${fmtBytes(Math.max(0, t.psramTotal - t.psramUsed))}`
           : "Free: --";
@@ -4774,13 +5283,26 @@
           ? "Status: Ready"
           : "Status: Disabled";
 
+        const spiffsTone = meterToneClass(spiffsPct);
         $("stSpiffsPctBadge").textContent = `${spiffsPct}%`;
+        $("stSpiffsPctBadge").className = `tag-pill ${spiffsTone}`;
         $("stSpiffsBig").textContent =
           `${fmtBytes(t.spiffsUsed)} / ${fmtBytes(t.spiffsTotal)}`;
         $("stSpiffsBar").style.width = `${spiffsPct}%`;
-        $("stSpiffsBar").className = `meter-fill ${meterToneClass(spiffsPct)}`;
+        $("stSpiffsBar").className = `meter-fill ${spiffsTone}`;
         $("stSpiffsFree").textContent =
           `Free: ${fmtBytes(Math.max(0, t.spiffsTotal - t.spiffsUsed))}`;
+
+        // Storage Pane — SD Card Section & Pie Chart
+        const sdFreeBytes = Math.max(0, t.sdTotal - t.sdUsed);
+        const sdFreePct = t.sdMounted ? Math.max(0, 100 - sdPct) : 0;
+        const sdTone = meterToneClass(sdPct);
+        const sdGradMap = {
+          ok: "url(#sdGradOk)",
+          warn: "url(#sdGradWarn)",
+          danger: "url(#sdGradDanger)",
+        };
+        const sdCircumference = 2 * Math.PI * 64; // 402.12
 
         $("stSdStateBadge").textContent = t.sdMounted
           ? "Mounted"
@@ -4788,15 +5310,42 @@
         $("stSdStateBadge").className = t.sdMounted
           ? "tag-pill ok"
           : "tag-pill danger";
-        $("stSdBig").textContent = t.sdMounted
-          ? `${fmtBytes(t.sdUsed)} / ${fmtBytes(t.sdTotal)}`
+
+        const arc = $("sdPieArc");
+        if (t.sdMounted && sdPct > 0) {
+          arc.style.opacity = "1";
+          arc.setAttribute("stroke", sdGradMap[sdTone]);
+          arc.style.strokeDashoffset = String(
+            sdCircumference * (1 - sdPct / 100),
+          );
+        } else {
+          arc.style.opacity = "0";
+          arc.style.strokeDashoffset = String(sdCircumference);
+        }
+
+        $("sdPiePct").textContent = t.sdMounted ? `${sdPct}%` : "N/A";
+        $("sdPieSub").textContent = t.sdMounted ? "Used" : "No SD";
+        $("sdLegendDotUsed").className = `sd-dot used-${sdTone}`;
+        $("sdLegendUsed").textContent = t.sdMounted
+          ? `${fmtBytes(t.sdUsed)} (${sdPct}%)`
+          : "--";
+        $("sdLegendFree").textContent = t.sdMounted
+          ? `${fmtBytes(sdFreeBytes)} (${sdFreePct}%)`
+          : "--";
+
+        $("stSdTotal").textContent = t.sdMounted
+          ? fmtBytes(t.sdTotal)
           : "No SD Card";
+        $("stSdUsed").textContent = t.sdMounted ? fmtBytes(t.sdUsed) : "--";
+        $("stSdFree").textContent = t.sdMounted ? fmtBytes(sdFreeBytes) : "--";
+        $("stSdType").textContent = t.sdMounted ? t.sdType : "--";
+
         $("stSdBar").style.width = t.sdMounted ? `${sdPct}%` : "0%";
-        $("stSdBar").className = `meter-fill ${meterToneClass(sdPct)}`;
-        $("stSdFree").textContent = t.sdMounted
-          ? `Free: ${fmtBytes(Math.max(0, t.sdTotal - t.sdUsed))}`
-          : "Free: --";
-        $("stSdType").textContent = `Type: ${t.sdMounted ? t.sdType : "--"}`;
+        $("stSdBar").className = `meter-fill ${sdTone}`;
+        $("stSdBarLabel").textContent = t.sdMounted
+          ? `${sdPct}% used • ${fmtBytes(sdFreeBytes)} free`
+          : "SD card not detected";
+        $("btnFormatSd").disabled = !t.sdMounted;
 
         // Performance Pane
         $("pfTempVal").textContent = `${t.cpuTemp.toFixed(1)} °C`;

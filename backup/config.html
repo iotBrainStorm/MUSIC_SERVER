@@ -1490,6 +1490,85 @@
         margin-top: 2px;
       }
 
+      /* Signal bar pushed to right side of metric card */
+      .metric-box .sig-wrap {
+        display: flex;
+        width: 100%;
+        justify-content: space-between;
+        align-items: center;
+      }
+
+      /* Inline copy button for IP & MAC cards */
+      .copy-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        min-width: 0;
+      }
+
+      .copy-row > span {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .copy-btn {
+        width: 26px;
+        height: 26px;
+        border-radius: 8px;
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        background: rgba(255, 255, 255, 0.06);
+        color: var(--text-muted);
+        display: grid;
+        place-items: center;
+        cursor: pointer;
+        flex-shrink: 0;
+        transition:
+          background 0.15s,
+          color 0.15s,
+          border-color 0.15s,
+          transform 0.12s;
+      }
+
+      .copy-btn:hover {
+        background: rgba(255, 255, 255, 0.15);
+        border-color: var(--glass-border-strong);
+        color: var(--text-primary);
+      }
+
+      .copy-btn:active {
+        transform: scale(0.92);
+      }
+
+      .copy-btn.copied {
+        background: rgba(34, 197, 94, 0.2);
+        border-color: rgba(134, 239, 172, 0.5);
+        color: var(--accent-ok);
+      }
+
+      .copy-btn svg {
+        width: 13px;
+        height: 13px;
+      }
+
+      /* Same-height 3-button row for Connect WiFi & mDNS input/button */
+      .wifi-actions-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin-top: auto;
+      }
+
+      .wifi-actions-row .glass-btn,
+      #btnMdnsDefault {
+        height: 36px;
+      }
+
+      .wifi-actions-row .glass-btn {
+        flex: 1;
+      }
+
       /* === Responsive Adaptation (Tablet & Phone Friendly for WiFi Config) === */
       @media (max-width: 1200px) {
         .cfg-grid.cols-4 {
@@ -1704,7 +1783,6 @@
           <section class="side-block">
             <div class="section-head">
               <span class="section-label">Categories</span>
-              <span id="deviceModeBadge" class="tag-pill info">Checking</span>
             </div>
             <ul class="nav-list" id="navList" role="tablist">
               <li>
@@ -1809,7 +1887,7 @@
                     </svg>
                     <span>Performance</span>
                   </span>
-                  <span id="navBadgeTemp" class="nav-badge">--°C</span>
+                  <span id="navBadgeRam" class="nav-badge">--%</span>
                 </button>
               </li>
               <li>
@@ -1837,7 +1915,6 @@
                     </svg>
                     <span>Backup</span>
                   </span>
-                  <span class="nav-badge">JSON</span>
                 </button>
               </li>
               <li>
@@ -1869,7 +1946,6 @@
                     </svg>
                     <span>Others</span>
                   </span>
-                  <span class="nav-badge">App</span>
                 </button>
               </li>
             </ul>
@@ -1903,6 +1979,14 @@
                   <span class="kv-key">Uptime</span>
                   <span id="sideUptime" class="kv-val">--</span>
                 </div>
+                <div class="kv-row">
+                  <span class="kv-key">Download</span>
+                  <span id="sideDown" class="kv-val">0.0 KB/s</span>
+                </div>
+                <div class="kv-row">
+                  <span class="kv-key">Upload</span>
+                  <span id="sideUp" class="kv-val">0.0 KB/s</span>
+                </div>
               </div>
             </div>
           </section>
@@ -1914,7 +1998,10 @@
             </div>
             <div class="tool-card">
               <a href="sdCard.html" class="glass-btn" style="width: 100%">
-                Open SD Card Manager
+                SD Card Manager
+              </a>
+              <a href="songUpload.html" class="glass-btn" style="width: 100%">
+                Upload Songs
               </a>
               <button
                 id="btnSideRestart"
@@ -1954,7 +2041,6 @@
                   Poll Now
                 </button>
               </div>
-              <span id="panelMeta" class="tag-pill ok">Online</span>
             </div>
           </div>
 
@@ -1989,18 +2075,7 @@
                       </svg>
                       <span class="cfg-card-title">Connection Status</span>
                     </div>
-                    <div class="field-row">
-                      <span id="netConnBadge" class="tag-pill ok"
-                        >Connected</span
-                      >
-                      <button
-                        id="btnForgetCurrentWifi"
-                        class="glass-btn danger sm"
-                        type="button"
-                      >
-                        Forget WiFi
-                      </button>
-                    </div>
+                    <span id="netConnBadge" class="tag-pill ok">Connected</span>
                   </div>
 
                   <div class="cfg-grid cols-4">
@@ -2011,13 +2086,45 @@
                         >STA Mode</span
                       >
                     </div>
+
                     <div class="metric-box">
                       <span class="metric-label">IP Address</span>
-                      <span id="netStatusIp" class="metric-big">--</span>
+                      <div class="copy-row">
+                        <span id="netStatusIp" class="metric-big">--</span>
+                        <button
+                          type="button"
+                          class="copy-btn"
+                          data-copy-target="netStatusIp"
+                          title="Copy IP Address"
+                          aria-label="Copy IP Address"
+                        >
+                          <svg
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="2"
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                          >
+                            <rect
+                              x="9"
+                              y="9"
+                              width="13"
+                              height="13"
+                              rx="2"
+                              ry="2"
+                            ></rect>
+                            <path
+                              d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"
+                            ></path>
+                          </svg>
+                        </button>
+                      </div>
                       <span id="netStatusAssign" class="metric-sub"
                         >DHCP Assigned</span
                       >
                     </div>
+
                     <div class="metric-box">
                       <span class="metric-label">Signal Strength</span>
                       <div class="sig-wrap">
@@ -2030,6 +2137,7 @@
                         >-- dBm</span
                       >
                     </div>
+
                     <div class="metric-box">
                       <span class="metric-label">mDNS &amp; MAC</span>
                       <span
@@ -2038,9 +2146,39 @@
                         style="font-size: 1.02rem"
                         >mplayer.local</span
                       >
-                      <span id="netStatusMac" class="metric-sub"
-                        >MAC: --:--:--</span
-                      >
+                      <div class="copy-row">
+                        <span id="netStatusMac" class="metric-sub"
+                          >MAC: --:--:--</span
+                        >
+                        <button
+                          type="button"
+                          class="copy-btn"
+                          data-copy-target="netStatusMac"
+                          title="Copy MAC Address"
+                          aria-label="Copy MAC Address"
+                        >
+                          <svg
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="2"
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                          >
+                            <rect
+                              x="9"
+                              y="9"
+                              width="13"
+                              height="13"
+                              rx="2"
+                              ry="2"
+                            ></rect>
+                            <path
+                              d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"
+                            ></path>
+                          </svg>
+                        </button>
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -2048,7 +2186,7 @@
                 <!-- Connect WiFi -->
                 <div
                   class="cfg-card"
-                  data-search="connect wifi scan ssid password network wireless"
+                  data-search="connect wifi scan ssid password network wireless wifimanager"
                 >
                   <div class="cfg-card-head">
                     <div class="cfg-card-title-wrap">
@@ -2066,9 +2204,6 @@
                       </svg>
                       <span class="cfg-card-title">Connect WiFi</span>
                     </div>
-                    <button id="btnScanWifi" class="glass-btn sm" type="button">
-                      Scan Networks
-                    </button>
                   </div>
 
                   <div class="field-grid">
@@ -2080,7 +2215,7 @@
                         id="wifiSsid"
                         class="glass-input"
                         type="text"
-                        placeholder="Select from scan or enter SSID"
+                        placeholder="Enter known SSID"
                         autocomplete="off"
                       />
                     </div>
@@ -2093,7 +2228,7 @@
                           id="wifiPass"
                           class="glass-input"
                           type="password"
-                          placeholder="Leave blank for open network"
+                          placeholder="Enter Password"
                           autocomplete="new-password"
                         />
                         <button
@@ -2118,7 +2253,17 @@
                     </div>
                   </div>
 
-                  <div class="field-row" style="justify-content: flex-end">
+                  <div class="wifi-actions-row">
+                    <button
+                      id="btnForgetCurrentWifi"
+                      class="glass-btn danger"
+                      type="button"
+                    >
+                      Forget WiFi
+                    </button>
+                    <button id="btnScanWifi" class="glass-btn" type="button">
+                      Scan Networks
+                    </button>
                     <button
                       id="btnConnectWifi"
                       class="glass-btn primary"
@@ -2127,33 +2272,12 @@
                       Connect
                     </button>
                   </div>
-
-                  <div class="table-wrap">
-                    <div class="table-scroll" style="max-height: 175px">
-                      <table class="glass-table">
-                        <thead>
-                          <tr>
-                            <th>Nearby SSID</th>
-                            <th>Signal</th>
-                            <th>Action</th>
-                          </tr>
-                        </thead>
-                        <tbody id="wifiScanTable">
-                          <tr>
-                            <td colspan="3" class="table-empty">
-                              Click "Scan Networks" to discover nearby WiFi
-                            </td>
-                          </tr>
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
                 </div>
 
-                <!-- Forget / Saved WiFi + mDNS -->
+                <!-- mDNS -->
                 <div
                   class="cfg-card"
-                  data-search="forget wifi saved networks mdns enable disable default mplayer.local hostname edit"
+                  data-search="mdns enable disable default mplayer.local hostname edit"
                 >
                   <div class="cfg-card-head">
                     <div class="cfg-card-title-wrap">
@@ -2182,9 +2306,7 @@
                         <line x1="6" y1="6" x2="6.01" y2="6"></line>
                         <line x1="6" y1="18" x2="6.01" y2="18"></line>
                       </svg>
-                      <span class="cfg-card-title"
-                        >mDNS &amp; Saved Networks</span
-                      >
+                      <span class="cfg-card-title">mDNS</span>
                     </div>
                     <span id="mdnsStatePill" class="tag-pill ok">Enabled</span>
                   </div>
@@ -2221,32 +2343,12 @@
                       />
                       <button
                         id="btnMdnsDefault"
-                        class="glass-btn sm"
+                        class="glass-btn"
                         type="button"
                         title="Reset to mplayer.local"
                       >
                         Default
                       </button>
-                    </div>
-                  </div>
-
-                  <div class="section-head" style="margin-top: 4px">
-                    <span class="section-label">Saved WiFi Profiles</span>
-                    <span id="savedWifiCount" class="section-count">0</span>
-                  </div>
-
-                  <div class="table-wrap">
-                    <div class="table-scroll" style="max-height: 135px">
-                      <table class="glass-table">
-                        <thead>
-                          <tr>
-                            <th>SSID</th>
-                            <th>Status</th>
-                            <th>Action</th>
-                          </tr>
-                        </thead>
-                        <tbody id="savedWifiTable"></tbody>
-                      </table>
                     </div>
                   </div>
                 </div>
@@ -2290,14 +2392,13 @@
                   </div>
 
                   <p class="cfg-card-desc" id="ipModeHint">
-                    DHCP automatically obtains an IP address, gateway, and DNS
-                    from your router.
+                    DHCP automatically obtains an IP address from Router
                   </p>
 
                   <div id="staticIpFields" class="field-grid cols-3">
                     <div class="field">
                       <label class="field-label" for="staticIp"
-                        >Static IP Address</label
+                        >Static IP</label
                       >
                       <input
                         id="staticIp"
@@ -3663,7 +3764,6 @@
       const elBtnLinkRoot = $("btnLinkRoot");
       const elPanelTitle = $("panelTitle");
       const elPanelSubtitle = $("panelSubtitle");
-      const elPanelMeta = $("panelMeta");
       const elPerfControls = $("perfControls");
       const elSearchBox = $("searchBox");
       const elSearchBanner = $("searchBanner");
@@ -3926,6 +4026,42 @@
           const inp = $(btn.dataset.togglePass);
           if (!inp) return;
           inp.type = inp.type === "password" ? "text" : "password";
+        };
+      });
+
+      // === Copy IP / MAC Buttons ===
+      async function copyText(text) {
+        if (navigator.clipboard && window.isSecureContext) {
+          await navigator.clipboard.writeText(text);
+          return;
+        }
+        // Fallback for local HTTP (e.g. http://192.168.x.x or http://mplayer.local)
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        ta.remove();
+      }
+
+      document.querySelectorAll("[data-copy-target]").forEach((btn) => {
+        btn.onclick = async () => {
+          const target = $(btn.dataset.copyTarget);
+          if (!target) return;
+          const raw = target.textContent.replace(/^MAC:\s*/i, "").trim();
+          if (!raw || raw === "--" || raw.startsWith("--:")) {
+            return log("Nothing available to copy yet.", "err");
+          }
+          try {
+            await copyText(raw);
+            btn.classList.add("copied");
+            setTimeout(() => btn.classList.remove("copied"), 1200);
+            log(`Copied "${raw}" to clipboard.`, "ok");
+          } catch {
+            log("Copy failed — clipboard permission denied.", "err");
+          }
         };
       });
 
@@ -4336,10 +4472,8 @@
           .querySelectorAll("input, button")
           .forEach((el) => (el.disabled = !isStatic));
         $("ipModeHint").textContent = isStatic
-          ? "Static IP pins MPlayer to a fixed address on your local network."
-          : "DHCP automatically obtains an IP address, gateway, and DNS from your router.";
-
-        renderSavedWifiTable();
+          ? "Static IP assigns MPlayer to a fixed local address"
+          : "DHCP automatically obtains an IP address Router";
 
         // Admin: Time
         $("ntpServer").value = adm.ntpServer || "pool.ntp.org";
@@ -4383,51 +4517,6 @@
         $("optAutoResume").checked = Boolean(ply.autoResume);
 
         updatePendingUI();
-      }
-
-      function renderSavedWifiTable() {
-        const list = draftConfig.network.savedNetworks || [];
-        $("savedWifiCount").textContent = String(list.length);
-        const tbody = $("savedWifiTable");
-
-        if (!list.length) {
-          const tr = document.createElement("tr");
-          const td = document.createElement("td");
-          td.colSpan = 3;
-          td.className = "table-empty";
-          td.textContent = "No saved WiFi profiles";
-          tr.appendChild(td);
-          tbody.replaceChildren(tr);
-          return;
-        }
-
-        const frag = document.createDocumentFragment();
-        list.forEach((item) => {
-          const tr = document.createElement("tr");
-          const isActive = telemetry.connected && telemetry.ssid === item.ssid;
-
-          const tdSsid = document.createElement("td");
-          tdSsid.textContent = item.ssid;
-          tdSsid.style.fontWeight = "600";
-
-          const tdStatus = document.createElement("td");
-          const pill = document.createElement("span");
-          pill.className = isActive ? "tag-pill ok" : "tag-pill neutral";
-          pill.textContent = isActive ? "Connected" : "Saved";
-          tdStatus.appendChild(pill);
-
-          const tdAct = document.createElement("td");
-          const btn = document.createElement("button");
-          btn.type = "button";
-          btn.className = "glass-btn danger sm";
-          btn.textContent = "Forget";
-          btn.dataset.forgetSsid = item.ssid;
-          tdAct.appendChild(btn);
-
-          tr.append(tdSsid, tdStatus, tdAct);
-          frag.appendChild(tr);
-        });
-        tbody.replaceChildren(frag);
       }
 
       function renderUsersTable() {
@@ -4511,26 +4600,17 @@
           Math.max(0, Math.round((t.cpuTemp / 85) * 100)),
         );
 
-        // Top / Sidebar status badges
-        $("deviceModeBadge").textContent = espOnline
-          ? "ESP32 Live"
-          : "Local Mode";
-        $("deviceModeBadge").className = espOnline
-          ? "tag-pill ok"
-          : "tag-pill warn";
-        elPanelMeta.textContent = espOnline
-          ? "Device Connected"
-          : "Local Preview";
-        elPanelMeta.className = espOnline ? "tag-pill ok" : "tag-pill warn";
-
+        // Sidebar badges & Device Snapshot
         $("navBadgeNet").textContent = t.connected ? `${t.signalPct}%` : "Off";
         $("navBadgeStorage").textContent = t.sdMounted ? `${sdPct}%` : "No SD";
-        $("navBadgeTemp").textContent = `${t.cpuTemp.toFixed(1)}°C`;
+        $("navBadgeRam").textContent = `${ramPct}%`;
 
         $("sideSsid").textContent = t.ssid;
         $("sideIp").textContent = t.ip;
         $("sideSignal").textContent = `${t.signalPct}% (${t.rssi} dBm)`;
         $("sideUptime").textContent = fmtUptime(t.uptimeSec);
+        $("sideDown").textContent = `↓ ${fmtSpeed(t.downKbps)}`;
+        $("sideUp").textContent = `↑ ${fmtSpeed(t.upKbps)}`;
 
         // Network Status Card
         $("netConnBadge").textContent = t.connected
@@ -4701,8 +4781,6 @@
         $("hwFwBadge").textContent = t.firmware;
         $("hwFlash").textContent = t.flashSize;
         $("hwSdk").textContent = t.sdk;
-
-        renderSavedWifiTable();
       }
 
       // === Live Clock Updater ===
@@ -4732,78 +4810,22 @@
       $("btnScanWifi").onclick = async () => {
         const btn = $("btnScanWifi");
         btn.disabled = true;
-        log("Scanning nearby WiFi networks...");
+        log("Starting WiFiManager portal / network scan...");
         try {
-          let networks;
-          try {
-            const res = await apiJson("GET", `/api/wifi/scan?t=${Date.now()}`);
-            networks = Array.isArray(res) ? res : res.networks || [];
-          } catch {
-            networks = [
-              { ssid: "MPlayer_Home_5G", rssi: -54, secure: true },
-              { ssid: "Studio_WiFi", rssi: -68, secure: true },
-              { ssid: "Guest_Open", rssi: -79, secure: false },
-            ];
-          }
-          const tbody = $("wifiScanTable");
-          if (!networks.length) {
-            const tr = document.createElement("tr");
-            const td = document.createElement("td");
-            td.colSpan = 3;
-            td.className = "table-empty";
-            td.textContent = "No WiFi networks found";
-            tr.appendChild(td);
-            tbody.replaceChildren(tr);
-          } else {
-            const frag = document.createDocumentFragment();
-            networks
-              .sort((a, b) => (b.rssi || -100) - (a.rssi || -100))
-              .forEach((n) => {
-                const pct = rssiToPercent(n.rssi);
-                const tr = document.createElement("tr");
-
-                const tdName = document.createElement("td");
-                tdName.textContent = `${n.ssid}${n.secure === false ? " (Open)" : ""}`;
-                tdName.style.fontWeight = "600";
-
-                const tdSig = document.createElement("td");
-                const wrap = document.createElement("span");
-                wrap.className = "sig-wrap";
-                const bars = document.createElement("span");
-                bars.className = `sig-bars ${signalLevelClass(pct)}`;
-                bars.innerHTML = "<i></i><i></i><i></i><i></i>";
-                const txt = document.createElement("span");
-                txt.textContent = `${pct}% (${n.rssi} dBm)`;
-                wrap.append(bars, txt);
-                tdSig.appendChild(wrap);
-
-                const tdAct = document.createElement("td");
-                const pick = document.createElement("button");
-                pick.type = "button";
-                pick.className = "glass-btn sm";
-                pick.textContent = "Select";
-                pick.dataset.pickSsid = n.ssid;
-                tdAct.appendChild(pick);
-
-                tr.append(tdName, tdSig, tdAct);
-                frag.appendChild(tr);
-              });
-            tbody.replaceChildren(frag);
-          }
-          log(`Found ${networks.length} WiFi network(s).`, "ok");
+          // Point this to your ESP32 WiFiManager config portal or scan endpoint
+          await apiJson("POST", "/api/wifi/portal", { start: true });
+          log("WiFiManager portal started.", "ok");
         } catch (err) {
-          log(`WiFi scan failed: ${err.message}`, "err");
+          log(
+            espOnline
+              ? `WiFiManager trigger failed: ${err.message}`
+              : "WiFiManager scan requires a live ESP32 connection.",
+            "err",
+          );
         } finally {
           btn.disabled = false;
         }
       };
-
-      $("wifiScanTable").addEventListener("click", (e) => {
-        const btn = e.target.closest("[data-pick-ssid]");
-        if (!btn) return;
-        $("wifiSsid").value = btn.dataset.pickSsid;
-        $("wifiPass").focus();
-      });
 
       $("btnConnectWifi").onclick = async () => {
         const ssid = $("wifiSsid").value.trim();
@@ -4825,7 +4847,6 @@
           $("wifiPass").value = "";
           telemetry.ssid = ssid;
           telemetry.connected = true;
-          renderSavedWifiTable();
           renderTelemetry();
           log(`WiFi connection request sent for "${ssid}".`, "ok");
         } catch (err) {
@@ -4856,7 +4877,6 @@
             telemetry.connected = false;
             telemetry.ssid = "Not Connected";
           }
-          renderSavedWifiTable();
           renderTelemetry();
           log(`Forgot WiFi "${ssid}". Click Save All to persist.`, "dirty");
         } finally {
@@ -4870,11 +4890,6 @@
         }
         forgetWifiSsid(telemetry.ssid);
       };
-
-      $("savedWifiTable").addEventListener("click", (e) => {
-        const btn = e.target.closest("[data-forget-ssid]");
-        if (btn) forgetWifiSsid(btn.dataset.forgetSsid);
-      });
 
       // IP Assignment Bindings
       document.querySelectorAll("[data-ip-mode]").forEach((btn) => {

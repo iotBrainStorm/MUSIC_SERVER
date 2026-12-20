@@ -615,6 +615,15 @@
         border-color: rgba(255, 255, 255, 0.12);
       }
 
+      #plList .entity-item {
+        cursor: pointer;
+      }
+
+      .entity-item.is-active {
+        background: rgba(255, 255, 255, 0.13);
+        border-color: var(--glass-border-strong);
+      }
+
       .entity-main {
         display: flex;
         align-items: center;
@@ -2146,7 +2155,16 @@
           <!-- Playlists -->
           <section class="side-block" id="blockPlaylists">
             <div class="section-head">
-              <span class="section-label">Playlists</span>
+              <div class="section-head-left">
+                <input
+                  id="chkAllPlaylists"
+                  class="glass-chk"
+                  type="checkbox"
+                  title="Select / Deselect All Playlists"
+                  aria-label="Select All Playlists"
+                />
+                <span class="section-label">Playlists</span>
+              </div>
               <div class="section-head-right">
                 <span id="plTotal" class="section-count">0</span>
                 <button
@@ -2663,6 +2681,7 @@
       const elBulkCount = $("bulkCount");
       const elChkAllSongs = $("chkAllSongs");
       const elChkAllFolders = $("chkAllFolders");
+      const elChkAllPlaylists = $("chkAllPlaylists");
       const elPendingInfo = $("pendingInfo");
       const elBtnSaveAll = $("btnSaveAll");
       const elBtnDiscard = $("btnDiscard");
@@ -2692,6 +2711,7 @@
       let draftPlaylistData = {};
 
       let selectedFolders = new Set();
+      let selectedPlaylists = new Set();
       let loadedFolders = new Set();
       let selectedJsonTypes = new Set(["songs", "playlists"]);
       let playingId = null;
@@ -4083,6 +4103,7 @@
         elBtnRefresh.classList.add("spinning");
         enterBusy();
         const prevSelected = new Set(selectedFolders);
+        const prevSelectedPlaylists = new Set(selectedPlaylists);
         const prevJsonPath = elJsonPicker.value;
 
         try {
@@ -4098,6 +4119,7 @@
             draftFolderSongs = {};
             draftPlaylistData = {};
             selectedFolders = new Set();
+            selectedPlaylists = new Set();
             jsonPaneLoadedPath = null;
             clearPending();
             renderAll();
@@ -4118,13 +4140,23 @@
                 .map((f) => f.id)
                 .filter((id) => prevSelected.has(id)),
             );
+            selectedPlaylists = new Set(
+              savedIndex.playlists
+                .map((p) => p.id)
+                .filter((id) => prevSelectedPlaylists.has(id)),
+            );
           } else {
             selectedFolders = new Set();
+            selectedPlaylists = new Set();
           }
+
+          const foldersToLoad = selectedPlaylists.size
+            ? savedIndex.folders.map((f) => f.id)
+            : [...selectedFolders];
 
           const limit = rootDirHandle ? 4 : 2;
           const tasks = [
-            ...[...selectedFolders].map((fid) => async () => {
+            ...foldersToLoad.map((fid) => async () => {
               let data;
               try {
                 data = await readJsonFromSource(`db/songs/${fid}.json`);
@@ -4158,9 +4190,9 @@
           clearPending();
           renderAll(prevJsonPath);
           log(
-            selectedFolders.size
+            selectedFolders.size || selectedPlaylists.size
               ? "Library loaded."
-              : "Index loaded. Check a folder to view songs.",
+              : "Index loaded. Select a folder or playlist to view songs.",
             "ok",
           );
         } finally {
@@ -4290,9 +4322,12 @@
         iconSvg,
         withCheckbox = false,
         checked = false,
+        chkClass = "folder-chk",
+        chkLabelPrefix = "Filter folder",
       ) {
         const li = document.createElement("li");
         li.className = "entity-item";
+        if (checked) li.classList.add("is-active");
         li.dataset.entityId = id;
 
         const main = document.createElement("div");
@@ -4301,9 +4336,9 @@
         if (withCheckbox) {
           const chk = document.createElement("input");
           chk.type = "checkbox";
-          chk.className = "glass-chk folder-chk";
+          chk.className = `glass-chk ${chkClass}`;
           chk.checked = checked;
-          chk.setAttribute("aria-label", `Filter folder ${name}`);
+          chk.setAttribute("aria-label", `${chkLabelPrefix} ${name}`);
           main.appendChild(chk);
         }
 
@@ -4358,6 +4393,45 @@
         return li;
       }
 
+      function getActivePlaylistSongIds() {
+        const ids = new Set();
+        selectedPlaylists.forEach((pid) => {
+          (draftPlaylistData[pid] || []).forEach((sid) => {
+            ids.add(String(sid));
+          });
+        });
+        return ids;
+      }
+
+      function pruneSongSelectionForPlaylists() {
+        const allowed = getActivePlaylistSongIds();
+        for (const id of [...selectedSongs]) {
+          if (!allowed.has(String(id))) selectedSongs.delete(id);
+        }
+      }
+
+      async function togglePlaylistSelection(pid, shouldSelect) {
+        if (shouldSelect) {
+          if (selectedFolders.size > 0) {
+            selectedFolders.clear();
+            selectedSongs.clear();
+            renderFolders();
+          }
+          selectedPlaylists.add(pid);
+          if (activePane !== "songs") setPane("songs");
+        } else {
+          selectedPlaylists.delete(pid);
+          pruneSongSelectionForPlaylists();
+        }
+
+        renderPlaylists();
+
+        if (selectedPlaylists.size > 0) {
+          await ensureFoldersLoaded(savedIndex.folders.map((f) => f.id));
+        }
+        renderSongs();
+      }
+
       // Event Delegation for Folders Sidebar
       elFolderList.addEventListener("change", async (e) => {
         const chk = e.target.closest(".folder-chk");
@@ -4366,11 +4440,18 @@
         if (!li) return;
         const fid = li.dataset.entityId;
         if (chk.checked) {
+          if (selectedPlaylists.size > 0) {
+            selectedPlaylists.clear();
+            selectedSongs.clear();
+            renderPlaylists();
+          }
           selectedFolders.add(fid);
+          li.classList.add("is-active");
           syncAllFoldersCheckbox();
           await ensureFoldersLoaded([fid]);
         } else {
           selectedFolders.delete(fid);
+          li.classList.remove("is-active");
           Object.keys(savedFolderSongs[fid] || {}).forEach((id) =>
             selectedSongs.delete(id),
           );
@@ -4390,18 +4471,33 @@
         else if (btn.dataset.action === "delete") deleteFolder(f);
       });
 
-      // Event Delegation for Playlists Sidebar
-      elPlList.addEventListener("click", (e) => {
-        const btn = e.target.closest("button[data-action]");
-        if (!btn) return;
-        const li = btn.closest("li[data-entity-id]");
+      // Event Delegation for Playlists Sidebar (Checkbox + Row Click Multi-Select)
+      elPlList.addEventListener("change", (e) => {
+        const chk = e.target.closest(".pl-chk");
+        if (!chk) return;
+        const li = chk.closest("li[data-entity-id]");
         if (!li) return;
-        const p = draftIndex.playlists.find(
-          (x) => x.id === li.dataset.entityId,
-        );
-        if (!p) return;
-        if (btn.dataset.action === "rename") renamePlaylist(p);
-        else if (btn.dataset.action === "delete") deletePlaylist(p);
+        togglePlaylistSelection(li.dataset.entityId, chk.checked);
+      });
+
+      elPlList.addEventListener("click", (e) => {
+        const li = e.target.closest("li[data-entity-id]");
+        if (!li) return;
+        const pid = li.dataset.entityId;
+
+        const btn = e.target.closest("button[data-action]");
+        if (btn) {
+          const p = draftIndex.playlists.find((x) => x.id === pid);
+          if (!p) return;
+          if (btn.dataset.action === "rename") renamePlaylist(p);
+          else if (btn.dataset.action === "delete") deletePlaylist(p);
+          return;
+        }
+
+        // Let the checkbox's own change event handle direct checkbox clicks
+        if (e.target.closest(".pl-chk")) return;
+
+        togglePlaylistSelection(pid, !selectedPlaylists.has(pid));
       });
 
       function syncAllFoldersCheckbox() {
@@ -4414,8 +4510,23 @@
         elChkAllFolders.disabled = ids.length === 0;
       }
 
+      function syncAllPlaylistsCheckbox() {
+        const ids = draftIndex.playlists.map((p) => p.id);
+        const allChecked =
+          ids.length > 0 && ids.every((id) => selectedPlaylists.has(id));
+        const someChecked = ids.some((id) => selectedPlaylists.has(id));
+        elChkAllPlaylists.checked = allChecked;
+        elChkAllPlaylists.indeterminate = !allChecked && someChecked;
+        elChkAllPlaylists.disabled = ids.length === 0;
+      }
+
       elChkAllFolders.onchange = async (e) => {
         if (e.target.checked) {
+          if (selectedPlaylists.size > 0) {
+            selectedPlaylists.clear();
+            selectedSongs.clear();
+            renderPlaylists();
+          }
           const allIds = draftIndex.folders.map((f) => f.id);
           selectedFolders = new Set(allIds);
           renderFolders();
@@ -4424,6 +4535,27 @@
           selectedFolders = new Set();
           selectedSongs.clear();
           renderFolders();
+        }
+        renderSongs();
+      };
+
+      elChkAllPlaylists.onchange = async (e) => {
+        if (e.target.checked) {
+          if (selectedFolders.size > 0) {
+            selectedFolders.clear();
+            selectedSongs.clear();
+            renderFolders();
+          }
+          selectedPlaylists = new Set(draftIndex.playlists.map((p) => p.id));
+          if (activePane !== "songs") setPane("songs");
+          renderPlaylists();
+          if (selectedPlaylists.size > 0) {
+            await ensureFoldersLoaded(savedIndex.folders.map((f) => f.id));
+          }
+        } else {
+          selectedPlaylists = new Set();
+          selectedSongs.clear();
+          renderPlaylists();
         }
         renderSongs();
       };
@@ -4449,6 +4581,8 @@
               SVG_FOLDER,
               true,
               selectedFolders.has(f.id),
+              "folder-chk",
+              "Filter folder",
             ),
           );
         });
@@ -4457,6 +4591,7 @@
 
       function renderPlaylists() {
         $("plTotal").textContent = String(draftIndex.playlists.length);
+        syncAllPlaylistsCheckbox();
         if (!draftIndex.playlists.length) {
           const li = document.createElement("li");
           li.className = "empty-hint";
@@ -4467,7 +4602,17 @@
         const frag = document.createDocumentFragment();
         draftIndex.playlists.forEach((p) => {
           frag.appendChild(
-            buildEntityRow(p.id, p.name, p.count, p._tag, SVG_PLAYLIST, false),
+            buildEntityRow(
+              p.id,
+              p.name,
+              p.count,
+              p._tag,
+              SVG_PLAYLIST,
+              true,
+              selectedPlaylists.has(p.id),
+              "pl-chk",
+              "Filter playlist",
+            ),
           );
         });
         elPlList.replaceChildren(frag);
@@ -4657,6 +4802,7 @@
 
         syncDraftCounts();
         renderPlaylists();
+        if (selectedPlaylists.size > 0) pruneSongSelectionForPlaylists();
         renderSongs();
         log(
           `Updated ${changedPlaylists} playlist(s) for ${touchedSongs.size} song(s). Click Save All to apply.`,
@@ -4807,144 +4953,153 @@
         const isPaused = elPreviewAudio.paused;
         let count = 0;
 
-        savedIndex.folders.forEach((f) => {
-          if (!selectedFolders.has(f.id)) return;
-          const map = savedFolderSongs[f.id] || {};
-          for (const [id, [path, title, artist, folder]] of Object.entries(
-            map,
-          )) {
-            const plText = plMap.get(id) || "-";
-            if (tokens) {
-              const hay =
-                `${id} ${title} ${artist || ""} ${folder} ${plText}`.toLowerCase();
-              let match = true;
-              for (let i = 0; i < tokens.length; i++) {
-                if (!hay.includes(tokens[i])) {
-                  match = false;
-                  break;
+        const playlistSongIds = selectedPlaylists.size
+          ? getActivePlaylistSongIds()
+          : null;
+        const hasActiveFilter =
+          selectedFolders.size > 0 || selectedPlaylists.size > 0;
+
+        if (hasActiveFilter) {
+          savedIndex.folders.forEach((f) => {
+            if (!playlistSongIds && !selectedFolders.has(f.id)) return;
+            const map = savedFolderSongs[f.id] || {};
+            for (const [id, [path, title, artist, folder]] of Object.entries(
+              map,
+            )) {
+              if (playlistSongIds && !playlistSongIds.has(String(id))) continue;
+              const plText = plMap.get(id) || "-";
+              if (tokens) {
+                const hay =
+                  `${id} ${title} ${artist || ""} ${folder} ${plText}`.toLowerCase();
+                let match = true;
+                for (let i = 0; i < tokens.length; i++) {
+                  if (!hay.includes(tokens[i])) {
+                    match = false;
+                    break;
+                  }
                 }
+                if (!match) continue;
               }
-              if (!match) continue;
+
+              count++;
+              const entry = { fid: f.id, id, path, title };
+              visibleSongEntries.push(entry);
+              visibleSongMap.set(id, entry);
+
+              const isCurrent = playingId === id;
+              const isPlaying = isCurrent && !isPaused;
+              const pendingNote = pendingSongTags[id] || "";
+
+              const tr = document.createElement("tr");
+              tr.dataset.songId = id;
+              if (isCurrent) {
+                tr.classList.add("is-playing");
+                activePlayingRow = tr;
+              }
+              if (pendingNote === "Pending Delete") {
+                tr.classList.add("pending-del");
+              }
+              rowBySongId.set(id, tr);
+
+              // Col 1: Select Checkbox
+              const tdChk = document.createElement("td");
+              const chk = document.createElement("input");
+              chk.type = "checkbox";
+              chk.className = "glass-chk song-chk";
+              chk.checked = selectedSongs.has(id);
+              chk.setAttribute("aria-label", `Select ${title}`);
+              tdChk.appendChild(chk);
+
+              // Col 2: ID
+              const tdId = document.createElement("td");
+              tdId.textContent = `#${id}`;
+
+              // Col 3: Title
+              const tdTitle = document.createElement("td");
+              const titleCell = document.createElement("div");
+              titleCell.className = "song-title-cell";
+
+              const titleSpan = document.createElement("span");
+              titleSpan.className = "song-title-text";
+              titleSpan.textContent = title;
+              titleSpan.title = title;
+              titleCell.appendChild(titleSpan);
+
+              if (pendingNote) {
+                const badge = document.createElement("span");
+                badge.className =
+                  pendingNote === "Pending Delete"
+                    ? "tag-pill danger"
+                    : "tag-pill info";
+                badge.textContent = pendingNote;
+                titleCell.appendChild(badge);
+              }
+              tdTitle.appendChild(titleCell);
+
+              // Col 4: Folder
+              const tdFolder = document.createElement("td");
+              const fBadge = document.createElement("span");
+              fBadge.className = "folder-badge";
+              fBadge.textContent = folder;
+              fBadge.title = folder;
+              tdFolder.appendChild(fBadge);
+
+              // Col 5: Playlists
+              const tdPl = document.createElement("td");
+              tdPl.className = "pl-cell";
+              tdPl.title = plText;
+              const plWrap = document.createElement("div");
+              plWrap.className = "pl-marquee";
+              const plSpan = document.createElement("span");
+              plSpan.className = "pl-marquee-text";
+              plSpan.textContent = plText;
+              plWrap.appendChild(plSpan);
+              tdPl.appendChild(plWrap);
+
+              // Col 6: Actions
+              const tdAct = document.createElement("td");
+              const actWrap = document.createElement("div");
+              actWrap.className = "row-actions";
+
+              const btnPlay = document.createElement("button");
+              btnPlay.type = "button";
+              btnPlay.className = isPlaying
+                ? "mini-action row-play-btn playing"
+                : "mini-action row-play-btn";
+              btnPlay.title = isPlaying ? "Pause" : "Play";
+              btnPlay.setAttribute("aria-label", isPlaying ? "Pause" : "Play");
+              btnPlay.innerHTML = SVG_ROW_PLAY;
+
+              const lnkDl = document.createElement("a");
+              lnkDl.href = enc(path);
+              lnkDl.download = path.split("/").pop() || "";
+              lnkDl.className = "mini-action row-dl-btn";
+              lnkDl.title = "Download";
+              lnkDl.setAttribute("aria-label", `Download ${title}`);
+              lnkDl.innerHTML = SVG_DL;
+
+              const btnRen = document.createElement("button");
+              btnRen.type = "button";
+              btnRen.className = "mini-action row-edit-btn";
+              btnRen.title = "Edit Title & Playlists";
+              btnRen.setAttribute("aria-label", `Edit ${title}`);
+              btnRen.innerHTML = SVG_EDIT;
+
+              const btnDel = document.createElement("button");
+              btnDel.type = "button";
+              btnDel.className = "mini-action danger row-del-btn";
+              btnDel.title = "Delete";
+              btnDel.setAttribute("aria-label", `Delete ${title}`);
+              btnDel.innerHTML = SVG_TRASH;
+
+              actWrap.append(btnPlay, lnkDl, btnRen, btnDel);
+              tdAct.appendChild(actWrap);
+
+              tr.append(tdChk, tdId, tdTitle, tdFolder, tdPl, tdAct);
+              frag.appendChild(tr);
             }
-
-            count++;
-            const entry = { fid: f.id, id, path, title };
-            visibleSongEntries.push(entry);
-            visibleSongMap.set(id, entry);
-
-            const isCurrent = playingId === id;
-            const isPlaying = isCurrent && !isPaused;
-            const pendingNote = pendingSongTags[id] || "";
-
-            const tr = document.createElement("tr");
-            tr.dataset.songId = id;
-            if (isCurrent) {
-              tr.classList.add("is-playing");
-              activePlayingRow = tr;
-            }
-            if (pendingNote === "Pending Delete") {
-              tr.classList.add("pending-del");
-            }
-            rowBySongId.set(id, tr);
-
-            // Col 1: Select Checkbox
-            const tdChk = document.createElement("td");
-            const chk = document.createElement("input");
-            chk.type = "checkbox";
-            chk.className = "glass-chk song-chk";
-            chk.checked = selectedSongs.has(id);
-            chk.setAttribute("aria-label", `Select ${title}`);
-            tdChk.appendChild(chk);
-
-            // Col 2: ID
-            const tdId = document.createElement("td");
-            tdId.textContent = `#${id}`;
-
-            // Col 3: Title
-            const tdTitle = document.createElement("td");
-            const titleCell = document.createElement("div");
-            titleCell.className = "song-title-cell";
-
-            const titleSpan = document.createElement("span");
-            titleSpan.className = "song-title-text";
-            titleSpan.textContent = title;
-            titleSpan.title = title;
-            titleCell.appendChild(titleSpan);
-
-            if (pendingNote) {
-              const badge = document.createElement("span");
-              badge.className =
-                pendingNote === "Pending Delete"
-                  ? "tag-pill danger"
-                  : "tag-pill info";
-              badge.textContent = pendingNote;
-              titleCell.appendChild(badge);
-            }
-            tdTitle.appendChild(titleCell);
-
-            // Col 4: Folder
-            const tdFolder = document.createElement("td");
-            const fBadge = document.createElement("span");
-            fBadge.className = "folder-badge";
-            fBadge.textContent = folder;
-            fBadge.title = folder;
-            tdFolder.appendChild(fBadge);
-
-            // Col 5: Playlists
-            const tdPl = document.createElement("td");
-            tdPl.className = "pl-cell";
-            tdPl.title = plText;
-            const plWrap = document.createElement("div");
-            plWrap.className = "pl-marquee";
-            const plSpan = document.createElement("span");
-            plSpan.className = "pl-marquee-text";
-            plSpan.textContent = plText;
-            plWrap.appendChild(plSpan);
-            tdPl.appendChild(plWrap);
-
-            // Col 6: Actions
-            const tdAct = document.createElement("td");
-            const actWrap = document.createElement("div");
-            actWrap.className = "row-actions";
-
-            const btnPlay = document.createElement("button");
-            btnPlay.type = "button";
-            btnPlay.className = isPlaying
-              ? "mini-action row-play-btn playing"
-              : "mini-action row-play-btn";
-            btnPlay.title = isPlaying ? "Pause" : "Play";
-            btnPlay.setAttribute("aria-label", isPlaying ? "Pause" : "Play");
-            btnPlay.innerHTML = SVG_ROW_PLAY;
-
-            const lnkDl = document.createElement("a");
-            lnkDl.href = enc(path);
-            lnkDl.download = path.split("/").pop() || "";
-            lnkDl.className = "mini-action row-dl-btn";
-            lnkDl.title = "Download";
-            lnkDl.setAttribute("aria-label", `Download ${title}`);
-            lnkDl.innerHTML = SVG_DL;
-
-            const btnRen = document.createElement("button");
-            btnRen.type = "button";
-            btnRen.className = "mini-action row-edit-btn";
-            btnRen.title = "Edit Title & Playlists";
-            btnRen.setAttribute("aria-label", `Edit ${title}`);
-            btnRen.innerHTML = SVG_EDIT;
-
-            const btnDel = document.createElement("button");
-            btnDel.type = "button";
-            btnDel.className = "mini-action danger row-del-btn";
-            btnDel.title = "Delete";
-            btnDel.setAttribute("aria-label", `Delete ${title}`);
-            btnDel.innerHTML = SVG_TRASH;
-
-            actWrap.append(btnPlay, lnkDl, btnRen, btnDel);
-            tdAct.appendChild(actWrap);
-
-            tr.append(tdChk, tdId, tdTitle, tdFolder, tdPl, tdAct);
-            frag.appendChild(tr);
-          }
-        });
+          });
+        }
 
         lastVisibleSongCount = count;
         updatePanelMeta();
@@ -4954,11 +5109,14 @@
           const td = document.createElement("td");
           td.colSpan = 6;
           td.className = "table-empty-cell";
-          td.textContent = !selectedFolders.size
-            ? "Select a folder on the left to load its songs"
-            : searchQuery
-              ? "No matching songs found"
-              : "No songs in selected folder(s)";
+          td.textContent =
+            !selectedFolders.size && !selectedPlaylists.size
+              ? "Select a folder or playlist on the left to load its songs"
+              : searchQuery
+                ? "No matching songs found"
+                : selectedPlaylists.size
+                  ? "No songs linked to selected playlist(s)"
+                  : "No songs in selected folder(s)";
           tr.appendChild(td);
           elSongTable.replaceChildren(tr);
           syncBulkUI();
@@ -5356,12 +5514,17 @@
           draftPlaylistData[newId] = draftPlaylistData[oldId] || [];
           delete draftPlaylistData[oldId];
           markJsonDeleted(`db/playlists/${oldId}.json`);
+          if (selectedPlaylists.has(oldId)) {
+            selectedPlaylists.delete(oldId);
+            selectedPlaylists.add(newId);
+          }
         }
         p.id = newId;
         p.name = newName.trim();
         p._tag = p._tag === "Unsaved" ? "Unsaved" : "Pending Rename";
         markJsonDirty(`db/playlists/${newId}.json`);
         renderPlaylists();
+        if (selectedPlaylists.size > 0) renderSongs();
         log(`Queued rename to "${p.name}". Click Save All to apply.`, "dirty");
       }
 
@@ -5379,6 +5542,10 @@
         );
         markJsonDeleted(`db/playlists/${p.id}.json`);
         renderPlaylists();
+        if (selectedPlaylists.delete(p.id)) {
+          pruneSongSelectionForPlaylists();
+          renderSongs();
+        }
         log(
           `Queued delete playlist "${p.name}". Click Save All to apply.`,
           "dirty",
@@ -5443,6 +5610,7 @@
 
         syncDraftCounts();
         renderPlaylists();
+        if (selectedPlaylists.size > 0) pruneSongSelectionForPlaylists();
         renderSongs();
         log(`Updated #${songId}. Click Save All to apply.`, "dirty");
       }
@@ -5565,6 +5733,10 @@
         syncDraftCounts();
         renderFolders();
         renderPlaylists();
+        if (selectedPlaylists.size > 0) {
+          pruneSongSelectionForPlaylists();
+          renderSongs();
+        }
         validateJsonBadge();
         return true;
       }
@@ -5582,6 +5754,11 @@
         draftPlaylistData = clone(savedPlaylistData);
         jsonPaneLoadedPath = null;
         clearPending();
+        selectedPlaylists = new Set(
+          savedIndex.playlists
+            .map((p) => p.id)
+            .filter((id) => selectedPlaylists.has(id)),
+        );
         renderAll();
         log("Discarded unsaved changes.", "ok");
       };

@@ -605,6 +605,8 @@
         border-radius: var(--radius-md);
         border: 1px solid transparent;
         background: rgba(255, 255, 255, 0.04);
+        cursor: pointer;
+        user-select: none;
         transition:
           background 0.14s,
           border-color 0.14s;
@@ -613,10 +615,6 @@
       .entity-item:hover {
         background: var(--glass-card-hover);
         border-color: rgba(255, 255, 255, 0.12);
-      }
-
-      #plList .entity-item {
-        cursor: pointer;
       }
 
       .entity-item.is-active {
@@ -1239,6 +1237,15 @@
       .songs-table tbody tr {
         background: rgba(255, 255, 255, 0.035);
         transition: background 0.12s ease;
+      }
+
+      .glass-btn[hidden] {
+        display: none;
+      }
+
+      .songs-table tbody tr[data-song-id] {
+        cursor: pointer;
+        user-select: none;
       }
 
       .songs-table tbody tr:hover {
@@ -2007,7 +2014,7 @@
             >
               <circle cx="12" cy="12" r="3"></circle>
               <path
-                d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l-.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"
+                d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"
               ></path>
             </svg>
           </a>
@@ -2600,6 +2607,7 @@
 
       const ART_AMBIENT_KEY = "glass_player_art_ambient_v1";
       const MAX_HIGHLIGHT_CHARS = 120000;
+      const LARGE_JSON_DEBOUNCE_CHARS = 15000;
 
       const $ = (id) => document.getElementById(id);
       const clone =
@@ -2679,6 +2687,7 @@
       const elPanelMeta = $("panelMeta");
       const elBulkBar = $("bulkBar");
       const elBulkCount = $("bulkCount");
+      const elBtnBulkDelete = $("btnBulkDelete");
       const elChkAllSongs = $("chkAllSongs");
       const elChkAllFolders = $("chkAllFolders");
       const elChkAllPlaylists = $("chkAllPlaylists");
@@ -2730,10 +2739,10 @@
       let visibleSongMap = new Map();
       let rowBySongId = new Map();
       let activePlayingRow = null;
-      let activeSelectedRow = null;
       let activeMarqueeEl = null;
       let selectedTrackId = null;
       let lastVisibleSongCount = 0;
+      let cachedSongPlaylistMap = null;
 
       // Concurrency & async lifecycle guards
       let busyDepth = 0;
@@ -2741,8 +2750,10 @@
       const inFlightFolders = new Map();
       let marqueeRafId = 0;
       let hlRafId = 0;
+      let hlTimer = 0;
       let jsonValTimer = 0;
       let lastPvCurSec = -1;
+      let pvDurSec = 100;
 
       function isBusy() {
         return busyDepth > 0;
@@ -2798,11 +2809,10 @@
         return `${m}:${sec < 10 ? "0" : ""}${sec}`;
       }
 
-      function updateSliderFill(el) {
-        const min = parseFloat(el.min) || 0;
-        const max = parseFloat(el.max) || 100;
-        const val = parseFloat(el.value) || 0;
-        const pct = max > min ? ((val - min) / (max - min)) * 100 : 0;
+      function updateSliderFill(el, val = null, max = null) {
+        const maxNum = max !== null ? max : parseFloat(el.max) || 100;
+        const valNum = val !== null ? val : parseFloat(el.value) || 0;
+        const pct = maxNum > 0 ? (valNum / maxNum) * 100 : 0;
         const pctStr = `${pct.toFixed(1)}%`;
         if (el._lastPct !== pctStr) {
           el._lastPct = pctStr;
@@ -2831,8 +2841,8 @@
         ? Math.min(1, Math.max(0, savedVol))
         : 0.5;
       elPvVol.value = String(elPreviewAudio.volume);
-      updateSliderFill(elPvVol);
-      updateSliderFill(elPvSeek);
+      updateSliderFill(elPvVol, elPreviewAudio.volume, 1);
+      updateSliderFill(elPvSeek, 0, 100);
 
       // === Custom Glass Modal Helpers (Confirm / Prompt / Edit Song) ===
       let modalResolve = null;
@@ -3187,20 +3197,25 @@
       function stopPreview() {
         playReqToken++;
         switchingTrack = false;
-        elPreviewAudio.pause();
-        elPreviewAudio.removeAttribute("src");
-        elPreviewAudio.load();
+        if (!elPreviewAudio.paused) elPreviewAudio.pause();
+        if (elPreviewAudio.hasAttribute("src")) {
+          elPreviewAudio.removeAttribute("src");
+          elPreviewAudio.load();
+        }
         revokePlayingBlob();
-        playingId = null;
-        lastPvCurSec = -1;
-        elPreviewTitle.textContent = "Idle";
-        elPreviewTitle.classList.add("idle");
-        elPvCur.textContent = "0:00";
-        elPvDur.textContent = "0:00";
-        elPvSeek.value = 0;
-        updateSliderFill(elPvSeek);
-        syncPreviewPlayBtn();
-        syncSongPlayStates(false);
+        if (playingId !== null) {
+          playingId = null;
+          lastPvCurSec = -1;
+          pvDurSec = 100;
+          elPreviewTitle.textContent = "Idle";
+          elPreviewTitle.classList.add("idle");
+          elPvCur.textContent = "0:00";
+          elPvDur.textContent = "0:00";
+          elPvSeek.value = 0;
+          updateSliderFill(elPvSeek, 0, 100);
+          syncPreviewPlayBtn();
+          syncSongPlayStates(false);
+        }
       }
 
       let volSaveTimer = 0;
@@ -3210,8 +3225,9 @@
           () => safeStorageSet("sd_vol", String(elPreviewAudio.volume)),
           150,
         );
-        elPvVol.value = String(elPreviewAudio.volume);
-        updateSliderFill(elPvVol);
+        const v = elPreviewAudio.volume;
+        elPvVol.value = String(v);
+        updateSliderFill(elPvVol, v, 1);
         syncPreviewVolIcons();
       };
 
@@ -3219,8 +3235,6 @@
         const v = parseFloat(elPvVol.value);
         elPreviewAudio.volume = v;
         elPreviewAudio.muted = v === 0;
-        updateSliderFill(elPvVol);
-        syncPreviewVolIcons();
       });
 
       $("pvMuteBtn").onclick = () => {
@@ -3255,19 +3269,19 @@
       };
 
       elPreviewAudio.addEventListener("loadedmetadata", () => {
-        const dur = Number.isFinite(elPreviewAudio.duration)
+        pvDurSec = Number.isFinite(elPreviewAudio.duration)
           ? elPreviewAudio.duration
           : 100;
-        elPvSeek.max = dur;
-        elPvDur.textContent = fmtTime(dur);
-        updateSliderFill(elPvSeek);
+        elPvSeek.max = pvDurSec;
+        elPvDur.textContent = fmtTime(pvDurSec);
+        updateSliderFill(elPvSeek, 0, pvDurSec);
       });
 
       elPreviewAudio.addEventListener("timeupdate", () => {
         if (pvSeeking) return;
         const cur = elPreviewAudio.currentTime || 0;
         elPvSeek.value = cur;
-        updateSliderFill(elPvSeek);
+        updateSliderFill(elPvSeek, cur, pvDurSec);
         const sec = Math.floor(cur);
         if (sec !== lastPvCurSec) {
           lastPvCurSec = sec;
@@ -3283,7 +3297,7 @@
         const val = parseFloat(elPvSeek.value);
         lastPvCurSec = Math.floor(val);
         elPvCur.textContent = fmtTime(val);
-        updateSliderFill(elPvSeek);
+        updateSliderFill(elPvSeek, val, pvDurSec);
       });
       const commitPvSeek = () => {
         if (!pvSeeking) return;
@@ -3302,7 +3316,7 @@
       function setRowPlayingState(tr, isCurrent, isPlaying) {
         if (!tr) return;
         tr.classList.toggle("is-playing", isCurrent);
-        const btn = tr.querySelector(".row-play-btn");
+        const btn = tr._playBtn || tr.querySelector(".row-play-btn");
         if (btn) {
           btn.classList.toggle("playing", isPlaying);
           btn.title = isPlaying ? "Pause" : "Play";
@@ -3342,7 +3356,7 @@
         elPreviewTitle.classList.add("idle");
         elPvSeek.value = 0;
         elPvCur.textContent = "0:00";
-        updateSliderFill(elPvSeek);
+        updateSliderFill(elPvSeek, 0, pvDurSec);
         syncPreviewPlayBtn();
         syncSongPlayStates(false);
       };
@@ -3368,12 +3382,13 @@
         playingId = id;
         selectedTrackId = id;
         lastPvCurSec = -1;
+        pvDurSec = 100;
         elPreviewTitle.textContent = title;
         elPreviewTitle.classList.remove("idle");
         elPvCur.textContent = "0:00";
         elPvDur.textContent = "0:00";
         elPvSeek.value = 0;
-        updateSliderFill(elPvSeek);
+        updateSliderFill(elPvSeek, 0, 100);
         syncPreviewPlayBtn();
         syncSongPlayStates(true);
         applyMarqueeSelection();
@@ -3433,18 +3448,18 @@
         );
       }
 
-      function markJsonDirty(path) {
+      function markJsonDirty(path, deferUI = false) {
         deletedJson.delete(path);
         dirtyJson.add(path);
         indexDirty = true;
-        updatePendingUI();
+        if (!deferUI) updatePendingUI();
       }
 
-      function markJsonDeleted(path) {
+      function markJsonDeleted(path, deferUI = false) {
         dirtyJson.delete(path);
         deletedJson.add(path);
         indexDirty = true;
-        updatePendingUI();
+        if (!deferUI) updatePendingUI();
       }
 
       function updatePendingUI() {
@@ -3735,13 +3750,14 @@
           const existingByPath = {};
           let maxId = Math.max(0, (savedIndex.nextId || 1) - 1);
           Object.values(savedFolderSongs).forEach((map) => {
-            Object.entries(map || {}).forEach(([id, entry]) => {
+            for (const id in map) {
+              const entry = map[id];
               const num = Number(id);
               if (num > maxId) maxId = num;
               if (entry && entry[0]) {
                 existingByPath[entry[0].toLowerCase()] = { id, entry };
               }
-            });
+            }
           });
 
           const existingFolderNames = {};
@@ -3992,7 +4008,8 @@
 
               const folderMap = savedFolderSongs[fid] || {};
               const oldPathLower = `songs/${fid}/${oldName}`.toLowerCase();
-              Object.values(folderMap).forEach((entry) => {
+              for (const id in folderMap) {
+                const entry = folderMap[id];
                 if (
                   entry &&
                   entry[0] &&
@@ -4001,7 +4018,7 @@
                   entry[0] = `songs/${fid}/${newName}`;
                   entry[1] = newName.replace(/\.mp3$/i, "").replace(/_/g, " ");
                 }
-              });
+              }
 
               renamedCount++;
             } catch (fileErr) {
@@ -4046,11 +4063,14 @@
 
       async function ensureFoldersLoaded(folderIds) {
         const epoch = loadEpoch;
-        const needed = folderIds.filter(
-          (fid) =>
-            !loadedFolders.has(fid) &&
-            savedIndex.folders.some((f) => f.id === fid),
-        );
+        const savedFolderSet = new Set(savedIndex.folders.map((f) => f.id));
+        const needed = [];
+        for (let i = 0; i < folderIds.length; i++) {
+          const fid = folderIds[i];
+          if (!loadedFolders.has(fid) && savedFolderSet.has(fid)) {
+            needed.push(fid);
+          }
+        }
         if (!needed.length) return;
 
         const fresh = [];
@@ -4121,6 +4141,7 @@
             selectedFolders = new Set();
             selectedPlaylists = new Set();
             jsonPaneLoadedPath = null;
+            invalidatePlaylistMap();
             clearPending();
             renderAll();
             log(
@@ -4138,12 +4159,12 @@
             selectedFolders = new Set(
               savedIndex.folders
                 .map((f) => f.id)
-                .filter((id) => prevSelected.has(id)),
+                .filter((id) => selectedFolders.has(id)),
             );
             selectedPlaylists = new Set(
               savedIndex.playlists
                 .map((p) => p.id)
-                .filter((id) => prevSelectedPlaylists.has(id)),
+                .filter((id) => selectedPlaylists.has(id)),
             );
           } else {
             selectedFolders = new Set();
@@ -4186,6 +4207,7 @@
           draftFolderSongs = clone(savedFolderSongs);
           draftPlaylistData = clone(savedPlaylistData);
           jsonPaneLoadedPath = null;
+          invalidatePlaylistMap();
 
           clearPending();
           renderAll(prevJsonPath);
@@ -4214,6 +4236,10 @@
         loadFromRoot(true);
       };
 
+      function invalidatePlaylistMap() {
+        cachedSongPlaylistMap = null;
+      }
+
       function syncDraftCounts() {
         const ts = nowSec();
         draftIndex.updated = ts;
@@ -4227,6 +4253,7 @@
           p.count = (draftPlaylistData[p.id] || []).length;
           p.v = ts;
         });
+        invalidatePlaylistMap();
       }
 
       function cleanIndexForSave() {
@@ -4250,8 +4277,9 @@
         };
       }
 
-      // O(TotalPlaylistEntries) lookup table instead of O(Songs * Playlists * Items)
-      function buildSongPlaylistMap() {
+      // Cached O(TotalPlaylistEntries) lookup table (rebuilt only when playlists change)
+      function getSongPlaylistMap() {
+        if (cachedSongPlaylistMap) return cachedSongPlaylistMap;
         const map = new Map();
         for (const p of draftIndex.playlists) {
           const ids = draftPlaylistData[p.id];
@@ -4262,16 +4290,32 @@
             map.set(sid, prev ? `${prev}, ${p.name}` : p.name);
           }
         }
+        cachedSongPlaylistMap = map;
         return map;
       }
 
-      // === SVG Icons ===
+      // === SVG Icons & Pre-Parsed Song Row Template ===
       const SVG_FOLDER = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>`;
       const SVG_PLAYLIST = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"></line><line x1="8" y1="12" x2="21" y2="12"></line><line x1="8" y1="18" x2="21" y2="18"></line><line x1="3" y1="6" x2="3.01" y2="6"></line><line x1="3" y1="12" x2="3.01" y2="12"></line><line x1="3" y1="18" x2="3.01" y2="18"></line></svg>`;
       const SVG_EDIT = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg>`;
       const SVG_TRASH = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path></svg>`;
       const SVG_DL = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>`;
       const SVG_ROW_PLAY = `<svg class="ic-play" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"></path></svg><svg class="ic-pause" viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h4v14H6zm8 0h4v14h-4z"></path></svg>`;
+
+      const songRowTpl = document.createElement("template");
+      songRowTpl.innerHTML = `<tr>
+        <td><input type="checkbox" class="glass-chk song-chk"></td>
+        <td></td>
+        <td><div class="song-title-cell"><span class="song-title-text"></span></div></td>
+        <td><span class="folder-badge"></span></td>
+        <td class="pl-cell"><div class="pl-marquee"><span class="pl-marquee-text"></span></div></td>
+        <td><div class="row-actions">
+          <button type="button" class="mini-action row-play-btn">${SVG_ROW_PLAY}</button>
+          <a class="mini-action row-dl-btn" title="Download">${SVG_DL}</a>
+          <button type="button" class="mini-action row-edit-btn" title="Edit Title &amp; Playlists">${SVG_EDIT}</button>
+          <button type="button" class="mini-action danger row-del-btn" title="Delete">${SVG_TRASH}</button>
+        </div></td>
+      </tr>`;
 
       // === Render Functions ===
       function updatePanelMeta() {
@@ -4313,6 +4357,21 @@
           sel.value = prev;
         }
       }
+      const entityRowTpl = document.createElement("template");
+      entityRowTpl.innerHTML = `<li class="entity-item">
+        <div class="entity-main">
+          <input type="checkbox" class="glass-chk" />
+          <span class="entity-icon" style="display: contents"></span>
+          <div class="entity-text">
+            <span class="entity-name"></span>
+          </div>
+          <span class="count-pill"></span>
+        </div>
+        <div class="entity-actions">
+          <button type="button" class="mini-action" data-action="rename" title="Rename">${SVG_EDIT}</button>
+          <button type="button" class="mini-action danger" data-action="delete" title="Delete">${SVG_TRASH}</button>
+        </div>
+      </li>`;
 
       function buildEntityRow(
         id,
@@ -4325,36 +4384,30 @@
         chkClass = "folder-chk",
         chkLabelPrefix = "Filter folder",
       ) {
-        const li = document.createElement("li");
-        li.className = "entity-item";
+        const li = entityRowTpl.content.firstElementChild.cloneNode(true);
         if (checked) li.classList.add("is-active");
         li.dataset.entityId = id;
 
-        const main = document.createElement("div");
-        main.className = "entity-main";
+        const main = li.firstElementChild;
+        const chk = main.children[0];
+        const iconWrap = main.children[1];
+        const text = main.children[2];
+        const pill = main.children[3];
 
         if (withCheckbox) {
-          const chk = document.createElement("input");
-          chk.type = "checkbox";
           chk.className = `glass-chk ${chkClass}`;
           chk.checked = checked;
           chk.setAttribute("aria-label", `${chkLabelPrefix} ${name}`);
-          main.appendChild(chk);
+          li._chk = chk;
+        } else {
+          chk.remove();
         }
 
-        const iconWrap = document.createElement("span");
-        iconWrap.style.display = "contents";
         iconWrap.innerHTML = iconSvg;
-        main.appendChild(iconWrap);
 
-        const text = document.createElement("div");
-        text.className = "entity-text";
-
-        const nm = document.createElement("span");
-        nm.className = "entity-name";
+        const nm = text.firstElementChild;
         nm.textContent = name;
         nm.title = name;
-        text.appendChild(nm);
 
         if (tag) {
           const badge = document.createElement("span");
@@ -4363,42 +4416,23 @@
           text.appendChild(badge);
         }
 
-        const pill = document.createElement("span");
-        pill.className = "count-pill";
         pill.textContent = String(count);
 
-        main.append(text, pill);
+        const acts = li.lastElementChild;
+        acts.children[0].setAttribute("aria-label", `Rename ${name}`);
+        acts.children[1].setAttribute("aria-label", `Delete ${name}`);
 
-        const acts = document.createElement("div");
-        acts.className = "entity-actions";
-
-        const btnRen = document.createElement("button");
-        btnRen.type = "button";
-        btnRen.className = "mini-action";
-        btnRen.dataset.action = "rename";
-        btnRen.title = "Rename";
-        btnRen.setAttribute("aria-label", `Rename ${name}`);
-        btnRen.innerHTML = SVG_EDIT;
-
-        const btnDel = document.createElement("button");
-        btnDel.type = "button";
-        btnDel.className = "mini-action danger";
-        btnDel.dataset.action = "delete";
-        btnDel.title = "Delete";
-        btnDel.setAttribute("aria-label", `Delete ${name}`);
-        btnDel.innerHTML = SVG_TRASH;
-
-        acts.append(btnRen, btnDel);
-        li.append(main, acts);
         return li;
       }
 
       function getActivePlaylistSongIds() {
         const ids = new Set();
         selectedPlaylists.forEach((pid) => {
-          (draftPlaylistData[pid] || []).forEach((sid) => {
-            ids.add(String(sid));
-          });
+          const arr = draftPlaylistData[pid];
+          if (!arr) return;
+          for (let i = 0; i < arr.length; i++) {
+            ids.add(String(arr[i]));
+          }
         });
         return ids;
       }
@@ -4410,7 +4444,47 @@
         }
       }
 
-      async function togglePlaylistSelection(pid, shouldSelect) {
+      async function toggleFolderSelection(fid, shouldSelect, li = null) {
+        const fObj = draftIndex.folders.find((x) => x.id === fid);
+        if (shouldSelect) {
+          if (selectedPlaylists.size > 0) {
+            selectedPlaylists.clear();
+            selectedSongs.clear();
+            renderPlaylists();
+          }
+          selectedFolders.add(fid);
+          if (fObj && fObj._savedId) selectedFolders.add(fObj._savedId);
+          if (activePane !== "songs") setPane("songs");
+        } else {
+          selectedFolders.delete(fid);
+          if (fObj && fObj._savedId) selectedFolders.delete(fObj._savedId);
+          const fMap = savedFolderSongs[fid];
+          if (fMap) {
+            for (const id in fMap) selectedSongs.delete(id);
+          }
+          if (fObj && fObj._savedId && savedFolderSongs[fObj._savedId]) {
+            for (const id in savedFolderSongs[fObj._savedId]) {
+              selectedSongs.delete(id);
+            }
+          }
+        }
+
+        if (li) {
+          li.classList.toggle("is-active", shouldSelect);
+          const chk = li._chk || li.querySelector(".folder-chk");
+          if (chk && chk.checked !== shouldSelect) chk.checked = shouldSelect;
+          syncAllFoldersCheckbox();
+        } else {
+          renderFolders();
+        }
+
+        if (shouldSelect) {
+          await ensureFoldersLoaded([fid]);
+        }
+        renderSongs();
+      }
+
+      async function togglePlaylistSelection(pid, shouldSelect, li = null) {
         if (shouldSelect) {
           if (selectedFolders.size > 0) {
             selectedFolders.clear();
@@ -4424,7 +4498,14 @@
           pruneSongSelectionForPlaylists();
         }
 
-        renderPlaylists();
+        if (li) {
+          li.classList.toggle("is-active", shouldSelect);
+          const chk = li._chk || li.querySelector(".pl-chk");
+          if (chk && chk.checked !== shouldSelect) chk.checked = shouldSelect;
+          syncAllPlaylistsCheckbox();
+        } else {
+          renderPlaylists();
+        }
 
         if (selectedPlaylists.size > 0) {
           await ensureFoldersLoaded(savedIndex.folders.map((f) => f.id));
@@ -4432,43 +4513,31 @@
         renderSongs();
       }
 
-      // Event Delegation for Folders Sidebar
-      elFolderList.addEventListener("change", async (e) => {
+      // Event Delegation for Folders Sidebar (Checkbox + Row Click Multi-Select)
+      elFolderList.addEventListener("change", (e) => {
         const chk = e.target.closest(".folder-chk");
         if (!chk) return;
         const li = chk.closest("li[data-entity-id]");
         if (!li) return;
-        const fid = li.dataset.entityId;
-        if (chk.checked) {
-          if (selectedPlaylists.size > 0) {
-            selectedPlaylists.clear();
-            selectedSongs.clear();
-            renderPlaylists();
-          }
-          selectedFolders.add(fid);
-          li.classList.add("is-active");
-          syncAllFoldersCheckbox();
-          await ensureFoldersLoaded([fid]);
-        } else {
-          selectedFolders.delete(fid);
-          li.classList.remove("is-active");
-          Object.keys(savedFolderSongs[fid] || {}).forEach((id) =>
-            selectedSongs.delete(id),
-          );
-          syncAllFoldersCheckbox();
-        }
-        renderSongs();
+        toggleFolderSelection(li.dataset.entityId, chk.checked, li);
       });
 
       elFolderList.addEventListener("click", (e) => {
-        const btn = e.target.closest("button[data-action]");
-        if (!btn) return;
-        const li = btn.closest("li[data-entity-id]");
+        const li = e.target.closest("li[data-entity-id]");
         if (!li) return;
-        const f = draftIndex.folders.find((x) => x.id === li.dataset.entityId);
-        if (!f) return;
-        if (btn.dataset.action === "rename") renameFolder(f);
-        else if (btn.dataset.action === "delete") deleteFolder(f);
+        const fid = li.dataset.entityId;
+
+        const btn = e.target.closest("button[data-action]");
+        if (btn) {
+          const f = draftIndex.folders.find((x) => x.id === fid);
+          if (!f) return;
+          if (btn.dataset.action === "rename") renameFolder(f);
+          else if (btn.dataset.action === "delete") deleteFolder(f);
+          return;
+        }
+
+        if (e.target.closest(".folder-chk")) return;
+        toggleFolderSelection(fid, !selectedFolders.has(fid), li);
       });
 
       // Event Delegation for Playlists Sidebar (Checkbox + Row Click Multi-Select)
@@ -4477,7 +4546,7 @@
         if (!chk) return;
         const li = chk.closest("li[data-entity-id]");
         if (!li) return;
-        togglePlaylistSelection(li.dataset.entityId, chk.checked);
+        togglePlaylistSelection(li.dataset.entityId, chk.checked, li);
       });
 
       elPlList.addEventListener("click", (e) => {
@@ -4494,30 +4563,32 @@
           return;
         }
 
-        // Let the checkbox's own change event handle direct checkbox clicks
         if (e.target.closest(".pl-chk")) return;
-
-        togglePlaylistSelection(pid, !selectedPlaylists.has(pid));
+        togglePlaylistSelection(pid, !selectedPlaylists.has(pid), li);
       });
 
       function syncAllFoldersCheckbox() {
-        const ids = draftIndex.folders.map((f) => f.id);
-        const allChecked =
-          ids.length > 0 && ids.every((id) => selectedFolders.has(id));
-        const someChecked = ids.some((id) => selectedFolders.has(id));
-        elChkAllFolders.checked = allChecked;
-        elChkAllFolders.indeterminate = !allChecked && someChecked;
-        elChkAllFolders.disabled = ids.length === 0;
+        const total = draftIndex.folders.length;
+        let checkedCount = 0;
+        for (let i = 0; i < total; i++) {
+          if (selectedFolders.has(draftIndex.folders[i].id)) checkedCount++;
+        }
+        elChkAllFolders.checked = total > 0 && checkedCount === total;
+        elChkAllFolders.indeterminate =
+          checkedCount > 0 && checkedCount < total;
+        elChkAllFolders.disabled = total === 0;
       }
 
       function syncAllPlaylistsCheckbox() {
-        const ids = draftIndex.playlists.map((p) => p.id);
-        const allChecked =
-          ids.length > 0 && ids.every((id) => selectedPlaylists.has(id));
-        const someChecked = ids.some((id) => selectedPlaylists.has(id));
-        elChkAllPlaylists.checked = allChecked;
-        elChkAllPlaylists.indeterminate = !allChecked && someChecked;
-        elChkAllPlaylists.disabled = ids.length === 0;
+        const total = draftIndex.playlists.length;
+        let checkedCount = 0;
+        for (let i = 0; i < total; i++) {
+          if (selectedPlaylists.has(draftIndex.playlists[i].id)) checkedCount++;
+        }
+        elChkAllPlaylists.checked = total > 0 && checkedCount === total;
+        elChkAllPlaylists.indeterminate =
+          checkedCount > 0 && checkedCount < total;
+        elChkAllPlaylists.disabled = total === 0;
       }
 
       elChkAllFolders.onchange = async (e) => {
@@ -4529,6 +4600,7 @@
           }
           const allIds = draftIndex.folders.map((f) => f.id);
           selectedFolders = new Set(allIds);
+          if (activePane !== "songs") setPane("songs");
           renderFolders();
           await ensureFoldersLoaded(allIds);
         } else {
@@ -4639,10 +4711,6 @@
       function applyMarqueeSelection() {
         cancelAnimationFrame(marqueeRafId);
 
-        if (activeSelectedRow) {
-          activeSelectedRow.classList.remove("is-selected");
-          activeSelectedRow = null;
-        }
         if (activeMarqueeEl) {
           activeMarqueeEl.classList.remove("is-scrolling");
           activeMarqueeEl.style.removeProperty("--scroll-dist");
@@ -4650,19 +4718,18 @@
           activeMarqueeEl = null;
         }
 
-        if (!selectedTrackId) return;
-        const row = rowBySongId.get(selectedTrackId);
+        const focusId = selectedTrackId || playingId;
+        if (!focusId) return;
+        const row = rowBySongId.get(focusId);
         if (!row) return;
-        row.classList.add("is-selected");
-        activeSelectedRow = row;
 
-        const wrap = row.querySelector(".pl-marquee");
-        const txt = row.querySelector(".pl-marquee-text");
+        const wrap = row._plWrap || row.querySelector(".pl-marquee");
+        const txt = row._plText || row.querySelector(".pl-marquee-text");
         if (!wrap || !txt) return;
 
         // Defer layout read to rAF to avoid forced synchronous reflow
         marqueeRafId = requestAnimationFrame(() => {
-          if (activeSelectedRow !== row) return;
+          if (rowBySongId.get(focusId) !== row) return;
           const overflow = txt.scrollWidth - wrap.clientWidth;
           if (overflow > 2) {
             const dur = Math.max(3.5, overflow / 32).toFixed(2);
@@ -4688,7 +4755,28 @@
           checkedVisible > 0 && checkedVisible < visibleCount;
 
         elBulkBar.hidden = selectedSongs.size === 0 || activePane !== "songs";
+        elBtnBulkDelete.hidden = selectedPlaylists.size > 0;
         elBulkCount.textContent = `${selectedSongs.size} selected`;
+      }
+
+      function toggleSongSelection(id, shouldSelect, tr = rowBySongId.get(id)) {
+        if (shouldSelect) {
+          selectedSongs.add(id);
+          selectedTrackId = id;
+        } else {
+          selectedSongs.delete(id);
+          if (selectedTrackId === id) selectedTrackId = null;
+        }
+
+        if (tr) {
+          tr.classList.toggle("is-selected", shouldSelect);
+          const chk = tr._chk || tr.querySelector(".song-chk");
+          if (chk && chk.checked !== shouldSelect) chk.checked = shouldSelect;
+        }
+
+        syncBulkUI();
+        applyMarqueeSelection();
+        syncPreviewPlayBtn();
       }
 
       async function downloadSongFile(path) {
@@ -4718,22 +4806,32 @@
 
       elChkAllSongs.onchange = (e) => {
         const check = e.target.checked;
-        visibleSongEntries.forEach(({ id }) => {
+        for (let i = 0; i < visibleSongEntries.length; i++) {
+          const id = visibleSongEntries[i].id;
           if (check) selectedSongs.add(id);
           else selectedSongs.delete(id);
-        });
-        elSongTable
-          .querySelectorAll(".song-chk")
-          .forEach((c) => (c.checked = check));
+          const tr = rowBySongId.get(id);
+          if (tr) {
+            tr.classList.toggle("is-selected", check);
+            if (tr._chk) tr._chk.checked = check;
+          }
+        }
+        if (!check) {
+          selectedTrackId = null;
+          applyMarqueeSelection();
+        }
         syncBulkUI();
       };
 
       $("btnBulkClear").onclick = () => {
         selectedSongs.clear();
-        elSongTable
-          .querySelectorAll(".song-chk")
-          .forEach((c) => (c.checked = false));
+        selectedTrackId = null;
+        rowBySongId.forEach((tr) => {
+          tr.classList.remove("is-selected");
+          if (tr._chk) tr._chk.checked = false;
+        });
         syncBulkUI();
+        applyMarqueeSelection();
       };
 
       $("btnBulkPlaylist").onclick = async () => {
@@ -4787,7 +4885,7 @@
           }
 
           if (plModified) {
-            markJsonDirty(`db/playlists/${pid}.json`);
+            markJsonDirty(`db/playlists/${pid}.json`, true);
             changedPlaylists++;
           }
         });
@@ -4800,6 +4898,7 @@
           }
         });
 
+        updatePendingUI();
         syncDraftCounts();
         renderPlaylists();
         if (selectedPlaylists.size > 0) pruneSongSelectionForPlaylists();
@@ -4837,7 +4936,8 @@
         }
       };
 
-      $("btnBulkDelete").onclick = async () => {
+      elBtnBulkDelete.onclick = async () => {
+        if (selectedPlaylists.size > 0) return;
         const targets = visibleSongEntries.filter(
           (s) =>
             selectedSongs.has(s.id) &&
@@ -4852,6 +4952,8 @@
         );
         if (!ok) return;
 
+        const targetIdSet = new Set(targets.map((t) => String(t.id)));
+
         targets.forEach(({ fid: savedFid, id, path }) => {
           const fid = findDraftFolderForSong(id) || savedFid;
           const actualPath =
@@ -4863,20 +4965,21 @@
           if (draftFolderSongs[fid]) delete draftFolderSongs[fid][id];
           pendingSongTags[id] = "Pending Delete";
           fsOps.push({ op: "deleteFile", path: actualPath });
-          markJsonDirty(`db/songs/${fid}.json`);
+          markJsonDirty(`db/songs/${fid}.json`, true);
+        });
 
-          draftIndex.playlists.forEach((p) => {
-            const before = (draftPlaylistData[p.id] || []).length;
-            draftPlaylistData[p.id] = (draftPlaylistData[p.id] || []).filter(
-              (x) => String(x) !== String(id),
-            );
-            if (draftPlaylistData[p.id].length !== before) {
-              markJsonDirty(`db/playlists/${p.id}.json`);
-            }
-          });
+        draftIndex.playlists.forEach((p) => {
+          const arr = draftPlaylistData[p.id] || [];
+          const filtered = arr.filter((x) => !targetIdSet.has(String(x)));
+          if (filtered.length !== arr.length) {
+            draftPlaylistData[p.id] = filtered;
+            markJsonDirty(`db/playlists/${p.id}.json`, true);
+          }
         });
 
         selectedSongs.clear();
+        selectedTrackId = null;
+        updatePendingUI();
         syncDraftCounts();
         renderFolders();
         renderPlaylists();
@@ -4887,16 +4990,13 @@
         );
       };
 
-      // Event Delegation for Songs Table (2 listeners total instead of 6*N)
+      // Event Delegation for Songs Table (Checkbox + Row Click Multi-Select)
       elSongTable.addEventListener("change", (e) => {
         const chk = e.target.closest(".song-chk");
         if (!chk) return;
         const tr = chk.closest("tr[data-song-id]");
         if (!tr) return;
-        const id = tr.dataset.songId;
-        if (chk.checked) selectedSongs.add(id);
-        else selectedSongs.delete(id);
-        syncBulkUI();
+        toggleSongSelection(tr.dataset.songId, chk.checked, tr);
       });
 
       elSongTable.addEventListener("click", (e) => {
@@ -4930,13 +5030,13 @@
 
         const delBtn = e.target.closest(".row-del-btn");
         if (delBtn) {
+          if (selectedPlaylists.size > 0) return;
           deleteSong(entry.fid, entry.id, entry.path, entry.title);
           return;
         }
 
         if (e.target.closest("button, a, input, label")) return;
-        selectedTrackId = selectedTrackId === entry.id ? null : entry.id;
-        applyMarqueeSelection();
+        toggleSongSelection(entry.id, !selectedSongs.has(entry.id), tr);
       });
 
       function renderSongs() {
@@ -4944,30 +5044,37 @@
         visibleSongMap.clear();
         rowBySongId.clear();
         activePlayingRow = null;
-        activeSelectedRow = null;
         activeMarqueeEl = null;
 
         const frag = document.createDocumentFragment();
         const tokens = searchQuery ? searchQuery.split(/\s+/) : null;
-        const plMap = buildSongPlaylistMap();
+        const plMap = getSongPlaylistMap();
         const isPaused = elPreviewAudio.paused;
         let count = 0;
 
         const playlistSongIds = selectedPlaylists.size
           ? getActivePlaylistSongIds()
           : null;
+        const isPlaylistView = selectedPlaylists.size > 0;
         const hasActiveFilter =
           selectedFolders.size > 0 || selectedPlaylists.size > 0;
 
         if (hasActiveFilter) {
-          savedIndex.folders.forEach((f) => {
-            if (!playlistSongIds && !selectedFolders.has(f.id)) return;
-            const map = savedFolderSongs[f.id] || {};
-            for (const [id, [path, title, artist, folder]] of Object.entries(
-              map,
-            )) {
+          for (let fi = 0; fi < savedIndex.folders.length; fi++) {
+            const f = savedIndex.folders[fi];
+            if (!playlistSongIds && !selectedFolders.has(f.id)) continue;
+            const map = savedFolderSongs[f.id];
+            if (!map) continue;
+
+            for (const id in map) {
               if (playlistSongIds && !playlistSongIds.has(String(id))) continue;
+              const item = map[id];
+              const path = item[0];
+              const title = item[1];
+              const artist = item[2];
+              const folder = item[3];
               const plText = plMap.get(id) || "-";
+
               if (tokens) {
                 const hay =
                   `${id} ${title} ${artist || ""} ${folder} ${plText}`.toLowerCase();
@@ -4988,42 +5095,39 @@
 
               const isCurrent = playingId === id;
               const isPlaying = isCurrent && !isPaused;
+              const isSelected = selectedSongs.has(id);
               const pendingNote = pendingSongTags[id] || "";
 
-              const tr = document.createElement("tr");
+              const tr = songRowTpl.content.firstElementChild.cloneNode(true);
               tr.dataset.songId = id;
               if (isCurrent) {
                 tr.classList.add("is-playing");
                 activePlayingRow = tr;
+              }
+              if (isSelected) {
+                tr.classList.add("is-selected");
               }
               if (pendingNote === "Pending Delete") {
                 tr.classList.add("pending-del");
               }
               rowBySongId.set(id, tr);
 
+              const cells = tr.children;
+
               // Col 1: Select Checkbox
-              const tdChk = document.createElement("td");
-              const chk = document.createElement("input");
-              chk.type = "checkbox";
-              chk.className = "glass-chk song-chk";
-              chk.checked = selectedSongs.has(id);
+              const chk = cells[0].firstElementChild;
+              chk.checked = isSelected;
               chk.setAttribute("aria-label", `Select ${title}`);
-              tdChk.appendChild(chk);
+              tr._chk = chk;
 
               // Col 2: ID
-              const tdId = document.createElement("td");
-              tdId.textContent = `#${id}`;
+              cells[1].textContent = `#${id}`;
 
               // Col 3: Title
-              const tdTitle = document.createElement("td");
-              const titleCell = document.createElement("div");
-              titleCell.className = "song-title-cell";
-
-              const titleSpan = document.createElement("span");
-              titleSpan.className = "song-title-text";
+              const titleCell = cells[2].firstElementChild;
+              const titleSpan = titleCell.firstElementChild;
               titleSpan.textContent = title;
               titleSpan.title = title;
-              titleCell.appendChild(titleSpan);
 
               if (pendingNote) {
                 const badge = document.createElement("span");
@@ -5034,71 +5138,47 @@
                 badge.textContent = pendingNote;
                 titleCell.appendChild(badge);
               }
-              tdTitle.appendChild(titleCell);
 
               // Col 4: Folder
-              const tdFolder = document.createElement("td");
-              const fBadge = document.createElement("span");
-              fBadge.className = "folder-badge";
+              const fBadge = cells[3].firstElementChild;
               fBadge.textContent = folder;
               fBadge.title = folder;
-              tdFolder.appendChild(fBadge);
 
               // Col 5: Playlists
-              const tdPl = document.createElement("td");
-              tdPl.className = "pl-cell";
+              const tdPl = cells[4];
               tdPl.title = plText;
-              const plWrap = document.createElement("div");
-              plWrap.className = "pl-marquee";
-              const plSpan = document.createElement("span");
-              plSpan.className = "pl-marquee-text";
+              const plWrap = tdPl.firstElementChild;
+              const plSpan = plWrap.firstElementChild;
               plSpan.textContent = plText;
-              plWrap.appendChild(plSpan);
-              tdPl.appendChild(plWrap);
+              tr._plWrap = plWrap;
+              tr._plText = plSpan;
 
               // Col 6: Actions
-              const tdAct = document.createElement("td");
-              const actWrap = document.createElement("div");
-              actWrap.className = "row-actions";
-
-              const btnPlay = document.createElement("button");
-              btnPlay.type = "button";
-              btnPlay.className = isPlaying
-                ? "mini-action row-play-btn playing"
-                : "mini-action row-play-btn";
+              const actWrap = cells[5].firstElementChild;
+              const btnPlay = actWrap.children[0];
+              if (isPlaying) btnPlay.classList.add("playing");
               btnPlay.title = isPlaying ? "Pause" : "Play";
               btnPlay.setAttribute("aria-label", isPlaying ? "Pause" : "Play");
-              btnPlay.innerHTML = SVG_ROW_PLAY;
+              tr._playBtn = btnPlay;
 
-              const lnkDl = document.createElement("a");
+              const lnkDl = actWrap.children[1];
               lnkDl.href = enc(path);
               lnkDl.download = path.split("/").pop() || "";
-              lnkDl.className = "mini-action row-dl-btn";
-              lnkDl.title = "Download";
               lnkDl.setAttribute("aria-label", `Download ${title}`);
-              lnkDl.innerHTML = SVG_DL;
 
-              const btnRen = document.createElement("button");
-              btnRen.type = "button";
-              btnRen.className = "mini-action row-edit-btn";
-              btnRen.title = "Edit Title & Playlists";
-              btnRen.setAttribute("aria-label", `Edit ${title}`);
-              btnRen.innerHTML = SVG_EDIT;
+              actWrap.children[2].setAttribute("aria-label", `Edit ${title}`);
+              if (isPlaylistView) {
+                actWrap.children[3].remove();
+              } else {
+                actWrap.children[3].setAttribute(
+                  "aria-label",
+                  `Delete ${title}`,
+                );
+              }
 
-              const btnDel = document.createElement("button");
-              btnDel.type = "button";
-              btnDel.className = "mini-action danger row-del-btn";
-              btnDel.title = "Delete";
-              btnDel.setAttribute("aria-label", `Delete ${title}`);
-              btnDel.innerHTML = SVG_TRASH;
-
-              actWrap.append(btnPlay, lnkDl, btnRen, btnDel);
-              tdAct.appendChild(actWrap);
-
-              tr.append(tdChk, tdId, tdTitle, tdFolder, tdPl, tdAct);
               frag.appendChild(tr);
             }
-          });
+          }
         }
 
         lastVisibleSongCount = count;
@@ -5267,12 +5347,18 @@
       }
 
       function scheduleJsonHighlight() {
-        if (!hlRafId) {
+        clearTimeout(hlTimer);
+        if (elJsonEditor.value.length > LARGE_JSON_DEBOUNCE_CHARS) {
+          hlTimer = setTimeout(() => {
+            if (!hlRafId) hlRafId = requestAnimationFrame(renderJsonHighlight);
+          }, 120);
+        } else if (!hlRafId) {
           hlRafId = requestAnimationFrame(renderJsonHighlight);
         }
       }
 
       function setJsonEditorValue(text) {
+        clearTimeout(hlTimer);
         cancelAnimationFrame(hlRafId);
         hlRafId = 0;
         clearTimeout(jsonValTimer);
@@ -5389,7 +5475,9 @@
         await ensureFoldersLoaded([oldId]);
 
         const updatedSongs = {};
-        Object.entries(draftFolderSongs[oldId] || {}).forEach(([id, entry]) => {
+        const oldMap = draftFolderSongs[oldId] || {};
+        for (const id in oldMap) {
+          const entry = oldMap[id];
           const fileName = entry[0].split("/").pop();
           updatedSongs[id] = [
             `songs/${newId}/${fileName}`,
@@ -5398,23 +5486,20 @@
             newId,
             entry[4],
           ];
-        });
+        }
 
         if (newId !== oldId) {
+          if (!f._savedId) f._savedId = oldId;
           delete draftFolderSongs[oldId];
           if (selectedFolders.has(oldId)) {
             selectedFolders.add(newId);
-          }
-          if (loadedFolders.has(oldId)) {
-            loadedFolders.delete(oldId);
-            loadedFolders.add(newId);
           }
           fsOps.push({
             op: "renameDir",
             from: `songs/${oldId}`,
             to: `songs/${newId}`,
           });
-          markJsonDeleted(`db/songs/${oldId}.json`);
+          markJsonDeleted(`db/songs/${oldId}.json`, true);
         }
 
         draftFolderSongs[newId] = updatedSongs;
@@ -5442,21 +5527,29 @@
         draftIndex.folders = draftIndex.folders.filter((x) => x.id !== f.id);
 
         fsOps.push({ op: "deleteFolder", path: `songs/${f.id}` });
-        markJsonDeleted(`db/songs/${f.id}.json`);
+        markJsonDeleted(`db/songs/${f.id}.json`, true);
 
         draftIndex.playlists.forEach((p) => {
-          const before = (draftPlaylistData[p.id] || []).length;
-          draftPlaylistData[p.id] = (draftPlaylistData[p.id] || []).filter(
-            (x) => !removedIds.has(String(x)),
-          );
-          if (draftPlaylistData[p.id].length !== before) {
-            markJsonDirty(`db/playlists/${p.id}.json`);
+          const arr = draftPlaylistData[p.id] || [];
+          const filtered = arr.filter((x) => !removedIds.has(String(x)));
+          if (filtered.length !== arr.length) {
+            draftPlaylistData[p.id] = filtered;
+            markJsonDirty(`db/playlists/${p.id}.json`, true);
           }
         });
 
+        const wasSelected = selectedFolders.delete(f.id);
+        if (f._savedId) selectedFolders.delete(f._savedId);
+        removedIds.forEach((id) => selectedSongs.delete(id));
+        if (selectedTrackId && removedIds.has(selectedTrackId)) {
+          selectedTrackId = null;
+        }
+
+        updatePendingUI();
         syncDraftCounts();
         renderFolders();
         renderPlaylists();
+        if (wasSelected || selectedPlaylists.size > 0) renderSongs();
         log(
           `Queued delete folder "${f.name}". Click Save All to apply.`,
           "dirty",
@@ -5482,6 +5575,7 @@
         });
         draftPlaylistData[pid] = [];
         $("newPl").value = "";
+        invalidatePlaylistMap();
         markJsonDirty(`db/playlists/${pid}.json`);
         renderPlaylists();
         log(`Queued playlist "${name}". Click Save All to apply.`, "dirty");
@@ -5513,7 +5607,7 @@
         if (newId !== oldId) {
           draftPlaylistData[newId] = draftPlaylistData[oldId] || [];
           delete draftPlaylistData[oldId];
-          markJsonDeleted(`db/playlists/${oldId}.json`);
+          markJsonDeleted(`db/playlists/${oldId}.json`, true);
           if (selectedPlaylists.has(oldId)) {
             selectedPlaylists.delete(oldId);
             selectedPlaylists.add(newId);
@@ -5522,9 +5616,12 @@
         p.id = newId;
         p.name = newName.trim();
         p._tag = p._tag === "Unsaved" ? "Unsaved" : "Pending Rename";
+        invalidatePlaylistMap();
         markJsonDirty(`db/playlists/${newId}.json`);
         renderPlaylists();
-        if (selectedPlaylists.size > 0) renderSongs();
+        if (selectedFolders.size > 0 || selectedPlaylists.size > 0) {
+          renderSongs();
+        }
         log(`Queued rename to "${p.name}". Click Save All to apply.`, "dirty");
       }
 
@@ -5540,10 +5637,13 @@
         draftIndex.playlists = draftIndex.playlists.filter(
           (x) => x.id !== p.id,
         );
+        invalidatePlaylistMap();
         markJsonDeleted(`db/playlists/${p.id}.json`);
         renderPlaylists();
         if (selectedPlaylists.delete(p.id)) {
           pruneSongSelectionForPlaylists();
+          renderSongs();
+        } else if (selectedFolders.size > 0) {
           renderSongs();
         }
         log(
@@ -5577,7 +5677,7 @@
         const nextTitle = result.title.trim();
         if (nextTitle && nextTitle !== currentTitle) {
           draftFolderSongs[fid][songId][1] = nextTitle;
-          markJsonDirty(`db/songs/${fid}.json`);
+          markJsonDirty(`db/songs/${fid}.json`, true);
           titleChanged = true;
         }
 
@@ -5591,11 +5691,11 @@
           if (wantSong && !hasSong) {
             arr.push(storedId);
             draftPlaylistData[p.id] = arr;
-            markJsonDirty(`db/playlists/${p.id}.json`);
+            markJsonDirty(`db/playlists/${p.id}.json`, true);
             plChanged = true;
           } else if (!wantSong && hasSong) {
             draftPlaylistData[p.id] = arr.filter((x) => String(x) !== sid);
-            markJsonDirty(`db/playlists/${p.id}.json`);
+            markJsonDirty(`db/playlists/${p.id}.json`, true);
             plChanged = true;
           }
         });
@@ -5608,6 +5708,7 @@
           pendingSongTags[songId] = "Playlists Updated";
         }
 
+        updatePendingUI();
         syncDraftCounts();
         renderPlaylists();
         if (selectedPlaylists.size > 0) pruneSongSelectionForPlaylists();
@@ -5616,6 +5717,7 @@
       }
 
       async function deleteSong(savedFolderId, songId, savedPath, title) {
+        if (pendingSongTags[songId] === "Pending Delete") return;
         const ok = await uiConfirm(
           "Delete Song",
           `Delete "${title}" from disk and library?`,
@@ -5633,18 +5735,22 @@
         if (draftFolderSongs[fid]) delete draftFolderSongs[fid][songId];
         pendingSongTags[songId] = "Pending Delete";
         fsOps.push({ op: "deleteFile", path: actualPath });
-        markJsonDirty(`db/songs/${fid}.json`);
+        markJsonDirty(`db/songs/${fid}.json`, true);
 
+        const sid = String(songId);
         draftIndex.playlists.forEach((p) => {
-          const before = (draftPlaylistData[p.id] || []).length;
-          draftPlaylistData[p.id] = (draftPlaylistData[p.id] || []).filter(
-            (x) => String(x) !== String(songId),
-          );
-          if (draftPlaylistData[p.id].length !== before) {
-            markJsonDirty(`db/playlists/${p.id}.json`);
+          const arr = draftPlaylistData[p.id] || [];
+          const filtered = arr.filter((x) => String(x) !== sid);
+          if (filtered.length !== arr.length) {
+            draftPlaylistData[p.id] = filtered;
+            markJsonDirty(`db/playlists/${p.id}.json`, true);
           }
         });
 
+        selectedSongs.delete(songId);
+        if (selectedTrackId === songId) selectedTrackId = null;
+
+        updatePendingUI();
         syncDraftCounts();
         renderFolders();
         renderPlaylists();
@@ -5655,10 +5761,11 @@
       // === JSON Editor Actions ===
       elJsonPicker.onchange = showJsonFromSaved;
       elJsonEditor.oninput = () => {
+        const wasDirty = jsonEditorDirty;
         jsonEditorDirty = true;
         scheduleJsonHighlight();
         scheduleJsonValidation();
-        updatePendingUI();
+        if (!wasDirty) updatePendingUI();
       };
 
       elJsonEditor.addEventListener(
@@ -5681,10 +5788,11 @@
           "  " +
           elJsonEditor.value.slice(end);
         elJsonEditor.selectionStart = elJsonEditor.selectionEnd = start + 2;
+        const wasDirty = jsonEditorDirty;
         jsonEditorDirty = true;
         scheduleJsonHighlight();
         scheduleJsonValidation();
-        updatePendingUI();
+        if (!wasDirty) updatePendingUI();
       });
 
       $("btnLoad").onclick = async () => {
@@ -5753,6 +5861,8 @@
         draftFolderSongs = clone(savedFolderSongs);
         draftPlaylistData = clone(savedPlaylistData);
         jsonPaneLoadedPath = null;
+        selectedTrackId = null;
+        invalidatePlaylistMap();
         clearPending();
         selectedPlaylists = new Set(
           savedIndex.playlists
@@ -5889,7 +5999,9 @@
         clearTimeout(searchTimer);
         const val = e.target.value;
         searchTimer = setTimeout(() => {
-          searchQuery = val.trim().toLowerCase();
+          const nextQuery = val.trim().toLowerCase();
+          if (nextQuery === searchQuery) return;
+          searchQuery = nextQuery;
           if (searchQuery && activePane !== "songs") {
             setPane("songs");
           }

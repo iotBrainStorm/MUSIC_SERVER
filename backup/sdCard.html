@@ -1942,7 +1942,7 @@
           <input
             id="searchBox"
             type="search"
-            placeholder="Filter songs by ID, title, folder, playlist..."
+            placeholder="Filter by ID, title, year (e.g. 2020 or 2010-2020), folder, playlist..."
             autocomplete="off"
           />
         </div>
@@ -2629,6 +2629,128 @@
           .trim()
           .replace(/\b\w/g, (c) => c.toUpperCase());
 
+      const YEAR_RE = /(?:^|\D)((?:19|20)\d{2})(?:\D|$)/;
+
+      function extractYearFromText(str) {
+        const m = YEAR_RE.exec(String(str || ""));
+        return m ? m[1] : "";
+      }
+
+      async function extractMp3Year(file) {
+        try {
+          // 1. Read ID3v2 tag (TYER / TDRC / TYE) from start of file
+          let buf = await file
+            .slice(0, Math.min(file.size, 65536))
+            .arrayBuffer();
+          let b = new Uint8Array(buf);
+          if (
+            b.length >= 10 &&
+            b[0] === 0x49 &&
+            b[1] === 0x44 &&
+            b[2] === 0x33
+          ) {
+            const ver = b[3];
+            const flags = b[5];
+            const tagSize =
+              ((b[6] & 0x7f) << 21) |
+              ((b[7] & 0x7f) << 14) |
+              ((b[8] & 0x7f) << 7) |
+              (b[9] & 0x7f);
+            const totalNeed = Math.min(file.size, tagSize + 10);
+            if (totalNeed > b.length && totalNeed <= 524288) {
+              buf = await file.slice(0, totalNeed).arrayBuffer();
+              b = new Uint8Array(buf);
+            }
+
+            let pos = 10;
+            const limit = Math.min(b.length, tagSize + 10);
+            if (ver === 3 && flags & 0x40 && pos + 4 <= limit) {
+              pos +=
+                4 +
+                (((b[pos] << 24) |
+                  (b[pos + 1] << 16) |
+                  (b[pos + 2] << 8) |
+                  b[pos + 3]) >>>
+                  0);
+            } else if (ver === 4 && flags & 0x40 && pos + 4 <= limit) {
+              pos +=
+                ((b[pos] & 0x7f) << 21) |
+                ((b[pos + 1] & 0x7f) << 14) |
+                ((b[pos + 2] & 0x7f) << 7) |
+                (b[pos + 3] & 0x7f);
+            }
+
+            const hdrLen = ver === 2 ? 6 : 10;
+            while (pos + hdrLen <= limit) {
+              if (b[pos] === 0) break;
+              let fid, fSize;
+              if (ver === 2) {
+                fid = String.fromCharCode(b[pos], b[pos + 1], b[pos + 2]);
+                fSize = (b[pos + 3] << 16) | (b[pos + 4] << 8) | b[pos + 5];
+              } else {
+                fid = String.fromCharCode(
+                  b[pos],
+                  b[pos + 1],
+                  b[pos + 2],
+                  b[pos + 3],
+                );
+                fSize =
+                  ver === 4
+                    ? ((b[pos + 4] & 0x7f) << 21) |
+                      ((b[pos + 5] & 0x7f) << 14) |
+                      ((b[pos + 6] & 0x7f) << 7) |
+                      (b[pos + 7] & 0x7f)
+                    : ((b[pos + 4] << 24) |
+                        (b[pos + 5] << 16) |
+                        (b[pos + 6] << 8) |
+                        b[pos + 7]) >>>
+                      0;
+              }
+              if (fSize <= 0 || pos + hdrLen + fSize > limit) break;
+
+              if (fid === "TDRC" || fid === "TYER" || fid === "TYE") {
+                const start = pos + hdrLen;
+                const encByte = b[start];
+                const raw = b.subarray(start + 1, start + fSize);
+                const encName =
+                  encByte === 1
+                    ? "utf-16"
+                    : encByte === 2
+                      ? "utf-16be"
+                      : "utf-8";
+                let txt = "";
+                try {
+                  txt = new TextDecoder(encName).decode(raw);
+                } catch {
+                  txt = String.fromCharCode(...raw).replace(/\0/g, "");
+                }
+                const yr = extractYearFromText(txt);
+                if (yr) return yr;
+              }
+              pos += hdrLen + fSize;
+            }
+          }
+
+          // 2. Fallback: ID3v1 tag (last 128 bytes)
+          if (file.size >= 128) {
+            const tail = new Uint8Array(
+              await file.slice(file.size - 128).arrayBuffer(),
+            );
+            if (tail[0] === 0x54 && tail[1] === 0x41 && tail[2] === 0x47) {
+              const txt = String.fromCharCode(
+                tail[93],
+                tail[94],
+                tail[95],
+                tail[96],
+              );
+              const yr = extractYearFromText(txt);
+              if (yr) return yr;
+            }
+          }
+        } catch {}
+        return "";
+      }
+
       function safeStorageGet(key) {
         try {
           return localStorage.getItem(key);
@@ -2904,7 +3026,7 @@
         });
       }
 
-      function uiEditSongModal(songId, currentTitle) {
+      function uiEditSongModal(songId, currentTitle, currentYear = "") {
         resetPendingModal();
         return new Promise((resolve) => {
           modalResolve = resolve;
@@ -2917,6 +3039,28 @@
           elModalInput.placeholder = "Enter song title";
 
           elModalExtra.replaceChildren();
+
+          const yearLbl = document.createElement("div");
+          yearLbl.className = "modal-sublabel";
+          yearLbl.textContent = "Release Year";
+
+          const yearInput = document.createElement("input");
+          yearInput.type = "text";
+          yearInput.inputMode = "numeric";
+          yearInput.maxLength = 4;
+          yearInput.className = "modal-input";
+          yearInput.value = currentYear;
+          yearInput.placeholder = "Year (optional, e.g. 2024)";
+          yearInput.oninput = () => {
+            yearInput.value = yearInput.value.replace(/\D/g, "").slice(0, 4);
+          };
+          yearInput.addEventListener("keydown", (e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              elModalOk.click();
+            }
+          });
+
           const lbl = document.createElement("div");
           lbl.className = "modal-sublabel";
           lbl.textContent = "Linked Playlists";
@@ -2953,7 +3097,7 @@
             list.appendChild(frag);
           }
 
-          elModalExtra.append(lbl, list);
+          elModalExtra.append(yearLbl, yearInput, lbl, list);
           elModalExtra.hidden = false;
 
           modalGetOkVal = () => {
@@ -2962,7 +3106,11 @@
                 (c) => c.value,
               ),
             );
-            return { title: elModalInput.value, playlistIds: checkedIds };
+            return {
+              title: elModalInput.value,
+              year: yearInput.value.trim(),
+              playlistIds: checkedIds,
+            };
           };
 
           elModalOk.textContent = "Apply";
@@ -3780,10 +3928,27 @@
           for (const fid of folderNames) {
             const mp3s = scan.folders[fid] || [];
             const folderMap = {};
+            const fDir = rootDirHandle
+              ? await getLocalDir(rootDirHandle, `songs/${fid}`, false).catch(
+                  () => null,
+                )
+              : null;
 
             for (const fileName of mp3s) {
               const relPath = `songs/${fid}/${fileName}`;
               const prev = existingByPath[relPath.toLowerCase()];
+              let year = prev && prev.entry[5] ? String(prev.entry[5]) : "";
+
+              if (!year && fDir) {
+                try {
+                  const fh = await fDir.getFileHandle(fileName, {
+                    create: false,
+                  });
+                  year = await extractMp3Year(await fh.getFile());
+                } catch {}
+              }
+              if (!year) year = extractYearFromText(fileName);
+
               if (prev) {
                 folderMap[prev.id] = [
                   relPath,
@@ -3791,6 +3956,7 @@
                   prev.entry[2] || "Unknown",
                   fid,
                   prev.entry[4] || 0,
+                  year,
                 ];
               } else {
                 const cleanTitle = fileName
@@ -3805,6 +3971,7 @@
                   "Unknown",
                   fid,
                   0,
+                  year,
                 ];
                 nextId++;
               }
@@ -5099,14 +5266,34 @@
               const title = item[1];
               const artist = item[2];
               const folder = item[3];
+              const year = String(
+                item[5] ||
+                  extractYearFromText(title) ||
+                  extractYearFromText(path) ||
+                  "",
+              );
               const plText = plMap.get(id) || "-";
 
               if (tokens) {
                 const hay =
-                  `${id} ${title} ${artist || ""} ${folder} ${plText}`.toLowerCase();
+                  `${id} ${title} ${artist || ""} ${folder} ${year} ${plText}`.toLowerCase();
+                const numYear = year ? Number(year) : 0;
                 let match = true;
                 for (let i = 0; i < tokens.length; i++) {
-                  if (!hay.includes(tokens[i])) {
+                  const tok = tokens[i];
+                  const range = /^(\d{4})-(\d{4})$/.exec(tok);
+                  if (range) {
+                    const a = Number(range[1]);
+                    const b = Number(range[2]);
+                    if (
+                      !numYear ||
+                      numYear < Math.min(a, b) ||
+                      numYear > Math.max(a, b)
+                    ) {
+                      match = false;
+                      break;
+                    }
+                  } else if (!hay.includes(tok)) {
                     match = false;
                     break;
                   }
@@ -5154,6 +5341,13 @@
               const titleSpan = titleCell.firstElementChild;
               titleSpan.textContent = title;
               titleSpan.title = title;
+
+              if (year) {
+                const yPill = document.createElement("span");
+                yPill.className = "count-pill";
+                yPill.textContent = year;
+                titleCell.appendChild(yPill);
+              }
 
               if (pendingNote) {
                 const badge = document.createElement("span");
@@ -5511,6 +5705,7 @@
             entry[2],
             newId,
             entry[4],
+            entry[5] || "",
           ];
         }
 
@@ -5695,10 +5890,16 @@
         }
 
         const currentTitle = draftFolderSongs[fid][songId][1] || oldTitle;
-        const result = await uiEditSongModal(songId, currentTitle);
+        const currentYear = String(draftFolderSongs[fid][songId][5] || "");
+        const result = await uiEditSongModal(songId, currentTitle, currentYear);
         if (!result) return;
 
+        if (result.year && result.year.length !== 4) {
+          return log("Year must be 4 digits (e.g. 2024) or blank.", "err");
+        }
+
         let titleChanged = false;
+        let yearChanged = false;
         let plChanged = false;
 
         const nextTitle = result.title.trim();
@@ -5706,6 +5907,15 @@
           draftFolderSongs[fid][songId][1] = nextTitle;
           markJsonDirty(`db/songs/${fid}.json`, true);
           titleChanged = true;
+        }
+
+        if (result.year !== currentYear) {
+          if (draftFolderSongs[fid][songId].length < 5) {
+            draftFolderSongs[fid][songId][4] = 0;
+          }
+          draftFolderSongs[fid][songId][5] = result.year;
+          markJsonDirty(`db/songs/${fid}.json`, true);
+          yearChanged = true;
         }
 
         const sid = String(songId);
@@ -5727,10 +5937,14 @@
           }
         });
 
-        if (!titleChanged && !plChanged) return;
+        if (!titleChanged && !yearChanged && !plChanged) return;
 
         if (titleChanged) {
           pendingSongTags[songId] = `Rename -> ${nextTitle}`;
+        } else if (yearChanged) {
+          pendingSongTags[songId] = result.year
+            ? `Year -> ${result.year}`
+            : "Year Cleared";
         } else if (plChanged && !pendingSongTags[songId]) {
           pendingSongTags[songId] = "Playlists Updated";
         }

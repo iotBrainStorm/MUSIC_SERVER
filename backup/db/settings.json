@@ -5,7 +5,7 @@
   "requirePin": false,
   "rememberLastVolume": true,
   "spectrumEnabled": true,
-  "spectrumStyle": "wave",
+  "spectrumStyle": "radial",
   "spectrumFftSize": 256,
   "network": {
     "wifiMode": "STA_AP_FALLBACK",
@@ -50,7 +50,7 @@
     "rememberLastVolume": true,
     "autoResume": true,
     "spectrumEnabled": true,
-    "spectrumStyle": "wave",
+    "spectrumStyle": "radial",
     "spectrumFftSize": 256,
     "defaultRepeat": "all",
     "defaultVolume": 70

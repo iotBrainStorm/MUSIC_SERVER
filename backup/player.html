@@ -946,6 +946,15 @@
         margin-bottom: 8px;
         overflow: hidden;
         contain: layout style paint;
+        cursor: pointer;
+        user-select: none;
+        transition:
+          border-color 0.18s ease,
+          background 0.18s ease;
+      }
+
+      .spectrum-wrap:hover {
+        border-color: rgba(255, 255, 255, 0.22);
       }
 
       .spectrum-wrap.disabled {
@@ -2306,13 +2315,27 @@
       const DB_CACHE_KEY = "glass_player_db_v1";
 
       const SETTINGS_CACHE_KEY = "mplayer_settings_v1";
-      const VALID_VIZ_STYLES = new Set([
-        "bars",
-        "wave",
-        "mirror",
-        "led",
-        "radial",
-      ]);
+      const VIZ_STYLE_KEY = "mplayer_viz_style_v1";
+      const VIZ_STYLE_SRC_KEY = "mplayer_viz_style_src_v1";
+      const VIZ_STYLES = ["bars", "wave", "mirror", "orbs", "radial"];
+
+      function normalizeVizStyle(style) {
+        if (style === "led") return "orbs";
+        return VIZ_STYLES.includes(style) ? style : null;
+      }
+
+      function loadSavedVizStyle() {
+        try {
+          const saved = normalizeVizStyle(localStorage.getItem(VIZ_STYLE_KEY));
+          if (saved) return saved;
+          const cachedCfg = localStorage.getItem(SETTINGS_CACHE_KEY);
+          if (cachedCfg) {
+            const parsed = parsePlayerSettings(JSON.parse(cachedCfg));
+            if (parsed.spectrumStyle) return parsed.spectrumStyle;
+          }
+        } catch {}
+        return "bars";
+      }
 
       function parsePlayerSettings(raw) {
         const p = raw && raw.player ? raw.player : raw || {};
@@ -2320,7 +2343,9 @@
         const validFft = [64, 128, 256, 512, 1024].includes(rawFft)
           ? rawFft
           : 256;
-        const style = p.spectrumStyle || raw?.spectrumStyle || "bars";
+        const rawStyle = normalizeVizStyle(
+          p.spectrumStyle ?? raw?.spectrumStyle,
+        );
         return {
           rememberLastVolume: Boolean(
             p.rememberLastVolume ?? raw?.rememberLastVolume ?? true,
@@ -2329,8 +2354,8 @@
           spectrumEnabled: Boolean(
             p.spectrumEnabled ?? raw?.spectrumEnabled ?? true,
           ),
-          spectrumStyle: VALID_VIZ_STYLES.has(style) ? style : "bars",
           spectrumFftSize: validFft,
+          spectrumStyle: rawStyle,
         };
       }
 
@@ -3119,7 +3144,12 @@
       syncShuffleUi();
       syncRepeatUi();
 
-      if (initialState.songId && initialState.meta && initialState.meta.title) {
+      if (
+        playerSettings.autoResume &&
+        initialState.songId &&
+        initialState.meta &&
+        initialState.meta.title
+      ) {
         currentMetaSnap = { ...currentMetaSnap, ...initialState.meta };
         $("nowPlaying").textContent = currentMetaSnap.title;
         $("nowArtist").textContent = currentMetaSnap.artist || "";
@@ -4101,7 +4131,7 @@
         playAt(Number(row.dataset.idx), false, false, NEXT_FADE_OUT_MS);
       });
 
-      // === Ultra-Smooth 5-Style Desktop Spectrum Visualizer (Physics-Accurate & Zero-GC) ===
+      // === Ultra-Smooth 5-Style Desktop Spectrum Visualizer (Click-to-Morph & Zero-GC) ===
       const VIZ_BARS = 44;
       const RADIAL_SPOKES = 36;
       const RADIAL_COS = new Float32Array(RADIAL_SPOKES);
@@ -4127,11 +4157,87 @@
         vizBinTable = null,
         vizLastTs = 0,
         vizScrollToggle = false,
-        vizPhase = 0;
+        vizPhase = 0,
+        vizStyle = loadSavedVizStyle(),
+        vizPrevStyle = null,
+        vizTransition = 1,
+        lastServerConfig = null;
 
       const vizLevels = new Float32Array(VIZ_BARS);
       const vizPeaks = new Float32Array(VIZ_BARS);
       const vizPeakHold = new Float32Array(VIZ_BARS);
+
+      function setVizStyle(nextStyle, animate = true) {
+        const clean = normalizeVizStyle(nextStyle);
+        if (!clean || clean === vizStyle) return;
+        if (animate) {
+          vizPrevStyle = vizStyle;
+          vizStyle = clean;
+          vizTransition = 0;
+        } else {
+          vizStyle = clean;
+          vizPrevStyle = null;
+          vizTransition = 1;
+        }
+        if (isTouchDevice || !playerSettings.spectrumEnabled) return;
+        if (!vizCtx) syncSpectrumSize();
+        if (!animate) {
+          if (vizCtx && audio.paused) drawSpectrumFrame(true, 1 / 60);
+          return;
+        }
+        if (!vizRaf && !document.hidden) {
+          vizLastTs = 0;
+          vizRaf = requestAnimationFrame(drawSpectrumLoop);
+        }
+      }
+
+      function persistVizStyleFromPlayer(style) {
+        try {
+          localStorage.setItem(VIZ_STYLE_KEY, style);
+          localStorage.setItem(VIZ_STYLE_SRC_KEY, "player");
+          const rawCached = localStorage.getItem(SETTINGS_CACHE_KEY);
+          if (rawCached) {
+            const parsed = JSON.parse(rawCached);
+            parsed.spectrumStyle = style;
+            if (parsed.player && typeof parsed.player === "object") {
+              parsed.player.spectrumStyle = style;
+            }
+            localStorage.setItem(SETTINGS_CACHE_KEY, JSON.stringify(parsed));
+          }
+        } catch {}
+
+        if (lastServerConfig && typeof lastServerConfig === "object") {
+          try {
+            const payload = JSON.parse(JSON.stringify(lastServerConfig));
+            payload.spectrumStyle = style;
+            if (payload.player && typeof payload.player === "object") {
+              payload.player.spectrumStyle = style;
+            }
+            lastServerConfig = payload;
+            const headers = { "Content-Type": "application/json" };
+            try {
+              const pin = localStorage.getItem("esp_pin");
+              if (pin) headers["X-Pin"] = pin;
+            } catch {}
+            fetch("/api/config", {
+              method: "POST",
+              headers,
+              body: JSON.stringify(payload),
+            }).catch(() => {});
+          } catch {}
+        }
+      }
+
+      function cycleVizStyle() {
+        if (isTouchDevice || !playerSettings.spectrumEnabled) return;
+        const curIdx = VIZ_STYLES.indexOf(vizStyle);
+        const nextStyle = VIZ_STYLES[(curIdx + 1) % VIZ_STYLES.length];
+        playerSettings.spectrumStyle = nextStyle;
+        setVizStyle(nextStyle, true);
+        persistVizStyleFromPlayer(nextStyle);
+      }
+
+      $("spectrumWrap").addEventListener("click", cycleVizStyle);
 
       function getAdaptiveSmoothing(fftSize) {
         if (fftSize <= 64) return 0.78;
@@ -4176,8 +4282,14 @@
         );
       }
 
-      function applySpectrumSettings(nextSettings) {
+      function applySpectrumSettings(nextSettings, { syncStyle = true } = {}) {
         playerSettings = nextSettings;
+        if (syncStyle && nextSettings.spectrumStyle) {
+          setVizStyle(nextSettings.spectrumStyle, true);
+          try {
+            localStorage.setItem(VIZ_STYLE_KEY, nextSettings.spectrumStyle);
+          } catch {}
+        }
         const wrap = $("spectrumWrap");
         const enabled = !isTouchDevice && playerSettings.spectrumEnabled;
         wrap.classList.toggle("disabled", !enabled);
@@ -4281,7 +4393,6 @@
         vizGradDirty = false;
       }
 
-      // Computes normalized, interpolated, delta-time-smoothed levels into vizLevels & vizPeaks
       function sampleSpectrumPhysics(isIdle, dt) {
         if (!isIdle && analyser && freqData) {
           analyser.getByteFrequencyData(freqData);
@@ -4301,14 +4412,12 @@
             let norm = 0;
 
             if (pos1 - pos0 <= 1.05) {
-              // Smooth linear interpolation prevents duplicate steps at fftSize 64 / 128
               const mid = (pos0 + pos1) * 0.5;
               const i0 = Math.min(maxIdx, Math.floor(mid));
               const i1 = Math.min(maxIdx, i0 + 1);
               const frac = mid - i0;
               norm = (freqData[i0] * (1 - frac) + freqData[i1] * frac) / 255;
             } else {
-              // Peak-weighted average preserves snare/hi-hat transients at fftSize 256 / 512
               const b0 = Math.min(maxIdx, Math.floor(pos0));
               const b1 = Math.min(maxIdx, Math.ceil(pos1));
               let sum = 0;
@@ -4322,7 +4431,6 @@
               norm = (mean * 0.65 + pk * 0.35) / 255;
             }
 
-            // Gentle pink-noise tilt compensation so treble matches bass energy visually
             const tilt = 0.86 + (i / VIZ_BARS) * 0.34;
             target = Math.min(1, Math.pow(norm * tilt, 1.12));
           }
@@ -4380,7 +4488,7 @@
         }
       }
 
-      // Style 2: Smooth Graph (Curved Neon Spline Wave — zero shadowBlur)
+      // Style 2: Smooth Graph (Curved Neon Spline Wave)
       function renderVizWave(ctx, w, h) {
         const [r, g, b] = currentAccentRgb;
         const stepX = w / (VIZ_BARS - 1);
@@ -4404,7 +4512,6 @@
           ctx.lineTo(prevX, prevY);
         };
 
-        // Soft under-curve fill
         ctx.beginPath();
         buildCurve();
         ctx.lineTo(w, baseY);
@@ -4413,7 +4520,6 @@
         ctx.fillStyle = vizWaveFill;
         ctx.fill();
 
-        // Fast GPU glow pass (replaces expensive shadowBlur)
         ctx.beginPath();
         buildCurve();
         ctx.lineCap = "round";
@@ -4422,7 +4528,6 @@
         ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, 0.28)`;
         ctx.stroke();
 
-        // Crisp bright thin core line
         ctx.lineWidth = 1.5;
         ctx.strokeStyle = "rgba(255, 255, 255, 0.94)";
         ctx.stroke();
@@ -4436,7 +4541,6 @@
         const midY = h * 0.5;
         const maxHalf = midY - 3;
 
-        // Subtle center horizon hairline
         ctx.fillStyle = `rgba(${r}, ${g}, ${b}, 0.22)`;
         ctx.fillRect(0, midY - 0.5, w, 1);
 
@@ -4454,114 +4558,212 @@
         ctx.stroke();
       }
 
-      // Style 4: LED Matrix (Segmented Hardware Peak Meter — 3 batched fills)
-      function renderVizLed(ctx, w, h) {
+      // Style 4: Aurora Orbs (Floating Harmonic Constellation + Peak Sparks)
+      function renderVizOrbs(ctx, w, h) {
         const [r, g, b] = currentAccentRgb;
-        const cols = 32;
-        const rows = 8;
-        const colStep = w / cols;
-        const segW = Math.max(2.5, colStep - 3);
-        const segGapY = 2;
-        const segH = (h - 4 - segGapY * (rows - 1)) / rows;
-        const baseY = h - 2;
+        const count = 26;
+        const padX = 10;
+        const spanW = w - padX * 2;
+        const stepX = spanW / (count - 1);
+        const baseY = h - 4;
+        const maxLift = h - 11;
 
-        // Bucket 1: Low (rows 0-3), Bucket 2: Mid (rows 4-5), Bucket 3: High (rows 6-7)
-        const colors = [
-          "rgba(74, 222, 128, 0.82)",
-          `rgba(${r}, ${g}, ${b}, 0.9)`,
-          "rgba(255, 255, 255, 0.96)",
-        ];
+        // Subtle floor line
+        ctx.fillStyle = `rgba(${r}, ${g}, ${b}, 0.14)`;
+        ctx.fillRect(padX, baseY + 1.5, spanW, 0.8);
 
-        for (let bucket = 0; bucket < 3; bucket++) {
-          const rStart = bucket === 0 ? 0 : bucket === 1 ? 4 : 6;
-          const rEnd = bucket === 0 ? 3 : bucket === 1 ? 5 : 7;
-          ctx.fillStyle = colors[bucket];
-
-          for (let c = 0; c < cols; c++) {
-            const idx = Math.min(
-              VIZ_BARS - 1,
-              Math.floor((c / cols) * VIZ_BARS),
-            );
-            const litRows = Math.round(vizLevels[idx] * rows);
-            const peakRow = Math.min(
-              rows - 1,
-              Math.floor(vizPeaks[idx] * rows),
-            );
-            const x = c * colStep + (colStep - segW) * 0.5;
-
-            for (let row = rStart; row <= rEnd; row++) {
-              if (row < litRows || (row === peakRow && vizPeaks[idx] > 0.08)) {
-                const y = baseY - (row + 1) * segH - row * segGapY;
-                ctx.fillRect(x, y, segW, segH);
-              }
-            }
-          }
+        // Pass 1: Delicate vertical light filaments
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, 0.24)`;
+        ctx.beginPath();
+        for (let i = 0; i < count; i++) {
+          const bi = Math.min(
+            VIZ_BARS - 1,
+            Math.floor((i / (count - 1)) * (VIZ_BARS - 1)),
+          );
+          const x = padX + i * stepX;
+          const y = baseY - vizLevels[bi] * maxLift;
+          ctx.moveTo(x, baseY + 1);
+          ctx.lineTo(x, y);
         }
+        ctx.stroke();
+
+        // Pass 2: Constellation thread connecting floating orbs
+        ctx.lineWidth = 1.15;
+        ctx.lineJoin = "round";
+        ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, 0.52)`;
+        ctx.beginPath();
+        for (let i = 0; i < count; i++) {
+          const bi = Math.min(
+            VIZ_BARS - 1,
+            Math.floor((i / (count - 1)) * (VIZ_BARS - 1)),
+          );
+          const x = padX + i * stepX;
+          const y = baseY - vizLevels[bi] * maxLift;
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+
+        // Pass 3: Soft outer orb halos (zero shadowBlur)
+        ctx.fillStyle = `rgba(${r}, ${g}, ${b}, 0.28)`;
+        ctx.beginPath();
+        for (let i = 0; i < count; i++) {
+          const bi = Math.min(
+            VIZ_BARS - 1,
+            Math.floor((i / (count - 1)) * (VIZ_BARS - 1)),
+          );
+          const lvl = vizLevels[bi];
+          const x = padX + i * stepX;
+          const y = baseY - lvl * maxLift;
+          const rad = 2.8 + lvl * 2.5;
+          ctx.moveTo(x + rad, y);
+          ctx.arc(x, y, rad, 0, Math.PI * 2);
+        }
+        ctx.fill();
+
+        // Pass 4: Crisp luminous orb cores
+        ctx.fillStyle = "rgba(255, 255, 255, 0.94)";
+        ctx.beginPath();
+        for (let i = 0; i < count; i++) {
+          const bi = Math.min(
+            VIZ_BARS - 1,
+            Math.floor((i / (count - 1)) * (VIZ_BARS - 1)),
+          );
+          const lvl = vizLevels[bi];
+          const x = padX + i * stepX;
+          const y = baseY - lvl * maxLift;
+          const rad = 1.4 + lvl * 1.1;
+          ctx.moveTo(x + rad, y);
+          ctx.arc(x, y, rad, 0, Math.PI * 2);
+        }
+        ctx.fill();
+
+        // Pass 5: Drifting peak sparks above the orbs
+        ctx.fillStyle = "rgba(255, 255, 255, 0.72)";
+        ctx.beginPath();
+        for (let i = 0; i < count; i++) {
+          const bi = Math.min(
+            VIZ_BARS - 1,
+            Math.floor((i / (count - 1)) * (VIZ_BARS - 1)),
+          );
+          if (vizPeaks[bi] < 0.08) continue;
+          const x = padX + i * stepX;
+          const py = Math.max(2, baseY - vizPeaks[bi] * maxLift - 3.5);
+          ctx.moveTo(x + 1, py);
+          ctx.arc(x, py, 1, 0, Math.PI * 2);
+        }
+        ctx.fill();
       }
 
-      // Style 5: Radial Ring (Centered Audio Halo + Symmetrical Side Horizon Waves)
+      // Style 5: Radial Ring (Center Halo + Center-Aligned Stereo Bar Wings)
       function renderVizRadial(ctx, w, h, dt, isIdle) {
         const [r, g, b] = currentAccentRgb;
         const cx = w * 0.5;
         const cy = h * 0.5;
         const bass =
           (vizLevels[0] + vizLevels[1] + vizLevels[2] + vizLevels[3]) * 0.25;
-        const baseR = Math.min(h * 0.3, 13) + bass * 2.5;
-        const maxSpoke = Math.max(4, cy - baseR - 2);
+        const baseR = Math.min(h * 0.22, 9.2) + bass * 2.4;
+        const maxSpoke = Math.max(6, cy - baseR - 2.2);
 
-        if (!isIdle) vizPhase += dt * 0.65;
+        if (!isIdle) vizPhase += dt * (0.45 + bass * 0.85);
 
-        // Symmetrical side horizon waves flanking the center halo
-        const wingStart = baseR + maxSpoke + 12;
+        // Center-aligned left & right channel bar spectrum flanking the center halo
+        const wingStart = cy + 8;
         const wingSpan = cx - wingStart - 4;
-        if (wingSpan > 20) {
-          const wingPts = 18;
+        if (wingSpan > 16) {
+          const barCount = Math.max(
+            5,
+            Math.min(18, Math.floor(wingSpan / 6.5)),
+          );
+          const stepX = wingSpan / barCount;
+          const barW = Math.max(2, Math.min(3.6, stepX - 3.0));
+          const maxHalf = cy - 4;
+
+          // Subtle center baseline for left & right channels
+          ctx.fillStyle = `rgba(${r}, ${g}, ${b}, 0.2)`;
+          ctx.fillRect(cx - wingStart - wingSpan, cy - 0.5, wingSpan, 1);
+          ctx.fillRect(cx + wingStart, cy - 0.5, wingSpan, 1);
+
+          // Center-aligned vertical stereo bars
           ctx.lineCap = "round";
-          ctx.lineWidth = 1.6;
-          ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, 0.55)`;
+          ctx.lineWidth = barW;
+          ctx.strokeStyle = vizMirrorGrad;
           ctx.beginPath();
-          for (let side = -1; side <= 1; side += 2) {
-            for (let i = 0; i < wingPts; i++) {
-              const frac = i / (wingPts - 1);
-              const x = cx + side * (wingStart + frac * wingSpan);
-              const lvl =
-                vizLevels[Math.min(VIZ_BARS - 1, Math.floor(frac * 36))];
-              const amp = Math.max(1, lvl * (cy - 6) * (1 - frac * 0.55));
-              ctx.moveTo(x, cy - amp);
-              ctx.lineTo(x, cy + amp);
-            }
+
+          for (let i = 0; i < barCount; i++) {
+            const frac = barCount > 1 ? i / (barCount - 1) : 0;
+            const binIdx = Math.min(VIZ_BARS - 1, Math.floor(frac * 36));
+            const taper = 1 - frac * 0.24;
+            const halfH = Math.max(1.4, vizLevels[binIdx] * maxHalf * taper);
+            const offset = wingStart + (i + 0.5) * stepX;
+
+            const lx = cx - offset;
+            ctx.moveTo(lx, cy - halfH);
+            ctx.lineTo(lx, cy + halfH);
+
+            const rx = cx + offset;
+            ctx.moveTo(rx, cy - halfH);
+            ctx.lineTo(rx, cy + halfH);
           }
           ctx.stroke();
         }
 
-        // Inner pulsing halo ring
+        // Soft outer beat aura around ring (zero shadowBlur)
+        ctx.beginPath();
+        ctx.arc(cx, cy, baseR + 1.5, 0, Math.PI * 2);
+        ctx.lineWidth = 4.2;
+        ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, ${0.18 + bass * 0.22})`;
+        ctx.stroke();
+
+        // Crisp inner halo ring
         ctx.beginPath();
         ctx.arc(cx, cy, baseR, 0, Math.PI * 2);
-        ctx.lineWidth = 1.4;
-        ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, ${0.55 + bass * 0.4})`;
+        ctx.lineWidth = 1.3;
+        ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, ${0.65 + bass * 0.35})`;
         ctx.stroke();
 
-        // Radial frequency spokes (zero trig per frame using lookup tables)
+        // Breathing center core dot
+        ctx.beginPath();
+        ctx.arc(cx, cy, 1.8 + bass * 2.1, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(255, 255, 255, ${0.45 + bass * 0.5})`;
+        ctx.fill();
+
+        // Dual-pass rotating radial spokes (accent glow + crisp bright core)
         const cosP = Math.cos(vizPhase);
         const sinP = Math.sin(vizPhase);
-        ctx.lineCap = "round";
-        ctx.lineWidth = 1.8;
-        ctx.strokeStyle = "rgba(255, 255, 255, 0.9)";
-        ctx.beginPath();
+        const traceSpokes = () => {
+          ctx.beginPath();
+          for (let i = 0; i < RADIAL_SPOKES; i++) {
+            const sym =
+              Math.abs(i - RADIAL_SPOKES * 0.5) / (RADIAL_SPOKES * 0.5);
+            const binIdx = Math.floor(sym * (VIZ_BARS - 1));
+            const len = 1.6 + vizLevels[binIdx] * maxSpoke;
+            const ux = RADIAL_COS[i] * cosP - RADIAL_SIN[i] * sinP;
+            const uy = RADIAL_SIN[i] * cosP + RADIAL_COS[i] * sinP;
+            ctx.moveTo(cx + ux * baseR, cy + uy * baseR);
+            ctx.lineTo(cx + ux * (baseR + len), cy + uy * (baseR + len));
+          }
+        };
 
-        for (let i = 0; i < RADIAL_SPOKES; i++) {
-          const binIdx = Math.floor(
-            (Math.abs(i - RADIAL_SPOKES * 0.5) / (RADIAL_SPOKES * 0.5)) *
-              (VIZ_BARS - 1),
-          );
-          const len = 1.5 + vizLevels[binIdx] * maxSpoke;
-          // Rotate precomputed unit vector by vizPhase
-          const ux = RADIAL_COS[i] * cosP - RADIAL_SIN[i] * sinP;
-          const uy = RADIAL_SIN[i] * cosP + RADIAL_COS[i] * sinP;
-          ctx.moveTo(cx + ux * baseR, cy + uy * baseR);
-          ctx.lineTo(cx + ux * (baseR + len), cy + uy * (baseR + len));
-        }
+        ctx.lineCap = "round";
+        traceSpokes();
+        ctx.lineWidth = 2.8;
+        ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, 0.36)`;
         ctx.stroke();
+
+        traceSpokes();
+        ctx.lineWidth = 1.35;
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.94)";
+        ctx.stroke();
+      }
+
+      function renderVizByName(style, ctx, w, h, dt, isIdle) {
+        if (style === "wave") renderVizWave(ctx, w, h);
+        else if (style === "mirror") renderVizMirror(ctx, w, h);
+        else if (style === "orbs") renderVizOrbs(ctx, w, h);
+        else if (style === "radial") renderVizRadial(ctx, w, h, dt, isIdle);
+        else renderVizBars(ctx, w, h);
       }
 
       function drawSpectrumFrame(isIdle, dt) {
@@ -4578,22 +4780,31 @@
         ctx.clearRect(0, 0, w, h);
 
         const stillMoving = sampleSpectrumPhysics(isIdle, dt);
-        const style = playerSettings.spectrumStyle;
 
-        if (style === "wave") renderVizWave(ctx, w, h);
-        else if (style === "mirror") renderVizMirror(ctx, w, h);
-        else if (style === "led") renderVizLed(ctx, w, h);
-        else if (style === "radial") renderVizRadial(ctx, w, h, dt, isIdle);
-        else renderVizBars(ctx, w, h);
+        if (vizTransition < 1 && vizPrevStyle) {
+          vizTransition = Math.min(1, vizTransition + dt / 0.28);
+          const ease = vizTransition * vizTransition * (3 - 2 * vizTransition);
+
+          ctx.globalAlpha = 1 - ease;
+          renderVizByName(vizPrevStyle, ctx, w, h, dt, isIdle);
+
+          ctx.globalAlpha = ease;
+          renderVizByName(vizStyle, ctx, w, h, dt, isIdle);
+
+          ctx.globalAlpha = 1;
+          if (vizTransition >= 1) vizPrevStyle = null;
+        } else {
+          ctx.globalAlpha = 1;
+          renderVizByName(vizStyle, ctx, w, h, dt, isIdle);
+        }
 
         return stillMoving;
       }
 
       function drawSpectrumLoop(ts) {
         vizRaf = 0;
-        if (document.hidden || !analyser || !playerSettings.spectrumEnabled) {
-          return;
-        }
+        if (document.hidden || !playerSettings.spectrumEnabled) return;
+        if (!analyser && vizTransition >= 1) return;
 
         // Half-rate Canvas repaint while actively scrolling #trackList so scroll stays 120fps silky
         if (isListScrolling) {
@@ -4611,7 +4822,7 @@
 
         const isPaused = audio.paused;
         const stillMoving = drawSpectrumFrame(isPaused, dt);
-        if (!isPaused || stillMoving) {
+        if (!isPaused || stillMoving || vizTransition < 1) {
           vizRaf = requestAnimationFrame(drawSpectrumLoop);
         } else {
           vizLastTs = 0;
@@ -5393,25 +5604,51 @@
       // Sync settings from ESP32 / db/settings.json on startup
       async function syncPlayerSettingsFromServer() {
         try {
+          let fromApi = true;
           let res = await fetch(`/api/config?t=${Date.now()}`, {
             cache: "no-store",
           });
           if (!res.ok) {
+            fromApi = false;
             res = await fetch(`db/settings.json?t=${Date.now()}`, {
               cache: "no-store",
             });
           }
           if (!res.ok) return;
           const raw = await res.json();
+          if (fromApi) lastServerConfig = raw;
+
+          let preferLocalStyle = false;
           try {
+            preferLocalStyle =
+              localStorage.getItem(VIZ_STYLE_SRC_KEY) === "player" &&
+              Boolean(normalizeVizStyle(localStorage.getItem(VIZ_STYLE_KEY)));
+            if (preferLocalStyle) {
+              const localStyle = loadSavedVizStyle();
+              raw.spectrumStyle = localStyle;
+              if (raw.player && typeof raw.player === "object") {
+                raw.player.spectrumStyle = localStyle;
+              }
+            }
             localStorage.setItem(SETTINGS_CACHE_KEY, JSON.stringify(raw));
           } catch {}
-          applySpectrumSettings(parsePlayerSettings(raw));
+
+          applySpectrumSettings(parsePlayerSettings(raw), {
+            syncStyle: !preferLocalStyle,
+          });
         } catch {}
       }
 
-      // Live cross-tab sync when "Save All" is clicked in config.html
+      // Live cross-tab sync when settings or visualizer style changes in config.html
       window.addEventListener("storage", (e) => {
+        if (e.key === VIZ_STYLE_KEY && e.newValue) {
+          const clean = normalizeVizStyle(e.newValue);
+          if (clean) {
+            playerSettings.spectrumStyle = clean;
+            setVizStyle(clean, true);
+          }
+          return;
+        }
         if (e.key !== SETTINGS_CACHE_KEY || !e.newValue) return;
         try {
           applySpectrumSettings(parsePlayerSettings(JSON.parse(e.newValue)));

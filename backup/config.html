@@ -1139,11 +1139,10 @@
         text-transform: uppercase;
         letter-spacing: 0.1em;
         color: var(--text-muted);
-        background: rgba(255, 255, 255, 0.06);
+        background: rgba(16, 22, 36, 0.92);
         border-bottom: 1px solid rgba(255, 255, 255, 0.08);
         position: sticky;
         top: 0;
-        backdrop-filter: blur(12px);
       }
 
       .glass-table thead th:last-child,
@@ -2067,85 +2066,109 @@
         line-height: 1.25;
       }
 
-      /* 1. Classic Bars */
-      .viz-bars i {
+      /* 1. Classic Bars (Rounded Gradient Bars + Floating Peak Caps) */
+      .viz-bars {
+        align-items: flex-end;
+        gap: 4px;
+        padding: 6px 10px 5px;
+      }
+      .viz-bars .viz-bar-col {
+        position: relative;
         width: 4px;
-        border-radius: 2px 2px 0 0;
-        background: linear-gradient(180deg, #22d3ee, #6366f1);
+        height: 100%;
+        display: flex;
+        align-items: flex-end;
+      }
+      .viz-bars .viz-bar-col span {
+        width: 4px;
+        height: var(--h, 60%);
+        border-radius: 99px;
+        background: linear-gradient(
+          to top,
+          rgba(56, 189, 248, 0.34),
+          rgba(125, 211, 252, 0.85) 58%,
+          rgba(255, 255, 255, 0.96)
+        );
+        transform-origin: bottom;
         animation: vizBarBounce 1.1s ease-in-out infinite alternate;
+        animation-delay: var(--d, 0s);
       }
-      .viz-bars i:nth-child(1) {
-        height: 42%;
-        animation-delay: 0s;
-      }
-      .viz-bars i:nth-child(2) {
-        height: 85%;
-        animation-delay: 0.15s;
-      }
-      .viz-bars i:nth-child(3) {
-        height: 60%;
-        animation-delay: 0.3s;
-      }
-      .viz-bars i:nth-child(4) {
-        height: 95%;
-        animation-delay: 0.08s;
-      }
-      .viz-bars i:nth-child(5) {
-        height: 52%;
-        animation-delay: 0.22s;
-      }
-      .viz-bars i:nth-child(6) {
-        height: 76%;
-        animation-delay: 0.38s;
-      }
-      .viz-bars i:nth-child(7) {
-        height: 35%;
-        animation-delay: 0.18s;
+      .viz-bars .viz-bar-col b {
+        position: absolute;
+        left: 0;
+        bottom: calc(var(--h, 60%) + 3px);
+        width: 4px;
+        height: 1.8px;
+        border-radius: 1px;
+        background: rgba(255, 255, 255, 0.88);
+        animation: vizPeakDrift 1.1s ease-in-out infinite alternate;
+        animation-delay: var(--d, 0s);
       }
 
-      /* 2. Smooth Wave Graph */
+      /* 2. Smooth Graph (Dual Layered Flowing Spline + Soft Area Fill) */
       .viz-wave {
-        align-items: center;
-        padding: 4px 6px;
+        align-items: stretch;
+        padding: 3px 4px 2px;
       }
       .viz-wave svg {
         width: 100%;
         height: 100%;
+        display: block;
       }
-      .viz-wave path {
-        fill: none;
-        stroke: #22d3ee;
-        stroke-width: 1.8;
-        stroke-linecap: round;
-        filter: drop-shadow(0 0 4px rgba(34, 211, 238, 0.8));
-        animation: vizWavePulse 1.8s ease-in-out infinite alternate;
-        transform-origin: center;
+      .viz-wave-back {
+        transform-origin: 50% 94%;
+        animation: vizWaveBack 2.1s ease-in-out infinite alternate;
+      }
+      .viz-wave-front {
+        transform-origin: 50% 94%;
+        animation: vizWaveFront 1.55s ease-in-out infinite alternate;
       }
 
-      /* 3. Mirrored Studio Bars */
+      /* 3. Mirror Wave (Center Axis + Symmetric Studio Pulse Bars) */
       .viz-mirror {
+        position: relative;
         align-items: center;
+        gap: 4px;
+        padding: 5px 10px;
+      }
+      .viz-mirror::before {
+        content: "";
+        position: absolute;
+        left: 6px;
+        right: 6px;
+        top: 50%;
+        height: 1px;
+        background: rgba(125, 211, 252, 0.24);
       }
       .viz-mirror i {
+        position: relative;
+        z-index: 1;
         width: 3.5px;
         border-radius: 99px;
-        background: linear-gradient(180deg, #e879f9, #38bdf8, #e879f9);
+        background: linear-gradient(
+          180deg,
+          rgba(255, 255, 255, 0.95) 0%,
+          rgba(125, 211, 252, 0.85) 28%,
+          rgba(56, 189, 248, 0.48) 50%,
+          rgba(125, 211, 252, 0.85) 72%,
+          rgba(255, 255, 255, 0.95) 100%
+        );
         animation: vizMirrorBounce 1.05s ease-in-out infinite alternate;
       }
       .viz-mirror i:nth-child(1) {
-        height: 32%;
+        height: 36%;
         animation-delay: 0.1s;
       }
       .viz-mirror i:nth-child(2) {
-        height: 65%;
-        animation-delay: 0.25s;
+        height: 68%;
+        animation-delay: 0.24s;
       }
       .viz-mirror i:nth-child(3) {
-        height: 95%;
+        height: 94%;
         animation-delay: 0.05s;
       }
       .viz-mirror i:nth-child(4) {
-        height: 55%;
+        height: 56%;
         animation-delay: 0.32s;
       }
       .viz-mirror i:nth-child(5) {
@@ -2153,74 +2176,120 @@
         animation-delay: 0.14s;
       }
       .viz-mirror i:nth-child(6) {
-        height: 48%;
+        height: 60%;
         animation-delay: 0.28s;
       }
       .viz-mirror i:nth-child(7) {
-        height: 28%;
+        height: 32%;
         animation-delay: 0.19s;
       }
 
-      /* 4. LED Peak Meter */
-      .viz-led i {
-        width: 5px;
-        background: repeating-linear-gradient(
-          to top,
-          #4ade80 0 3px,
-          transparent 3px 5px
-        );
-        animation: vizBarBounce 0.95s steps(4) infinite alternate;
+      /* 4. Aurora Orbs (Floor Line + Filaments + Constellation + Halos & Sparks) */
+      .viz-orbs {
+        align-items: center;
+        padding: 3px 5px;
       }
-      .viz-led i:nth-child(1) {
-        height: 55%;
-        animation-delay: 0.05s;
-      }
-      .viz-led i:nth-child(2) {
-        height: 90%;
-        animation-delay: 0.2s;
-      }
-      .viz-led i:nth-child(3) {
-        height: 70%;
-        animation-delay: 0.12s;
-      }
-      .viz-led i:nth-child(4) {
+      .viz-orbs svg {
+        width: 100%;
         height: 100%;
-        animation-delay: 0.3s;
+        display: block;
       }
-      .viz-led i:nth-child(5) {
-        height: 60%;
-        animation-delay: 0.16s;
-      }
-      .viz-led i:nth-child(6) {
-        height: 80%;
-        animation-delay: 0.24s;
+      .viz-orbs-wave {
+        transform-origin: 50% 92%;
+        animation: vizOrbsPulse 1.5s ease-in-out infinite alternate;
       }
 
-      /* 5. Radial Ring */
+      /* 5. Radial Ring (Center Rotating Spoke Halo + Center-Aligned Stereo Bars) */
       .viz-radial {
         align-items: center;
+        justify-content: center;
+        gap: 6px;
+        padding: 4px 7px;
       }
-      .viz-ring {
-        width: 26px;
-        height: 26px;
-        border-radius: 50%;
-        border: 2px dashed #38bdf8;
-        box-shadow:
-          0 0 10px rgba(56, 189, 248, 0.55),
-          inset 0 0 8px rgba(232, 121, 249, 0.45);
-        animation:
-          vizRadialSpin 4s linear infinite,
-          vizRadialBeat 1.1s ease-in-out infinite alternate;
+      .viz-rad-wing {
+        position: relative;
+        flex: 1;
+        height: 100%;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 2.5px;
+      }
+      .viz-rad-wing::before {
+        content: "";
+        position: absolute;
+        left: 0;
+        right: 0;
+        top: 50%;
+        height: 1px;
+        background: rgba(125, 211, 252, 0.22);
+      }
+      .viz-rad-wing i {
+        position: relative;
+        z-index: 1;
+        width: 2.8px;
+        border-radius: 99px;
+        background: linear-gradient(
+          180deg,
+          rgba(255, 255, 255, 0.95) 0%,
+          rgba(125, 211, 252, 0.85) 28%,
+          rgba(56, 189, 248, 0.48) 50%,
+          rgba(125, 211, 252, 0.85) 72%,
+          rgba(255, 255, 255, 0.95) 100%
+        );
+        animation: vizMirrorBounce 1s ease-in-out infinite alternate;
+      }
+      .viz-rad-wing.left i:nth-child(1),
+      .viz-rad-wing.right i:nth-child(4) {
+        height: 36%;
+        animation-delay: 0.28s;
+      }
+      .viz-rad-wing.left i:nth-child(2),
+      .viz-rad-wing.right i:nth-child(3) {
+        height: 58%;
+        animation-delay: 0.18s;
+      }
+      .viz-rad-wing.left i:nth-child(3),
+      .viz-rad-wing.right i:nth-child(2) {
+        height: 78%;
+        animation-delay: 0.08s;
+      }
+      .viz-rad-wing.left i:nth-child(4),
+      .viz-rad-wing.right i:nth-child(1) {
+        height: 92%;
+        animation-delay: 0s;
+      }
+      .viz-rad-ring {
+        width: 34px;
+        height: 34px;
+        flex-shrink: 0;
+        overflow: visible;
+      }
+      .viz-rad-spokes {
+        transform-origin: 18px 18px;
+        animation: vizRadialSpin 6s linear infinite;
+      }
+      .viz-rad-core {
+        transform-origin: 18px 18px;
+        animation: vizRadialCore 1.1s ease-in-out infinite alternate;
       }
 
       @keyframes vizBarBounce {
         from {
-          transform: scaleY(0.28);
-          transform-origin: bottom;
+          transform: scaleY(0.32);
         }
         to {
           transform: scaleY(1);
-          transform-origin: bottom;
+        }
+      }
+      @keyframes vizPeakDrift {
+        from {
+          transform: translateY(2px);
+          opacity: 0.55;
+        }
+        to {
+          transform: translateY(-2px);
+          opacity: 0.95;
         }
       }
       @keyframes vizMirrorBounce {
@@ -2231,12 +2300,28 @@
           transform: scaleY(1);
         }
       }
-      @keyframes vizWavePulse {
+      @keyframes vizWaveFront {
         from {
-          transform: scaleY(0.55);
+          transform: scaleY(0.58);
         }
         to {
-          transform: scaleY(1.15);
+          transform: scaleY(0.98);
+        }
+      }
+      @keyframes vizWaveBack {
+        from {
+          transform: scaleY(0.96);
+        }
+        to {
+          transform: scaleY(0.52);
+        }
+      }
+      @keyframes vizOrbsPulse {
+        from {
+          transform: scaleY(0.72);
+        }
+        to {
+          transform: scaleY(1.05);
         }
       }
       @keyframes vizRadialSpin {
@@ -2244,11 +2329,13 @@
           transform: rotate(360deg);
         }
       }
-      @keyframes vizRadialBeat {
+      @keyframes vizRadialCore {
         from {
-          opacity: 0.65;
+          transform: scale(0.75);
+          opacity: 0.55;
         }
         to {
+          transform: scale(1.25);
           opacity: 1;
         }
       }
@@ -2258,8 +2345,15 @@
           grid-template-columns: repeat(2, minmax(0, 1fr));
         }
       }
+      html.tab-hidden .viz-preview *,
+      html.tab-hidden .viz-preview *::before,
+      html.tab-hidden .viz-preview *::after,
       .pane:not(.active) .viz-preview *,
-      .viz-grid.is-disabled .viz-preview * {
+      .pane:not(.active) .viz-preview *::before,
+      .pane:not(.active) .viz-preview *::after,
+      .viz-grid.is-disabled .viz-preview *,
+      .viz-grid.is-disabled .viz-preview *::before,
+      .viz-grid.is-disabled .viz-preview *::after {
         animation-play-state: paused !important;
       }
     </style>
@@ -4482,7 +4576,7 @@
                 <!-- Card 3: Audio Spectrum Visualizer -->
                 <div
                   class="cfg-card span-2"
-                  data-search="others audio spectrum fft visualizer animation bars wave graph mirror led radial"
+                  data-search="others audio spectrum fft visualizer animation bars wave graph mirror orbs aurora radial"
                 >
                   <div class="cfg-card-head">
                     <div class="cfg-card-title-wrap">
@@ -4537,10 +4631,30 @@
                       aria-pressed="true"
                     >
                       <div class="viz-preview viz-bars" aria-hidden="true">
-                        <i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+                        <div class="viz-bar-col" style="--h: 44%; --d: 0s">
+                          <b></b><span></span>
+                        </div>
+                        <div class="viz-bar-col" style="--h: 76%; --d: 0.14s">
+                          <b></b><span></span>
+                        </div>
+                        <div class="viz-bar-col" style="--h: 58%; --d: 0.28s">
+                          <b></b><span></span>
+                        </div>
+                        <div class="viz-bar-col" style="--h: 88%; --d: 0.08s">
+                          <b></b><span></span>
+                        </div>
+                        <div class="viz-bar-col" style="--h: 52%; --d: 0.22s">
+                          <b></b><span></span>
+                        </div>
+                        <div class="viz-bar-col" style="--h: 72%; --d: 0.34s">
+                          <b></b><span></span>
+                        </div>
+                        <div class="viz-bar-col" style="--h: 38%; --d: 0.18s">
+                          <b></b><span></span>
+                        </div>
                       </div>
                       <span class="viz-label">Classic Bars</span>
-                      <span class="viz-sub">EQ vertical columns</span>
+                      <span class="viz-sub">EQ columns &amp; peaks</span>
                     </button>
 
                     <button
@@ -4550,10 +4664,83 @@
                       aria-pressed="false"
                     >
                       <div class="viz-preview viz-wave" aria-hidden="true">
-                        <svg viewBox="0 0 100 32" preserveAspectRatio="none">
-                          <path
-                            d="M 2 22 C 14 4, 24 28, 38 14 C 50 2, 62 28, 76 12 C 86 4, 92 22, 98 16"
-                          ></path>
+                        <svg viewBox="0 0 100 38" preserveAspectRatio="none">
+                          <defs>
+                            <linearGradient
+                              id="vizWaveGrad"
+                              x1="0"
+                              y1="0"
+                              x2="0"
+                              y2="1"
+                            >
+                              <stop
+                                offset="0%"
+                                stop-color="#38bdf8"
+                                stop-opacity="0.46"
+                              ></stop>
+                              <stop
+                                offset="100%"
+                                stop-color="#38bdf8"
+                                stop-opacity="0.02"
+                              ></stop>
+                            </linearGradient>
+                            <linearGradient
+                              id="vizWaveGradBack"
+                              x1="0"
+                              y1="0"
+                              x2="0"
+                              y2="1"
+                            >
+                              <stop
+                                offset="0%"
+                                stop-color="#a78bfa"
+                                stop-opacity="0.28"
+                              ></stop>
+                              <stop
+                                offset="100%"
+                                stop-color="#a78bfa"
+                                stop-opacity="0.01"
+                              ></stop>
+                            </linearGradient>
+                          </defs>
+                          <!-- Secondary soft harmonic layer -->
+                          <g class="viz-wave-back">
+                            <path
+                              fill="url(#vizWaveGradBack)"
+                              d="M 0 36 L 0 30 C 10 30, 14 15, 25 15 C 36 15, 40 27, 50 27 C 60 27, 65 13, 76 13 C 86 13, 91 26, 100 26 L 100 36 Z"
+                            ></path>
+                            <path
+                              fill="none"
+                              stroke="rgba(167,139,250,0.48)"
+                              stroke-width="1.2"
+                              stroke-linecap="round"
+                              vector-effect="non-scaling-stroke"
+                              d="M 0 30 C 10 30, 14 15, 25 15 C 36 15, 40 27, 50 27 C 60 27, 65 13, 76 13 C 86 13, 91 26, 100 26"
+                            ></path>
+                          </g>
+                          <!-- Primary neon spline curve -->
+                          <g class="viz-wave-front">
+                            <path
+                              fill="url(#vizWaveGrad)"
+                              d="M 0 36 L 0 31 C 9 31, 13 22, 22 22 C 31 22, 34 29, 42 29 C 50 29, 53 11, 62 11 C 71 11, 74 26, 83 26 C 90 26, 94 18, 100 21 L 100 36 Z"
+                            ></path>
+                            <path
+                              fill="none"
+                              stroke="rgba(56,189,248,0.34)"
+                              stroke-width="4"
+                              stroke-linecap="round"
+                              vector-effect="non-scaling-stroke"
+                              d="M 0 31 C 9 31, 13 22, 22 22 C 31 22, 34 29, 42 29 C 50 29, 53 11, 62 11 C 71 11, 74 26, 83 26 C 90 26, 94 18, 100 21"
+                            ></path>
+                            <path
+                              fill="none"
+                              stroke="rgba(255,255,255,0.95)"
+                              stroke-width="1.5"
+                              stroke-linecap="round"
+                              vector-effect="non-scaling-stroke"
+                              d="M 0 31 C 9 31, 13 22, 22 22 C 31 22, 34 29, 42 29 C 50 29, 53 11, 62 11 C 71 11, 74 26, 83 26 C 90 26, 94 18, 100 21"
+                            ></path>
+                          </g>
                         </svg>
                       </div>
                       <span class="viz-label">Smooth Graph</span>
@@ -4576,14 +4763,70 @@
                     <button
                       type="button"
                       class="viz-option"
-                      data-viz-style="led"
+                      data-viz-style="orbs"
                       aria-pressed="false"
                     >
-                      <div class="viz-preview viz-led" aria-hidden="true">
-                        <i></i><i></i><i></i><i></i><i></i><i></i>
+                      <div class="viz-preview viz-orbs" aria-hidden="true">
+                        <svg
+                          viewBox="0 0 100 36"
+                          preserveAspectRatio="xMidYMid meet"
+                        >
+                          <line
+                            x1="4"
+                            y1="33"
+                            x2="96"
+                            y2="33"
+                            stroke="rgba(125,211,252,0.2)"
+                            stroke-width="0.9"
+                          ></line>
+                          <g class="viz-orbs-wave">
+                            <g
+                              stroke="rgba(125,211,252,0.28)"
+                              stroke-width="0.9"
+                            >
+                              <line x1="8" y1="33" x2="8" y2="23"></line>
+                              <line x1="22" y1="33" x2="22" y2="13"></line>
+                              <line x1="36" y1="33" x2="36" y2="19"></line>
+                              <line x1="50" y1="33" x2="50" y2="9"></line>
+                              <line x1="64" y1="33" x2="64" y2="17"></line>
+                              <line x1="78" y1="33" x2="78" y2="12"></line>
+                              <line x1="92" y1="33" x2="92" y2="22"></line>
+                            </g>
+                            <polyline
+                              fill="none"
+                              stroke="rgba(125,211,252,0.58)"
+                              stroke-width="1.15"
+                              stroke-linejoin="round"
+                              points="8,23 22,13 36,19 50,9 64,17 78,12 92,22"
+                            ></polyline>
+                            <g fill="rgba(56,189,248,0.34)">
+                              <circle cx="8" cy="23" r="3.4"></circle>
+                              <circle cx="22" cy="13" r="4.3"></circle>
+                              <circle cx="36" cy="19" r="3.8"></circle>
+                              <circle cx="50" cy="9" r="4.8"></circle>
+                              <circle cx="64" cy="17" r="3.9"></circle>
+                              <circle cx="78" cy="12" r="4.4"></circle>
+                              <circle cx="92" cy="22" r="3.5"></circle>
+                            </g>
+                            <g fill="rgba(255,255,255,0.95)">
+                              <circle cx="8" cy="23" r="1.6"></circle>
+                              <circle cx="22" cy="13" r="2.1"></circle>
+                              <circle cx="36" cy="19" r="1.8"></circle>
+                              <circle cx="50" cy="9" r="2.3"></circle>
+                              <circle cx="64" cy="17" r="1.9"></circle>
+                              <circle cx="78" cy="12" r="2.1"></circle>
+                              <circle cx="92" cy="22" r="1.6"></circle>
+                            </g>
+                            <g fill="rgba(255,255,255,0.75)">
+                              <circle cx="22" cy="7.5" r="1"></circle>
+                              <circle cx="50" cy="3.5" r="1.1"></circle>
+                              <circle cx="78" cy="6.5" r="1"></circle>
+                            </g>
+                          </g>
+                        </svg>
                       </div>
-                      <span class="viz-label">LED Matrix</span>
-                      <span class="viz-sub">Segmented peak meter</span>
+                      <span class="viz-label">Aurora Orbs</span>
+                      <span class="viz-sub">Floating constellation</span>
                     </button>
 
                     <button
@@ -4593,10 +4836,79 @@
                       aria-pressed="false"
                     >
                       <div class="viz-preview viz-radial" aria-hidden="true">
-                        <span class="viz-ring"></span>
+                        <div class="viz-rad-wing left">
+                          <i></i><i></i><i></i><i></i>
+                        </div>
+                        <svg class="viz-rad-ring" viewBox="0 0 36 36">
+                          <circle
+                            cx="18"
+                            cy="18"
+                            r="7.5"
+                            fill="none"
+                            stroke="rgba(56,189,248,0.25)"
+                            stroke-width="3.2"
+                          ></circle>
+                          <circle
+                            cx="18"
+                            cy="18"
+                            r="6.5"
+                            fill="none"
+                            stroke="rgba(125,211,252,0.85)"
+                            stroke-width="1.2"
+                          ></circle>
+                          <circle
+                            class="viz-rad-core"
+                            cx="18"
+                            cy="18"
+                            r="2"
+                            fill="rgba(255,255,255,0.9)"
+                          ></circle>
+                          <g
+                            class="viz-rad-spokes"
+                            stroke="rgba(255,255,255,0.92)"
+                            stroke-width="1.35"
+                            stroke-linecap="round"
+                          >
+                            <line x1="18" y1="10.5" x2="18" y2="3.5"></line>
+                            <line x1="21.8" y1="11.5" x2="24.4" y2="6.9"></line>
+                            <line
+                              x1="24.5"
+                              y1="14.2"
+                              x2="29.4"
+                              y2="11.4"
+                            ></line>
+                            <line x1="25.5" y1="18" x2="32" y2="18"></line>
+                            <line
+                              x1="24.5"
+                              y1="21.8"
+                              x2="29.2"
+                              y2="24.5"
+                            ></line>
+                            <line
+                              x1="21.8"
+                              y1="24.5"
+                              x2="24.6"
+                              y2="29.3"
+                            ></line>
+                            <line x1="18" y1="25.5" x2="18" y2="32.5"></line>
+                            <line
+                              x1="14.2"
+                              y1="24.5"
+                              x2="11.4"
+                              y2="29.3"
+                            ></line>
+                            <line x1="11.5" y1="21.8" x2="6.8" y2="24.5"></line>
+                            <line x1="10.5" y1="18" x2="4" y2="18"></line>
+                            <line x1="11.5" y1="14.2" x2="6.6" y2="11.4"></line>
+                            <line x1="14.2" y1="11.5" x2="11.6" y2="6.9"></line>
+                          </g>
+                        </svg>
+                        <div class="viz-rad-wing right">
+                          <i></i><i></i><i></i><i></i>
+                        </div>
                       </div>
                       <span class="viz-label">Radial Ring</span>
-                      <span class="viz-sub">Circular audio halo</span>
+                      <span class="viz-sub">Halo &amp; stereo bars</span>
                     </button>
                   </div>
                 </div>
@@ -4713,6 +5025,14 @@
 
       const ART_AMBIENT_KEY = "glass_player_art_ambient_v1";
       const SETTINGS_CACHE_KEY = "mplayer_settings_v1";
+      const VIZ_STYLE_KEY = "mplayer_viz_style_v1";
+      const VIZ_STYLE_SRC_KEY = "mplayer_viz_style_src_v1";
+      const VIZ_STYLES = ["bars", "wave", "mirror", "orbs", "radial"];
+
+      function normalizeVizStyle(style) {
+        if (style === "led") return "orbs";
+        return VIZ_STYLES.includes(style) ? style : null;
+      }
       const $ = (id) => document.getElementById(id);
       const clone =
         typeof structuredClone === "function"
@@ -4894,6 +5214,11 @@
       let perfTimer = 0;
       let clockTimer = 0;
       let deviceEpochOffset = 0;
+      let telemetryInFlight = false;
+      let cachedClockFmt = null;
+      let cachedClockKey = "";
+      let lastSideClockStr = "";
+      const vizOptionBtns = [...document.querySelectorAll("[data-viz-style]")];
 
       // === Synchronous Ambient Backdrop Pre-Hydration (Zero FOUC) ===
       const cachedAmbient = safeStorageGet(ART_AMBIENT_KEY);
@@ -5213,7 +5538,9 @@
         );
         cfg.rememberLastVolume = Boolean(cfg.player.rememberLastVolume ?? true);
         cfg.spectrumEnabled = Boolean(cfg.player.spectrumEnabled);
-        cfg.spectrumStyle = cfg.player.spectrumStyle || "bars";
+        cfg.player.spectrumStyle =
+          normalizeVizStyle(cfg.player.spectrumStyle) || "bars";
+        cfg.spectrumStyle = cfg.player.spectrumStyle;
         cfg.spectrumFftSize = Number(cfg.player.spectrumFftSize) || 256;
         return cfg;
       }
@@ -5310,32 +5637,39 @@
       }
 
       async function loadConfigFromSource() {
+        let cfg = DEFAULT_CONFIG();
         if (rootDirHandle) {
           try {
             const txt = await readLocalText(rootDirHandle, "db/settings.json");
-            return normalizeConfig(JSON.parse(txt));
+            cfg = normalizeConfig(JSON.parse(txt));
+          } catch {}
+        } else {
+          try {
+            const data = await apiJson("GET", `/api/config?t=${Date.now()}`);
+            espOnline = true;
+            cfg = normalizeConfig(data);
           } catch {
-            return DEFAULT_CONFIG();
+            try {
+              const res = await fetch(`db/settings.json?t=${Date.now()}`, {
+                cache: "no-store",
+              });
+              if (res.ok) cfg = normalizeConfig(await res.json());
+            } catch {}
           }
         }
-        try {
-          const data = await apiJson("GET", `/api/config?t=${Date.now()}`);
-          espOnline = true;
-          return normalizeConfig(data);
-        } catch {
-          try {
-            const res = await fetch(`db/settings.json?t=${Date.now()}`, {
-              cache: "no-store",
-            });
-            if (res.ok) return normalizeConfig(await res.json());
-          } catch {}
+        const localStyle = normalizeVizStyle(safeStorageGet(VIZ_STYLE_KEY));
+        if (localStyle && safeStorageGet(VIZ_STYLE_SRC_KEY) === "player") {
+          cfg.player.spectrumStyle = localStyle;
+          cfg.spectrumStyle = localStyle;
         }
-        return DEFAULT_CONFIG();
+        return cfg;
       }
 
       async function saveConfigToTarget(cfg) {
         const payload = syncFlatMirrors(clone(cfg));
         safeStorageSet(SETTINGS_CACHE_KEY, JSON.stringify(payload));
+        safeStorageSet(VIZ_STYLE_KEY, payload.player.spectrumStyle);
+        safeStorageSet(VIZ_STYLE_SRC_KEY, "config");
         if (rootDirHandle) {
           await writeLocalFile(
             rootDirHandle,
@@ -5363,100 +5697,107 @@
 
       // === Telemetry Fetch (Live ESP32 or Clean Local Preview Fallback) ===
       async function fetchTelemetry() {
+        if (telemetryInFlight) return;
+        telemetryInFlight = true;
         try {
-          const data = await apiJson("GET", `/api/status?t=${Date.now()}`);
-          espOnline = true;
-          const rssi = Number(data.rssi ?? data.signalDbm ?? -62);
-          const pct =
-            data.signalPct !== undefined
-              ? Number(data.signalPct)
-              : rssiToPercent(rssi);
+          try {
+            const data = await apiJson("GET", `/api/status?t=${Date.now()}`);
+            espOnline = true;
+            const rssi = Number(data.rssi ?? data.signalDbm ?? -62);
+            const pct =
+              data.signalPct !== undefined
+                ? Number(data.signalPct)
+                : rssiToPercent(rssi);
 
-          telemetry = {
-            ...telemetry,
-            connected: Boolean(data.wifiConnected ?? data.connected ?? true),
-            ssid: data.ssid || "Not Connected",
-            ip: data.ip || "0.0.0.0",
-            rssi,
-            signalPct: pct,
-            mac: data.mac || telemetry.mac,
-            mdns: data.mdns || telemetry.mdns || "",
-            wifiMode: data.wifiMode || draftConfig.network.wifiMode,
-            ipMode: data.ipMode || draftConfig.network.ipMode,
-            cpuTemp: Number(data.cpuTemp ?? data.temperature ?? 44.5),
-            cpuFreqMhz: Number(data.cpuFreqMhz ?? 240),
-            uptimeSec: Number(data.uptime ?? data.uptimeSec ?? 0),
-            resetReason: data.resetReason || "Normal",
-            downKbps: Number(data.downloadKbps ?? data.rxKbps ?? 0),
-            upKbps: Number(data.uploadKbps ?? data.txKbps ?? 0),
-            ramUsed: Number(data.ramUsed ?? 0),
-            ramTotal: Number(data.ramTotal ?? 327680),
-            ramMinFree: Number(data.ramMinFree ?? 0),
-            psramUsed: Number(data.psramUsed ?? 0),
-            psramTotal: Number(data.psramTotal ?? 0),
-            psramAvailable: Number(data.psramTotal ?? 0) > 0,
-            spiffsUsed: Number(data.spiffsUsed ?? 0),
-            spiffsTotal: Number(data.spiffsTotal ?? 1572864),
-            sdMounted: Boolean(data.sdMounted ?? false),
-            sdType: data.sdType || "SDHC",
-            sdUsed: Number(data.sdUsed ?? 0),
-            sdTotal: Number(data.sdTotal ?? 0),
-            clients: Array.isArray(data.clients) ? data.clients : [],
-            chip: data.chip || telemetry.chip,
-            firmware: data.firmware || telemetry.firmware,
-            flashSize: data.flashSize || telemetry.flashSize,
-            sdk: data.sdk || telemetry.sdk,
-            deviceEpoch: Number(data.epoch ?? Math.floor(Date.now() / 1000)),
-          };
-          deviceEpochOffset =
-            telemetry.deviceEpoch - Math.floor(Date.now() / 1000);
-        } catch {
-          espOnline = false;
-          // Local / Offline Preview Telemetry so UI renders cleanly without NaN
-          telemetry.uptimeSec = (telemetry.uptimeSec || 5420) + 5;
-          telemetry.connected = true;
-          telemetry.ssid =
-            draftConfig.network.savedNetworks[0]?.ssid || "MPlayer_Home_5G";
-          telemetry.ip =
-            draftConfig.network.ipMode === "static"
-              ? draftConfig.network.staticIp
-              : "192.168.1.104";
-          telemetry.rssi = -58 + Math.round((Math.random() - 0.5) * 4);
-          telemetry.signalPct = rssiToPercent(telemetry.rssi);
-          telemetry.mac = "A4:CF:12:8B:4E:10";
-          telemetry.cpuTemp = +(46.2 + (Math.random() - 0.5) * 1.4).toFixed(1);
-          telemetry.downKbps = +(140 + Math.random() * 95).toFixed(1);
-          telemetry.upKbps = +(32 + Math.random() * 48).toFixed(1);
-          telemetry.ramTotal = 327680;
-          telemetry.ramUsed = 148200 + Math.round(Math.random() * 6000);
-          telemetry.ramMinFree = 132000;
-          telemetry.psramTotal = 8388608;
-          telemetry.psramUsed = 1920000 + Math.round(Math.random() * 65536);
-          telemetry.psramAvailable = true;
-          telemetry.spiffsTotal = 1572864;
-          telemetry.spiffsUsed = 642048;
-          telemetry.sdMounted = true;
-          telemetry.sdType = "SDHC (FAT32)";
-          telemetry.sdTotal = 31914983424;
-          telemetry.sdUsed = 9842188288;
-          telemetry.clients = [
-            {
-              ip: "192.168.1.12",
-              agent: "Chrome Desktop",
-              activity: "Config UI",
-              durationSec: 420,
-            },
-          ];
-          telemetry.deviceEpoch = Math.floor(Date.now() / 1000);
-          deviceEpochOffset = 0;
+            telemetry = {
+              ...telemetry,
+              connected: Boolean(data.wifiConnected ?? data.connected ?? true),
+              ssid: data.ssid || "Not Connected",
+              ip: data.ip || "0.0.0.0",
+              rssi,
+              signalPct: pct,
+              mac: data.mac || telemetry.mac,
+              mdns: data.mdns || telemetry.mdns || "",
+              wifiMode: data.wifiMode || draftConfig.network.wifiMode,
+              ipMode: data.ipMode || draftConfig.network.ipMode,
+              cpuTemp: Number(data.cpuTemp ?? data.temperature ?? 44.5),
+              cpuFreqMhz: Number(data.cpuFreqMhz ?? 240),
+              uptimeSec: Number(data.uptime ?? data.uptimeSec ?? 0),
+              resetReason: data.resetReason || "Normal",
+              downKbps: Number(data.downloadKbps ?? data.rxKbps ?? 0),
+              upKbps: Number(data.uploadKbps ?? data.txKbps ?? 0),
+              ramUsed: Number(data.ramUsed ?? 0),
+              ramTotal: Number(data.ramTotal ?? 327680),
+              ramMinFree: Number(data.ramMinFree ?? 0),
+              psramUsed: Number(data.psramUsed ?? 0),
+              psramTotal: Number(data.psramTotal ?? 0),
+              psramAvailable: Number(data.psramTotal ?? 0) > 0,
+              spiffsUsed: Number(data.spiffsUsed ?? 0),
+              spiffsTotal: Number(data.spiffsTotal ?? 1572864),
+              sdMounted: Boolean(data.sdMounted ?? false),
+              sdType: data.sdType || "SDHC",
+              sdUsed: Number(data.sdUsed ?? 0),
+              sdTotal: Number(data.sdTotal ?? 0),
+              clients: Array.isArray(data.clients) ? data.clients : [],
+              chip: data.chip || telemetry.chip,
+              firmware: data.firmware || telemetry.firmware,
+              flashSize: data.flashSize || telemetry.flashSize,
+              sdk: data.sdk || telemetry.sdk,
+              deviceEpoch: Number(data.epoch ?? Math.floor(Date.now() / 1000)),
+            };
+            deviceEpochOffset =
+              telemetry.deviceEpoch - Math.floor(Date.now() / 1000);
+          } catch {
+            espOnline = false;
+            telemetry.uptimeSec = (telemetry.uptimeSec || 5420) + 5;
+            telemetry.connected = true;
+            telemetry.ssid =
+              draftConfig.network.savedNetworks[0]?.ssid || "MPlayer_Home_5G";
+            telemetry.ip =
+              draftConfig.network.ipMode === "static"
+                ? draftConfig.network.staticIp
+                : "192.168.1.104";
+            telemetry.rssi = -58 + Math.round((Math.random() - 0.5) * 4);
+            telemetry.signalPct = rssiToPercent(telemetry.rssi);
+            telemetry.mac = "A4:CF:12:8B:4E:10";
+            telemetry.cpuTemp = +(46.2 + (Math.random() - 0.5) * 1.4).toFixed(
+              1,
+            );
+            telemetry.downKbps = +(140 + Math.random() * 95).toFixed(1);
+            telemetry.upKbps = +(32 + Math.random() * 48).toFixed(1);
+            telemetry.ramTotal = 327680;
+            telemetry.ramUsed = 148200 + Math.round(Math.random() * 6000);
+            telemetry.ramMinFree = 132000;
+            telemetry.psramTotal = 8388608;
+            telemetry.psramUsed = 1920000 + Math.round(Math.random() * 65536);
+            telemetry.psramAvailable = true;
+            telemetry.spiffsTotal = 1572864;
+            telemetry.spiffsUsed = 642048;
+            telemetry.sdMounted = true;
+            telemetry.sdType = "SDHC (FAT32)";
+            telemetry.sdTotal = 31914983424;
+            telemetry.sdUsed = 9842188288;
+            telemetry.clients = [
+              {
+                ip: "192.168.1.12",
+                agent: "Chrome Desktop",
+                activity: "Config UI",
+                durationSec: 420,
+              },
+            ];
+            telemetry.deviceEpoch = Math.floor(Date.now() / 1000);
+            deviceEpochOffset = 0;
+          }
+
+          speedHistoryDown.push(telemetry.downKbps);
+          speedHistoryDown.shift();
+          speedHistoryUp.push(telemetry.upKbps);
+          speedHistoryUp.shift();
+
+          renderTelemetry();
+        } finally {
+          telemetryInFlight = false;
         }
-
-        speedHistoryDown.push(telemetry.downKbps);
-        speedHistoryDown.shift();
-        speedHistoryUp.push(telemetry.upKbps);
-        speedHistoryUp.shift();
-
-        renderTelemetry();
       }
 
       // === Navigation & Global Search ===
@@ -5483,6 +5824,9 @@
           );
         }
         $("paneScroll").scrollTop = 0;
+        renderTelemetry();
+        tickClock();
+        resetPerfPolling();
       }
 
       navBtns.forEach((btn) => {
@@ -5509,6 +5853,8 @@
         const tokens = q.split(/\s+/);
         let hits = 0;
         panes.forEach((p) => p.classList.add("active"));
+        renderTelemetry();
+        tickClock();
         allCards.forEach((card) => {
           const hay = (
             (card.dataset.search || "") +
@@ -5537,7 +5883,8 @@
       };
 
       // === Render Configuration Form Fields ===
-      function renderConfigUI() {
+      function renderConfigUI(rebuildUsers = true) {
+        if (rebuildUsers) renderUsersTable();
         const net = draftConfig.network;
         const adm = draftConfig.admin;
         const pol = adm.policy;
@@ -5605,9 +5952,6 @@
           ? new Date(adm.lastSyncEpoch * 1000).toLocaleString()
           : "Not synced yet";
 
-        // Admin: Users
-        renderUsersTable();
-
         // Admin: Policy
         const isProtected = Boolean(
           pol.requireLoginPlayer || pol.requireLoginConfig,
@@ -5640,7 +5984,7 @@
         $("optFftSize").value = String(ply.spectrumFftSize || 256);
         $("optFftSize").disabled = !specOn;
         $("vizStyleGrid").classList.toggle("is-disabled", !specOn);
-        document.querySelectorAll("[data-viz-style]").forEach((btn) => {
+        vizOptionBtns.forEach((btn) => {
           const isAct = btn.dataset.vizStyle === activeStyle;
           btn.classList.toggle("active", isAct);
           btn.setAttribute("aria-pressed", String(isAct));
@@ -5727,6 +6071,12 @@
 
       function renderTelemetry() {
         const t = telemetry;
+        const isSearching = Boolean(elSearchBox.value.trim());
+        const showNet = isSearching || activePane === "network";
+        const showStorage = isSearching || activePane === "storage";
+        const showPerf = isSearching || activePane === "performance";
+        const showOthers = isSearching || activePane === "others";
+
         const ramPct = t.ramTotal
           ? Math.min(100, Math.round((t.ramUsed / t.ramTotal) * 100))
           : 0;
@@ -5739,12 +6089,8 @@
         const sdPct = t.sdTotal
           ? Math.min(100, Math.round((t.sdUsed / t.sdTotal) * 100))
           : 0;
-        const tempPct = Math.min(
-          100,
-          Math.max(0, Math.round((t.cpuTemp / 85) * 100)),
-        );
 
-        // Sidebar badges & Device Snapshot
+        // Always update lightweight sidebar badges & Device Snapshot
         $("navBadgeNet").textContent = t.connected ? `${t.signalPct}%` : "Off";
         $("navBadgeStorage").textContent = t.sdMounted ? `${sdPct}%` : "No SD";
         $("navBadgeRam").textContent = `${ramPct}%`;
@@ -5756,247 +6102,286 @@
         $("sideDown").textContent = `↓ ${fmtSpeed(t.downKbps)}`;
         $("sideUp").textContent = `↑ ${fmtSpeed(t.upKbps)}`;
 
-        // Network Status Card
-        $("netConnBadge").textContent = t.connected
-          ? "Connected"
-          : "Disconnected";
-        $("netConnBadge").className = t.connected
-          ? "tag-pill ok"
-          : "tag-pill danger";
-        $("netStatusSsid").textContent = t.ssid;
-        $("netStatusMode").textContent = `Mode: ${t.wifiMode}`;
-        $("netStatusIp").textContent = t.ip;
-        $("netStatusAssign").textContent =
-          t.ipMode === "static" ? "Static IP" : "DHCP Assigned";
-        $("netStatusSigPct").textContent = `${t.signalPct}%`;
-        $("netStatusSigDbm").textContent = `${t.rssi} dBm`;
-        $("netStatusSigBars").className =
-          `sig-bars ${signalLevelClass(t.signalPct)}`;
-        $("netStatusMac").textContent = `MAC: ${t.mac}`;
-
-        // Storage Pane — ESP32 Onboard Memory & Flash
-        $("stEspChipBadge").textContent = `${t.chip} • ${t.flashSize}`;
-
-        const ramTone = meterToneClass(ramPct);
-        $("stRamPctBadge").textContent = `${ramPct}%`;
-        $("stRamPctBadge").className = `tag-pill ${ramTone}`;
-        $("stRamBig").textContent =
-          `${fmtBytes(t.ramUsed)} / ${fmtBytes(t.ramTotal)}`;
-        $("stRamBar").style.width = `${ramPct}%`;
-        $("stRamBar").className = `meter-fill ${ramTone}`;
-        $("stRamFree").textContent =
-          `Free: ${fmtBytes(Math.max(0, t.ramTotal - t.ramUsed))}`;
-        $("stRamMin").textContent = `Min: ${fmtBytes(t.ramMinFree)}`;
-
-        const psramTone = meterToneClass(psramPct);
-        $("stPsramPctBadge").textContent = t.psramAvailable
-          ? `${psramPct}%`
-          : "N/A";
-        $("stPsramPctBadge").className = t.psramAvailable
-          ? `tag-pill ${psramTone}`
-          : "tag-pill neutral";
-        $("stPsramBig").textContent = t.psramAvailable
-          ? `${fmtBytes(t.psramUsed)} / ${fmtBytes(t.psramTotal)}`
-          : "Not Detected";
-        $("stPsramBar").style.width = t.psramAvailable ? `${psramPct}%` : "0%";
-        $("stPsramBar").className = `meter-fill ${psramTone}`;
-        $("stPsramFree").textContent = t.psramAvailable
-          ? `Free: ${fmtBytes(Math.max(0, t.psramTotal - t.psramUsed))}`
-          : "Free: --";
-        $("stPsramState").textContent = t.psramAvailable
-          ? "Status: Ready"
-          : "Status: Disabled";
-
-        const spiffsTone = meterToneClass(spiffsPct);
-        $("stSpiffsPctBadge").textContent = `${spiffsPct}%`;
-        $("stSpiffsPctBadge").className = `tag-pill ${spiffsTone}`;
-        $("stSpiffsBig").textContent =
-          `${fmtBytes(t.spiffsUsed)} / ${fmtBytes(t.spiffsTotal)}`;
-        $("stSpiffsBar").style.width = `${spiffsPct}%`;
-        $("stSpiffsBar").className = `meter-fill ${spiffsTone}`;
-        $("stSpiffsFree").textContent =
-          `Free: ${fmtBytes(Math.max(0, t.spiffsTotal - t.spiffsUsed))}`;
-
-        // Storage Pane — SD Card Section & Pie Chart
-        const sdFreeBytes = Math.max(0, t.sdTotal - t.sdUsed);
-        const sdFreePct = t.sdMounted ? Math.max(0, 100 - sdPct) : 0;
-        const sdTone = meterToneClass(sdPct);
-        const sdGradMap = {
-          ok: "url(#sdGradOk)",
-          warn: "url(#sdGradWarn)",
-          danger: "url(#sdGradDanger)",
-        };
-        const sdCircumference = 2 * Math.PI * 64; // 402.12
-
-        $("stSdStateBadge").textContent = t.sdMounted
-          ? "Mounted"
-          : "Not Mounted";
-        $("stSdStateBadge").className = t.sdMounted
-          ? "tag-pill ok"
-          : "tag-pill danger";
-
-        const arc = $("sdPieArc");
-        if (t.sdMounted && sdPct > 0) {
-          arc.style.opacity = "1";
-          arc.setAttribute("stroke", sdGradMap[sdTone]);
-          arc.style.strokeDashoffset = String(
-            sdCircumference * (1 - sdPct / 100),
-          );
-        } else {
-          arc.style.opacity = "0";
-          arc.style.strokeDashoffset = String(sdCircumference);
+        if (showNet) {
+          // Network Status Card
+          $("netConnBadge").textContent = t.connected
+            ? "Connected"
+            : "Disconnected";
+          $("netConnBadge").className = t.connected
+            ? "tag-pill ok"
+            : "tag-pill danger";
+          $("netStatusSsid").textContent = t.ssid;
+          $("netStatusMode").textContent = `Mode: ${t.wifiMode}`;
+          $("netStatusIp").textContent = t.ip;
+          $("netStatusAssign").textContent =
+            t.ipMode === "static" ? "Static IP" : "DHCP Assigned";
+          $("netStatusSigPct").textContent = `${t.signalPct}%`;
+          $("netStatusSigDbm").textContent = `${t.rssi} dBm`;
+          $("netStatusSigBars").className =
+            `sig-bars ${signalLevelClass(t.signalPct)}`;
+          $("netStatusMac").textContent = `MAC: ${t.mac}`;
         }
 
-        $("sdPiePct").textContent = t.sdMounted ? `${sdPct}%` : "N/A";
-        $("sdPieSub").textContent = t.sdMounted ? "Used" : "No SD";
-        $("sdLegendDotUsed").className = `sd-dot used-${sdTone}`;
-        $("sdLegendUsed").textContent = t.sdMounted
-          ? `${fmtBytes(t.sdUsed)} (${sdPct}%)`
-          : "--";
-        $("sdLegendFree").textContent = t.sdMounted
-          ? `${fmtBytes(sdFreeBytes)} (${sdFreePct}%)`
-          : "--";
+        if (showStorage) {
+          // Storage Pane — ESP32 Onboard Memory & Flash
+          $("stEspChipBadge").textContent = `${t.chip} • ${t.flashSize}`;
 
-        $("stSdTotal").textContent = t.sdMounted
-          ? fmtBytes(t.sdTotal)
-          : "No SD Card";
-        $("stSdUsed").textContent = t.sdMounted ? fmtBytes(t.sdUsed) : "--";
-        $("stSdFree").textContent = t.sdMounted ? fmtBytes(sdFreeBytes) : "--";
-        $("stSdType").textContent = t.sdMounted ? t.sdType : "--";
+          const ramTone = meterToneClass(ramPct);
+          $("stRamPctBadge").textContent = `${ramPct}%`;
+          $("stRamPctBadge").className = `tag-pill ${ramTone}`;
+          $("stRamBig").textContent =
+            `${fmtBytes(t.ramUsed)} / ${fmtBytes(t.ramTotal)}`;
+          $("stRamBar").style.width = `${ramPct}%`;
+          $("stRamBar").className = `meter-fill ${ramTone}`;
+          $("stRamFree").textContent =
+            `Free: ${fmtBytes(Math.max(0, t.ramTotal - t.ramUsed))}`;
+          $("stRamMin").textContent = `Min: ${fmtBytes(t.ramMinFree)}`;
 
-        $("stSdBar").style.width = t.sdMounted ? `${sdPct}%` : "0%";
-        $("stSdBar").className = `meter-fill ${sdTone}`;
-        $("stSdBarLabel").textContent = t.sdMounted
-          ? `${sdPct}% used • ${fmtBytes(sdFreeBytes)} free`
-          : "SD card not detected";
-        $("btnFormatSd").disabled = !t.sdMounted;
+          const psramTone = meterToneClass(psramPct);
+          $("stPsramPctBadge").textContent = t.psramAvailable
+            ? `${psramPct}%`
+            : "N/A";
+          $("stPsramPctBadge").className = t.psramAvailable
+            ? `tag-pill ${psramTone}`
+            : "tag-pill neutral";
+          $("stPsramBig").textContent = t.psramAvailable
+            ? `${fmtBytes(t.psramUsed)} / ${fmtBytes(t.psramTotal)}`
+            : "Not Detected";
+          $("stPsramBar").style.width = t.psramAvailable
+            ? `${psramPct}%`
+            : "0%";
+          $("stPsramBar").className = `meter-fill ${psramTone}`;
+          $("stPsramFree").textContent = t.psramAvailable
+            ? `Free: ${fmtBytes(Math.max(0, t.psramTotal - t.psramUsed))}`
+            : "Free: --";
+          $("stPsramState").textContent = t.psramAvailable
+            ? "Status: Ready"
+            : "Status: Disabled";
 
-        // Performance Pane
-        $("pfTempVal").textContent = `${t.cpuTemp.toFixed(1)} °C`;
-        $("pfTempBar").style.width = `${tempPct}%`;
-        const tempTone =
-          t.cpuTemp >= 72 ? "danger" : t.cpuTemp >= 58 ? "warn" : "ok";
-        $("pfTempBar").className = `meter-fill ${tempTone}`;
-        $("pfTempBadge").textContent =
-          tempTone === "danger"
-            ? "Hot"
-            : tempTone === "warn"
-              ? "Warm"
-              : "Normal";
-        $("pfTempBadge").className = `tag-pill ${tempTone}`;
-        $("pfCpuFreq").textContent = `${t.cpuFreqMhz} MHz`;
+          const spiffsTone = meterToneClass(spiffsPct);
+          $("stSpiffsPctBadge").textContent = `${spiffsPct}%`;
+          $("stSpiffsPctBadge").className = `tag-pill ${spiffsTone}`;
+          $("stSpiffsBig").textContent =
+            `${fmtBytes(t.spiffsUsed)} / ${fmtBytes(t.spiffsTotal)}`;
+          $("stSpiffsBar").style.width = `${spiffsPct}%`;
+          $("stSpiffsBar").className = `meter-fill ${spiffsTone}`;
+          $("stSpiffsFree").textContent =
+            `Free: ${fmtBytes(Math.max(0, t.spiffsTotal - t.spiffsUsed))}`;
 
-        $("pfUptimeVal").textContent = fmtUptime(t.uptimeSec);
-        $("pfResetReason").textContent = `Reset: ${t.resetReason}`;
+          // Storage Pane — SD Card Section & Pie Chart
+          const sdFreeBytes = Math.max(0, t.sdTotal - t.sdUsed);
+          const sdFreePct = t.sdMounted ? Math.max(0, 100 - sdPct) : 0;
+          const sdTone = meterToneClass(sdPct);
+          const sdGradMap = {
+            ok: "url(#sdGradOk)",
+            warn: "url(#sdGradWarn)",
+            danger: "url(#sdGradDanger)",
+          };
+          const sdCircumference = 2 * Math.PI * 64; // 402.12
 
-        $("pfSsidVal").textContent = t.ssid;
-        $("pfIpVal").textContent = t.ip;
-        $("pfDbmVal").textContent = `${t.rssi} dBm`;
-        $("pfSigBadge").textContent = `${t.signalPct}%`;
+          $("stSdStateBadge").textContent = t.sdMounted
+            ? "Mounted"
+            : "Not Mounted";
+          $("stSdStateBadge").className = t.sdMounted
+            ? "tag-pill ok"
+            : "tag-pill danger";
 
-        $("pfClientsCount").textContent = String(t.clients.length);
-        $("pfClientsSub").textContent = `${t.clients.length} connected`;
-        $("pfClientsTableBadge").textContent = `${t.clients.length} active`;
+          const arc = $("sdPieArc");
+          if (t.sdMounted && sdPct > 0) {
+            arc.style.opacity = "1";
+            arc.setAttribute("stroke", sdGradMap[sdTone]);
+            arc.style.strokeDashoffset = String(
+              sdCircumference * (1 - sdPct / 100),
+            );
+          } else {
+            arc.style.opacity = "0";
+            arc.style.strokeDashoffset = String(sdCircumference);
+          }
 
-        $("pfDownVal").textContent = fmtSpeed(t.downKbps);
-        $("pfUpVal").textContent = fmtSpeed(t.upKbps);
-        const sharedMax = Math.max(100, ...speedHistoryDown, ...speedHistoryUp);
-        $("sparkDownLine").setAttribute(
-          "d",
-          buildSmoothSparkPath(speedHistoryDown, sharedMax),
-        );
-        $("sparkUpLine").setAttribute(
-          "d",
-          buildSmoothSparkPath(speedHistoryUp, sharedMax),
-        );
+          $("sdPiePct").textContent = t.sdMounted ? `${sdPct}%` : "N/A";
+          $("sdPieSub").textContent = t.sdMounted ? "Used" : "No SD";
+          $("sdLegendDotUsed").className = `sd-dot used-${sdTone}`;
+          $("sdLegendUsed").textContent = t.sdMounted
+            ? `${fmtBytes(t.sdUsed)} (${sdPct}%)`
+            : "--";
+          $("sdLegendFree").textContent = t.sdMounted
+            ? `${fmtBytes(sdFreeBytes)} (${sdFreePct}%)`
+            : "--";
 
-        $("pfRamPct").textContent = `${ramPct}%`;
-        $("pfRamVal").textContent =
-          `${fmtBytes(t.ramUsed)} / ${fmtBytes(t.ramTotal)}`;
-        $("pfRamBar").style.width = `${ramPct}%`;
-        $("pfRamBar").className = `meter-fill ${meterToneClass(ramPct)}`;
+          $("stSdTotal").textContent = t.sdMounted
+            ? fmtBytes(t.sdTotal)
+            : "No SD Card";
+          $("stSdUsed").textContent = t.sdMounted ? fmtBytes(t.sdUsed) : "--";
+          $("stSdFree").textContent = t.sdMounted
+            ? fmtBytes(sdFreeBytes)
+            : "--";
+          $("stSdType").textContent = t.sdMounted ? t.sdType : "--";
 
-        $("pfPsramPct").textContent = t.psramAvailable ? `${psramPct}%` : "N/A";
-        $("pfPsramVal").textContent = t.psramAvailable
-          ? `${fmtBytes(t.psramUsed)} / ${fmtBytes(t.psramTotal)}`
-          : "None";
-        $("pfPsramBar").style.width = t.psramAvailable ? `${psramPct}%` : "0%";
-        $("pfPsramBar").className = `meter-fill ${meterToneClass(psramPct)}`;
+          $("stSdBar").style.width = t.sdMounted ? `${sdPct}%` : "0%";
+          $("stSdBar").className = `meter-fill ${sdTone}`;
+          $("stSdBarLabel").textContent = t.sdMounted
+            ? `${sdPct}% used • ${fmtBytes(sdFreeBytes)} free`
+            : "SD card not detected";
+          $("btnFormatSd").disabled = !t.sdMounted;
+        }
 
-        $("pfSpiffsPct").textContent = `${spiffsPct}%`;
-        $("pfSpiffsVal").textContent =
-          `${fmtBytes(t.spiffsUsed)} / ${fmtBytes(t.spiffsTotal)}`;
-        $("pfSpiffsBar").style.width = `${spiffsPct}%`;
-        $("pfSpiffsBar").className = `meter-fill ${meterToneClass(spiffsPct)}`;
+        if (showPerf) {
+          const tempPct = Math.min(
+            100,
+            Math.max(0, Math.round((t.cpuTemp / 85) * 100)),
+          );
+          // Performance Pane
+          $("pfTempVal").textContent = `${t.cpuTemp.toFixed(1)} °C`;
+          $("pfTempBar").style.width = `${tempPct}%`;
+          const tempTone =
+            t.cpuTemp >= 72 ? "danger" : t.cpuTemp >= 58 ? "warn" : "ok";
+          $("pfTempBar").className = `meter-fill ${tempTone}`;
+          $("pfTempBadge").textContent =
+            tempTone === "danger"
+              ? "Hot"
+              : tempTone === "warn"
+                ? "Warm"
+                : "Normal";
+          $("pfTempBadge").className = `tag-pill ${tempTone}`;
+          $("pfCpuFreq").textContent = `${t.cpuFreqMhz} MHz`;
 
-        $("pfSdPct").textContent = t.sdMounted ? `${sdPct}%` : "N/A";
-        $("pfSdVal").textContent = t.sdMounted
-          ? `${fmtBytes(t.sdUsed)} / ${fmtBytes(t.sdTotal)}`
-          : "Unmounted";
-        $("pfSdBar").style.width = t.sdMounted ? `${sdPct}%` : "0%";
-        $("pfSdBar").className = `meter-fill ${meterToneClass(sdPct)}`;
+          $("pfUptimeVal").textContent = fmtUptime(t.uptimeSec);
+          $("pfResetReason").textContent = `Reset: ${t.resetReason}`;
 
-        // Clients Table
-        const cBody = $("clientsTable");
-        if (!t.clients.length) {
-          const tr = document.createElement("tr");
-          const td = document.createElement("td");
-          td.colSpan = 4;
-          td.className = "table-empty";
-          td.textContent = "No active clients reported";
-          tr.appendChild(td);
-          cBody.replaceChildren(tr);
-        } else {
-          const frag = document.createDocumentFragment();
-          t.clients.forEach((c) => {
+          $("pfSsidVal").textContent = t.ssid;
+          $("pfIpVal").textContent = t.ip;
+          $("pfDbmVal").textContent = `${t.rssi} dBm`;
+          $("pfSigBadge").textContent = `${t.signalPct}%`;
+
+          $("pfClientsCount").textContent = String(t.clients.length);
+          $("pfClientsSub").textContent = `${t.clients.length} connected`;
+          $("pfClientsTableBadge").textContent = `${t.clients.length} active`;
+
+          $("pfDownVal").textContent = fmtSpeed(t.downKbps);
+          $("pfUpVal").textContent = fmtSpeed(t.upKbps);
+          const sharedMax = Math.max(
+            100,
+            ...speedHistoryDown,
+            ...speedHistoryUp,
+          );
+          $("sparkDownLine").setAttribute(
+            "d",
+            buildSmoothSparkPath(speedHistoryDown, sharedMax),
+          );
+          $("sparkUpLine").setAttribute(
+            "d",
+            buildSmoothSparkPath(speedHistoryUp, sharedMax),
+          );
+
+          $("pfRamPct").textContent = `${ramPct}%`;
+          $("pfRamVal").textContent =
+            `${fmtBytes(t.ramUsed)} / ${fmtBytes(t.ramTotal)}`;
+          $("pfRamBar").style.width = `${ramPct}%`;
+          $("pfRamBar").className = `meter-fill ${meterToneClass(ramPct)}`;
+
+          $("pfPsramPct").textContent = t.psramAvailable
+            ? `${psramPct}%`
+            : "N/A";
+          $("pfPsramVal").textContent = t.psramAvailable
+            ? `${fmtBytes(t.psramUsed)} / ${fmtBytes(t.psramTotal)}`
+            : "None";
+          $("pfPsramBar").style.width = t.psramAvailable
+            ? `${psramPct}%`
+            : "0%";
+          $("pfPsramBar").className = `meter-fill ${meterToneClass(psramPct)}`;
+
+          $("pfSpiffsPct").textContent = `${spiffsPct}%`;
+          $("pfSpiffsVal").textContent =
+            `${fmtBytes(t.spiffsUsed)} / ${fmtBytes(t.spiffsTotal)}`;
+          $("pfSpiffsBar").style.width = `${spiffsPct}%`;
+          $("pfSpiffsBar").className =
+            `meter-fill ${meterToneClass(spiffsPct)}`;
+
+          $("pfSdPct").textContent = t.sdMounted ? `${sdPct}%` : "N/A";
+          $("pfSdVal").textContent = t.sdMounted
+            ? `${fmtBytes(t.sdUsed)} / ${fmtBytes(t.sdTotal)}`
+            : "Unmounted";
+          $("pfSdBar").style.width = t.sdMounted ? `${sdPct}%` : "0%";
+          $("pfSdBar").className = `meter-fill ${meterToneClass(sdPct)}`;
+
+          // Clients Table
+          const cBody = $("clientsTable");
+          if (!t.clients.length) {
             const tr = document.createElement("tr");
-            const tdIp = document.createElement("td");
-            tdIp.textContent = c.ip || "--";
-            tdIp.style.fontWeight = "600";
-            const tdAgent = document.createElement("td");
-            tdAgent.textContent = c.agent || "Web Client";
-            const tdAct = document.createElement("td");
-            const p = document.createElement("span");
-            p.className = "tag-pill info";
-            p.textContent = c.activity || "Connected";
-            tdAct.appendChild(p);
-            const tdDur = document.createElement("td");
-            tdDur.textContent = fmtUptime(c.durationSec || 0);
-            tr.append(tdIp, tdAgent, tdAct, tdDur);
-            frag.appendChild(tr);
-          });
-          cBody.replaceChildren(frag);
+            const td = document.createElement("td");
+            td.colSpan = 4;
+            td.className = "table-empty";
+            td.textContent = "No active clients reported";
+            tr.appendChild(td);
+            cBody.replaceChildren(tr);
+          } else {
+            const frag = document.createDocumentFragment();
+            t.clients.forEach((c) => {
+              const tr = document.createElement("tr");
+              const tdIp = document.createElement("td");
+              tdIp.textContent = c.ip || "--";
+              tdIp.style.fontWeight = "600";
+              const tdAgent = document.createElement("td");
+              tdAgent.textContent = c.agent || "Web Client";
+              const tdAct = document.createElement("td");
+              const p = document.createElement("span");
+              p.className = "tag-pill info";
+              p.textContent = c.activity || "Connected";
+              tdAct.appendChild(p);
+              const tdDur = document.createElement("td");
+              tdDur.textContent = fmtUptime(c.durationSec || 0);
+              tr.append(tdIp, tdAgent, tdAct, tdDur);
+              frag.appendChild(tr);
+            });
+            cBody.replaceChildren(frag);
+          }
         }
 
         // Hardware Info
-        $("hwChip").textContent = t.chip;
-        $("hwFirmware").textContent = t.firmware;
-        $("hwFwBadge").textContent = t.firmware;
-        $("hwFlash").textContent = t.flashSize;
-        $("hwSdk").textContent = t.sdk;
+        if (showOthers) {
+          $("hwChip").textContent = t.chip;
+          $("hwFirmware").textContent = t.firmware;
+          $("hwFwBadge").textContent = t.firmware;
+          $("hwFlash").textContent = t.flashSize;
+          $("hwSdk").textContent = t.sdk;
+        }
       }
 
       // === Live Clock Updater ===
       function tickClock() {
+        if (document.hidden) return;
         const now = new Date(
           (Math.floor(Date.now() / 1000) + deviceEpochOffset) * 1000,
         );
         const hour12 = draftConfig.admin.timeFormat === "12h";
         const tz = draftConfig.admin.timeZone || "Asia/Kolkata";
-        let str;
-        try {
-          str = new Intl.DateTimeFormat("en-US", {
-            timeZone: tz,
-            hour: "2-digit",
-            minute: "2-digit",
-            second: "2-digit",
-            hour12,
-          }).format(now);
-        } catch {
-          str = now.toLocaleTimeString();
+        const key = `${tz}|${hour12}`;
+        if (key !== cachedClockKey) {
+          cachedClockKey = key;
+          try {
+            cachedClockFmt = new Intl.DateTimeFormat("en-US", {
+              timeZone: tz,
+              hour: "2-digit",
+              minute: "2-digit",
+              second: "2-digit",
+              hour12,
+            });
+          } catch {
+            cachedClockFmt = null;
+          }
         }
-        $("adminLiveClock").textContent = str;
-        $("sideClock").textContent = str.replace(/:\d{2}(?=\s|$)/, "");
+        const str = cachedClockFmt
+          ? cachedClockFmt.format(now)
+          : now.toLocaleTimeString();
+
+        if (activePane === "admin" || elSearchBox.value.trim()) {
+          $("adminLiveClock").textContent = str;
+        }
+        const shortStr = str.replace(/:\d{2}(?=\s|$)/, "");
+        if (shortStr !== lastSideClockStr) {
+          lastSideClockStr = shortStr;
+          $("sideClock").textContent = shortStr;
+        }
       }
 
       // === Network Actions ===
@@ -6089,7 +6474,7 @@
         btn.onclick = () => {
           draftConfig.network.ipMode = btn.dataset.ipMode;
           markDirty("network.ipMode");
-          renderConfigUI();
+          renderConfigUI(false);
         };
       });
 
@@ -6120,7 +6505,7 @@
           draftConfig.network.gateway = `${parts[0]}.${parts[1]}.${parts[2]}.1`;
           draftConfig.network.subnet = "255.255.255.0";
           markDirty("network.staticIp");
-          renderConfigUI();
+          renderConfigUI(false);
           log("Populated static IP fields from active DHCP lease.", "dirty");
         } else {
           log("No valid active IP address detected.", "err");
@@ -6131,7 +6516,7 @@
       $("mdnsEnabled").onchange = () => {
         draftConfig.network.mdnsEnabled = $("mdnsEnabled").checked;
         markDirty("network.mdnsEnabled");
-        renderConfigUI();
+        renderConfigUI(false);
       };
 
       $("mdnsHost").addEventListener("input", () => {
@@ -6142,7 +6527,7 @@
       $("mdnsHost").addEventListener("change", () => {
         draftConfig.network.mdns = normalizeMdns($("mdnsHost").value);
         markDirty("network.mdns");
-        renderConfigUI();
+        renderConfigUI(false);
       });
 
       // Prevent mdnsHost blur/change from racing with the Default button click
@@ -6164,7 +6549,7 @@
           dirtyKeys.delete("network.mdns");
           log("mDNS hostname is set to default (mplayer.local).", "ok");
         }
-        renderConfigUI();
+        renderConfigUI(false);
       };
 
       // === Storage Actions ===
@@ -6334,14 +6719,14 @@
           "polRequireLoginPlayer",
         ).checked;
         markDirty("admin.policy.requireLoginPlayer");
-        renderConfigUI();
+        renderConfigUI(false);
       };
       $("polRequireLoginConfig").onchange = () => {
         draftConfig.admin.policy.requireLoginConfig = $(
           "polRequireLoginConfig",
         ).checked;
         markDirty("admin.policy.requireLoginConfig");
-        renderConfigUI();
+        renderConfigUI(false);
       };
       $("polTimeoutPlayer").onchange = () => {
         draftConfig.admin.policy.playerSessionTimeoutMin = Number(
@@ -6409,13 +6794,13 @@
       $("optSpectrum").onchange = () => {
         draftConfig.player.spectrumEnabled = $("optSpectrum").checked;
         markDirty("player.spectrumEnabled");
-        renderConfigUI();
+        renderConfigUI(false);
       };
-      document.querySelectorAll("[data-viz-style]").forEach((btn) => {
+      vizOptionBtns.forEach((btn) => {
         btn.onclick = () => {
           draftConfig.player.spectrumStyle = btn.dataset.vizStyle;
           markDirty("player.spectrumStyle");
-          renderConfigUI();
+          renderConfigUI(false);
         };
       });
 
@@ -6587,13 +6972,33 @@
       // === Performance Polling Controls ===
       function resetPerfPolling() {
         clearInterval(perfTimer);
-        const ms = Number($("perfInterval").value) || 0;
-        if (ms > 0) {
-          perfTimer = setInterval(() => {
-            if (!document.hidden) fetchTelemetry();
-          }, ms);
-        }
+        perfTimer = 0;
+        const selectedMs = Number($("perfInterval").value) || 0;
+        if (!selectedMs) return;
+
+        // Full speed on Performance tab; gentle 15s refresh on other tabs (and skip spamming when offline)
+        const intervalMs =
+          activePane === "performance"
+            ? selectedMs
+            : Math.max(selectedMs, 15000);
+
+        perfTimer = setInterval(() => {
+          if (document.hidden) return;
+          if (!espOnline && activePane !== "performance") return;
+          fetchTelemetry();
+        }, intervalMs);
       }
+
+      document.addEventListener("visibilitychange", () => {
+        document.documentElement.classList.toggle(
+          "tab-hidden",
+          document.hidden,
+        );
+        if (!document.hidden) {
+          tickClock();
+          if (espOnline || activePane === "performance") fetchTelemetry();
+        }
+      });
 
       $("perfInterval").onchange = resetPerfPolling;
       $("btnPerfNow").onclick = () => fetchTelemetry();
@@ -6709,6 +7114,20 @@
         if (e.detail > 0) {
           const el = e.target.closest("button, .range-slider");
           if (el) el.blur();
+        }
+      });
+
+      // Live cross-tab sync when visualizer style is switched from player.html
+      window.addEventListener("storage", (e) => {
+        if (e.key !== VIZ_STYLE_KEY || !e.newValue) return;
+        const nextStyle = normalizeVizStyle(e.newValue);
+        if (!nextStyle) return;
+        savedConfig.player.spectrumStyle = nextStyle;
+        savedConfig.spectrumStyle = nextStyle;
+        if (!dirtyKeys.has("player.spectrumStyle")) {
+          draftConfig.player.spectrumStyle = nextStyle;
+          draftConfig.spectrumStyle = nextStyle;
+          renderConfigUI(false);
         }
       });
 

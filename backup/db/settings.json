@@ -5,8 +5,8 @@
   "requirePin": false,
   "rememberLastVolume": true,
   "spectrumEnabled": true,
-  "spectrumStyle": "radial",
-  "spectrumFftSize": 256,
+  "spectrumStyle": "bars",
+  "spectrumFftSize": 512,
   "network": {
     "wifiMode": "STA_AP_FALLBACK",
     "apSsid": "MPlayer-Setup",
@@ -50,8 +50,8 @@
     "rememberLastVolume": true,
     "autoResume": true,
     "spectrumEnabled": true,
-    "spectrumStyle": "radial",
-    "spectrumFftSize": 256,
+    "spectrumStyle": "bars",
+    "spectrumFftSize": 512,
     "defaultRepeat": "all",
     "defaultVolume": 70
   }

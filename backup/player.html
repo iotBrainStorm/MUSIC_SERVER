@@ -355,13 +355,70 @@
         border-bottom: 1px solid rgba(255, 255, 255, 0.1);
       }
 
+      .section-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0 4px 7px 10px;
+      }
+
+      .section-head-right {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+
       .section-label {
         font-size: 0.66rem;
         font-weight: 700;
         text-transform: uppercase;
         letter-spacing: 0.12em;
         color: var(--text-muted);
-        padding: 0 10px 7px;
+      }
+
+      .section-count {
+        font-size: 0.7rem;
+        color: var(--text-muted);
+        font-variant-numeric: tabular-nums;
+      }
+
+      .collapse-btn {
+        width: 24px;
+        height: 24px;
+        border-radius: 7px;
+        border: none;
+        background: transparent;
+        color: var(--text-secondary);
+        display: grid;
+        place-items: center;
+        cursor: pointer;
+        transition:
+          background 0.14s,
+          color 0.14s;
+      }
+
+      .collapse-btn:hover {
+        background: rgba(255, 255, 255, 0.12);
+        color: var(--text-primary);
+      }
+
+      .collapse-btn svg {
+        width: 14px;
+        height: 14px;
+        display: block;
+        transition: transform 0.2s ease;
+      }
+
+      .nav-section.collapsed .section-head {
+        padding-bottom: 0;
+      }
+
+      .nav-section.collapsed .collapse-btn svg {
+        transform: rotate(-90deg);
+      }
+
+      .nav-section.collapsed .nav-list {
+        display: none;
       }
 
       .nav-list {
@@ -1444,8 +1501,9 @@
           border-bottom: none;
           flex-shrink: 0;
         }
-        .section-label {
+        .section-head {
           padding: 0;
+          gap: 6px;
         }
         .nav-list {
           flex-direction: row;
@@ -1825,13 +1883,61 @@
             <ul id="allNavList" class="nav-list"></ul>
           </div>
 
-          <div class="nav-section">
-            <div class="section-label">Folders</div>
+          <div class="nav-section" id="sectionFolders">
+            <div class="section-head">
+              <span class="section-label">Folders</span>
+              <div class="section-head-right">
+                <span id="folderTotal" class="section-count">0</span>
+                <button
+                  type="button"
+                  class="collapse-btn"
+                  data-collapse="sectionFolders"
+                  title="Collapse / Expand Folders"
+                  aria-label="Collapse or Expand Folders"
+                  aria-expanded="true"
+                >
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2.4"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <polyline points="6 9 12 15 18 9"></polyline>
+                  </svg>
+                </button>
+              </div>
+            </div>
             <ul id="folderList" class="nav-list"></ul>
           </div>
 
-          <div class="nav-section">
-            <div class="section-label">Playlists</div>
+          <div class="nav-section" id="sectionPlaylists">
+            <div class="section-head">
+              <span class="section-label">Playlists</span>
+              <div class="section-head-right">
+                <span id="playlistTotal" class="section-count">0</span>
+                <button
+                  type="button"
+                  class="collapse-btn"
+                  data-collapse="sectionPlaylists"
+                  title="Collapse / Expand Playlists"
+                  aria-label="Collapse or Expand Playlists"
+                  aria-expanded="true"
+                >
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2.4"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <polyline points="6 9 12 15 18 9"></polyline>
+                  </svg>
+                </button>
+              </div>
+            </div>
             <ul id="playlistList" class="nav-list"></ul>
           </div>
         </aside>
@@ -3951,6 +4057,7 @@
         allNavBtn = allItem.btn;
         $("allNavList").appendChild(allItem.li);
 
+        $("folderTotal").textContent = String(DB.index.folders.length);
         $("folderList").innerHTML = "";
         DB.index.folders.forEach((f) => {
           $("folderList").appendChild(
@@ -3958,6 +4065,7 @@
           );
         });
 
+        $("playlistTotal").textContent = String(DB.index.playlists.length);
         $("playlistList").innerHTML = "";
         DB.index.playlists.forEach((p) => {
           $("playlistList").appendChild(
@@ -5653,6 +5761,16 @@
         try {
           applySpectrumSettings(parsePlayerSettings(JSON.parse(e.newValue)));
         } catch {}
+      });
+
+      // === Sidebar Collapse / Expand (Folders & Playlists) ===
+      document.querySelectorAll(".collapse-btn").forEach((btn) => {
+        btn.onclick = () => {
+          const section = $(btn.dataset.collapse);
+          if (!section) return;
+          const isCollapsed = section.classList.toggle("collapsed");
+          btn.setAttribute("aria-expanded", String(!isCollapsed));
+        };
       });
 
       syncPlayerSettingsFromServer();

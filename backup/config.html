@@ -1263,11 +1263,11 @@
       /* Live Speed Sparkline */
       .spark-box {
         width: 100%;
-        height: 92px;
+        height: 112px;
         border-radius: 12px;
-        background: rgba(6, 9, 18, 0.55);
-        border: 1px solid rgba(255, 255, 255, 0.09);
-        padding: 8px;
+        background: rgba(6, 9, 18, 0.62);
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        padding: 8px 10px;
         overflow: hidden;
       }
 
@@ -1275,6 +1275,37 @@
         width: 100%;
         height: 100%;
         display: block;
+        overflow: visible;
+      }
+
+      .spark-grid line {
+        stroke: rgba(255, 255, 255, 0.085);
+        stroke-width: 0.75;
+        vector-effect: non-scaling-stroke;
+      }
+
+      #sparkDownLine {
+        stroke: #22d3ee;
+        stroke-width: 1.15;
+        vector-effect: non-scaling-stroke;
+        filter: drop-shadow(0 0 4px rgba(34, 211, 238, 0.85));
+      }
+
+      #sparkUpLine {
+        stroke: #e879f9;
+        stroke-width: 1.15;
+        vector-effect: non-scaling-stroke;
+        filter: drop-shadow(0 0 4px rgba(232, 121, 249, 0.85));
+      }
+
+      #pfDownVal {
+        color: #22d3ee;
+        text-shadow: 0 0 10px rgba(34, 211, 238, 0.45);
+      }
+
+      #pfUpVal {
+        color: #e879f9;
+        text-shadow: 0 0 10px rgba(232, 121, 249, 0.45);
       }
 
       .spark-legend {
@@ -1294,8 +1325,10 @@
         margin-right: 5px;
       }
 
-      /* Backup Dropzone */
+      /* Backup Dropzone — stretches to fill all remaining vertical space */
       .dropzone {
+        flex: 1;
+        min-height: 150px;
         padding: 18px 14px;
         border-radius: 14px;
         border: 1.5px dashed var(--glass-border-strong);
@@ -1304,6 +1337,7 @@
         display: flex;
         flex-direction: column;
         align-items: center;
+        justify-content: center;
         gap: 8px;
         cursor: pointer;
         transition:
@@ -1338,6 +1372,15 @@
         border-radius: 13px;
         background: rgba(255, 255, 255, 0.045);
         border: 1px solid rgba(255, 255, 255, 0.09);
+      }
+
+      /* Equal width for all 4 Backup Maintenance/Reset buttons */
+      #btnRestartDevice,
+      #btnResetSettings,
+      #btnResetData,
+      #btnFactoryReset {
+        width: 124px;
+        justify-content: center;
       }
 
       /* Search highlight mode */
@@ -1954,6 +1997,266 @@
         padding: 0 11px;
         font-size: 0.75rem;
         font-variant-numeric: tabular-nums;
+      }
+
+      /* === Others Pane: Spectrum Visualizer Style Picker === */
+      .viz-grid {
+        display: grid;
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+        gap: 10px;
+        transition: opacity 0.2s ease;
+      }
+
+      .viz-grid.is-disabled {
+        opacity: 0.42;
+        pointer-events: none;
+      }
+
+      .viz-option {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 8px;
+        padding: 11px 8px;
+        border-radius: 13px;
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        background: rgba(255, 255, 255, 0.04);
+        cursor: pointer;
+        text-align: center;
+        transition:
+          background 0.16s,
+          border-color 0.16s,
+          transform 0.14s,
+          box-shadow 0.16s;
+      }
+
+      .viz-option:hover {
+        background: rgba(255, 255, 255, 0.09);
+        border-color: rgba(255, 255, 255, 0.24);
+      }
+
+      .viz-option.active {
+        background: rgba(56, 189, 248, 0.15);
+        border-color: rgba(56, 189, 248, 0.65);
+        box-shadow: 0 0 18px rgba(56, 189, 248, 0.18);
+      }
+
+      .viz-preview {
+        width: 100%;
+        height: 44px;
+        border-radius: 9px;
+        background: rgba(6, 9, 18, 0.65);
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        display: flex;
+        align-items: flex-end;
+        justify-content: center;
+        gap: 3px;
+        padding: 7px 8px;
+        overflow: hidden;
+      }
+
+      .viz-label {
+        font-size: 0.77rem;
+        font-weight: 700;
+        color: var(--text-primary);
+      }
+
+      .viz-sub {
+        font-size: 0.67rem;
+        color: var(--text-muted);
+        line-height: 1.25;
+      }
+
+      /* 1. Classic Bars */
+      .viz-bars i {
+        width: 4px;
+        border-radius: 2px 2px 0 0;
+        background: linear-gradient(180deg, #22d3ee, #6366f1);
+        animation: vizBarBounce 1.1s ease-in-out infinite alternate;
+      }
+      .viz-bars i:nth-child(1) {
+        height: 42%;
+        animation-delay: 0s;
+      }
+      .viz-bars i:nth-child(2) {
+        height: 85%;
+        animation-delay: 0.15s;
+      }
+      .viz-bars i:nth-child(3) {
+        height: 60%;
+        animation-delay: 0.3s;
+      }
+      .viz-bars i:nth-child(4) {
+        height: 95%;
+        animation-delay: 0.08s;
+      }
+      .viz-bars i:nth-child(5) {
+        height: 52%;
+        animation-delay: 0.22s;
+      }
+      .viz-bars i:nth-child(6) {
+        height: 76%;
+        animation-delay: 0.38s;
+      }
+      .viz-bars i:nth-child(7) {
+        height: 35%;
+        animation-delay: 0.18s;
+      }
+
+      /* 2. Smooth Wave Graph */
+      .viz-wave {
+        align-items: center;
+        padding: 4px 6px;
+      }
+      .viz-wave svg {
+        width: 100%;
+        height: 100%;
+      }
+      .viz-wave path {
+        fill: none;
+        stroke: #22d3ee;
+        stroke-width: 1.8;
+        stroke-linecap: round;
+        filter: drop-shadow(0 0 4px rgba(34, 211, 238, 0.8));
+        animation: vizWavePulse 1.8s ease-in-out infinite alternate;
+        transform-origin: center;
+      }
+
+      /* 3. Mirrored Studio Bars */
+      .viz-mirror {
+        align-items: center;
+      }
+      .viz-mirror i {
+        width: 3.5px;
+        border-radius: 99px;
+        background: linear-gradient(180deg, #e879f9, #38bdf8, #e879f9);
+        animation: vizMirrorBounce 1.05s ease-in-out infinite alternate;
+      }
+      .viz-mirror i:nth-child(1) {
+        height: 32%;
+        animation-delay: 0.1s;
+      }
+      .viz-mirror i:nth-child(2) {
+        height: 65%;
+        animation-delay: 0.25s;
+      }
+      .viz-mirror i:nth-child(3) {
+        height: 95%;
+        animation-delay: 0.05s;
+      }
+      .viz-mirror i:nth-child(4) {
+        height: 55%;
+        animation-delay: 0.32s;
+      }
+      .viz-mirror i:nth-child(5) {
+        height: 86%;
+        animation-delay: 0.14s;
+      }
+      .viz-mirror i:nth-child(6) {
+        height: 48%;
+        animation-delay: 0.28s;
+      }
+      .viz-mirror i:nth-child(7) {
+        height: 28%;
+        animation-delay: 0.19s;
+      }
+
+      /* 4. LED Peak Meter */
+      .viz-led i {
+        width: 5px;
+        background: repeating-linear-gradient(
+          to top,
+          #4ade80 0 3px,
+          transparent 3px 5px
+        );
+        animation: vizBarBounce 0.95s steps(4) infinite alternate;
+      }
+      .viz-led i:nth-child(1) {
+        height: 55%;
+        animation-delay: 0.05s;
+      }
+      .viz-led i:nth-child(2) {
+        height: 90%;
+        animation-delay: 0.2s;
+      }
+      .viz-led i:nth-child(3) {
+        height: 70%;
+        animation-delay: 0.12s;
+      }
+      .viz-led i:nth-child(4) {
+        height: 100%;
+        animation-delay: 0.3s;
+      }
+      .viz-led i:nth-child(5) {
+        height: 60%;
+        animation-delay: 0.16s;
+      }
+      .viz-led i:nth-child(6) {
+        height: 80%;
+        animation-delay: 0.24s;
+      }
+
+      /* 5. Radial Ring */
+      .viz-radial {
+        align-items: center;
+      }
+      .viz-ring {
+        width: 26px;
+        height: 26px;
+        border-radius: 50%;
+        border: 2px dashed #38bdf8;
+        box-shadow:
+          0 0 10px rgba(56, 189, 248, 0.55),
+          inset 0 0 8px rgba(232, 121, 249, 0.45);
+        animation:
+          vizRadialSpin 4s linear infinite,
+          vizRadialBeat 1.1s ease-in-out infinite alternate;
+      }
+
+      @keyframes vizBarBounce {
+        from {
+          transform: scaleY(0.28);
+          transform-origin: bottom;
+        }
+        to {
+          transform: scaleY(1);
+          transform-origin: bottom;
+        }
+      }
+      @keyframes vizMirrorBounce {
+        from {
+          transform: scaleY(0.32);
+        }
+        to {
+          transform: scaleY(1);
+        }
+      }
+      @keyframes vizWavePulse {
+        from {
+          transform: scaleY(0.55);
+        }
+        to {
+          transform: scaleY(1.15);
+        }
+      }
+      @keyframes vizRadialSpin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+      @keyframes vizRadialBeat {
+        from {
+          opacity: 0.65;
+        }
+        to {
+          opacity: 1;
+        }
+      }
+
+      @media (max-width: 959px) {
+        .viz-grid {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
       }
     </style>
   </head>
@@ -3687,11 +3990,23 @@
                     </div>
                     <div class="spark-legend">
                       <span
-                        ><i class="spark-dot" style="background: #38bdf8"></i
+                        ><i
+                          class="spark-dot"
+                          style="
+                            background: #22d3ee;
+                            box-shadow: 0 0 6px #22d3ee;
+                          "
+                        ></i
                         >Down: <strong id="pfDownVal">0 KB/s</strong></span
                       >
                       <span
-                        ><i class="spark-dot" style="background: #a78bfa"></i
+                        ><i
+                          class="spark-dot"
+                          style="
+                            background: #e879f9;
+                            box-shadow: 0 0 6px #e879f9;
+                          "
+                        ></i
                         >Up: <strong id="pfUpVal">0 KB/s</strong></span
                       >
                     </div>
@@ -3703,24 +4018,33 @@
                       viewBox="0 0 600 80"
                       preserveAspectRatio="none"
                     >
-                      <polyline
+                      <!-- Light Background Grid -->
+                      <g class="spark-grid" aria-hidden="true">
+                        <line x1="0" y1="16" x2="600" y2="16"></line>
+                        <line x1="0" y1="32" x2="600" y2="32"></line>
+                        <line x1="0" y1="48" x2="600" y2="48"></line>
+                        <line x1="0" y1="64" x2="600" y2="64"></line>
+                        <line x1="100" y1="0" x2="100" y2="80"></line>
+                        <line x1="200" y1="0" x2="200" y2="80"></line>
+                        <line x1="300" y1="0" x2="300" y2="80"></line>
+                        <line x1="400" y1="0" x2="400" y2="80"></line>
+                        <line x1="500" y1="0" x2="500" y2="80"></line>
+                      </g>
+                      <!-- Smooth Curved Graph Paths -->
+                      <path
                         id="sparkDownLine"
                         fill="none"
-                        stroke="#38bdf8"
-                        stroke-width="2.2"
                         stroke-linecap="round"
                         stroke-linejoin="round"
-                        points="0,78 600,78"
-                      ></polyline>
-                      <polyline
+                        d="M 0 76 L 600 76"
+                      ></path>
+                      <path
                         id="sparkUpLine"
                         fill="none"
-                        stroke="#a78bfa"
-                        stroke-width="2.2"
                         stroke-linecap="round"
                         stroke-linejoin="round"
-                        points="0,78 600,78"
-                      ></polyline>
+                        d="M 0 76 L 600 76"
+                      ></path>
                     </svg>
                   </div>
                 </div>
@@ -3968,7 +4292,7 @@
                       </div>
                       <button
                         id="btnResetSettings"
-                        class="glass-btn warn sm"
+                        class="glass-btn danger sm"
                         type="button"
                       >
                         Reset Settings
@@ -4016,19 +4340,32 @@
             <!-- ==================== PANE 6: OTHERS ==================== -->
             <div id="paneOthers" class="pane" data-pane-name="others">
               <div class="cfg-grid">
-                <!-- Device Identity & WiFi Mode -->
+                <!-- Card 1: Device Identity & Hotspot -->
                 <div
                   class="cfg-card"
-                  data-search="others device name wifi mode fallback access point ap hotspot"
+                  data-search="others device name access point ap hotspot ssid password"
                 >
                   <div class="cfg-card-head">
-                    <span class="cfg-card-title"
-                      >Device Identity &amp; WiFi Mode</span
-                    >
+                    <div class="cfg-card-title-wrap">
+                      <svg
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2"
+                      >
+                        <rect x="2" y="3" width="20" height="14" rx="2"></rect>
+                        <line x1="8" y1="21" x2="16" y2="21"></line>
+                        <line x1="12" y1="17" x2="12" y2="21"></line>
+                      </svg>
+                      <span class="cfg-card-title"
+                        >Device Identity &amp; Hotspot</span
+                      >
+                    </div>
                     <span class="tag-pill neutral">System</span>
                   </div>
+
                   <div class="field-grid">
-                    <div class="field">
+                    <div class="field span-2">
                       <label class="field-label" for="optDeviceName"
                         >Device Name</label
                       >
@@ -4040,24 +4377,12 @@
                       />
                     </div>
                     <div class="field">
-                      <label class="field-label" for="optWifiMode"
-                        >WiFi Operating Mode</label
-                      >
-                      <select id="optWifiMode" class="glass-select">
-                        <option value="STA_AP_FALLBACK">
-                          STA + AP Fallback
-                        </option>
-                        <option value="STA_ONLY">Station Only (STA)</option>
-                        <option value="AP_ONLY">Access Point Only (AP)</option>
-                      </select>
-                    </div>
-                    <div class="field">
                       <label class="field-label" for="optApSsid">AP SSID</label>
                       <input
                         id="optApSsid"
                         class="glass-input"
                         type="text"
-                        placeholder="MPlayer"
+                        placeholder="MPlayer-Setup"
                       />
                     </div>
                     <div class="field">
@@ -4095,77 +4420,52 @@
                   </div>
                 </div>
 
-                <!-- Player & Audio Defaults (Synced with sdCard.html DEFAULT_SETTINGS) -->
+                <!-- Card 2: Playback Preferences -->
                 <div
                   class="cfg-card"
-                  data-search="others player audio repeat volume spectrum fft visualizer auto resume"
+                  data-search="others player audio volume remember last state auto resume playback"
                 >
                   <div class="cfg-card-head">
-                    <span class="cfg-card-title"
-                      >Player &amp; Audio Preferences</span
-                    >
-                    <span class="tag-pill info">Playback</span>
-                  </div>
-
-                  <div class="field-grid">
-                    <div class="field">
-                      <label class="field-label" for="optRepeat"
-                        >Default Repeat Mode</label
+                    <div class="cfg-card-title-wrap">
+                      <svg
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2"
                       >
-                      <select id="optRepeat" class="glass-select">
-                        <option value="all">Repeat All</option>
-                        <option value="one">Repeat One</option>
-                        <option value="off">Off</option>
-                      </select>
+                        <polygon
+                          points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"
+                        ></polygon>
+                        <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+                        <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+                      </svg>
+                      <span class="cfg-card-title">Playback Preferences</span>
                     </div>
-                    <div class="field">
-                      <label class="field-label" for="optFftSize"
-                        >Spectrum FFT Size</label
-                      >
-                      <select id="optFftSize" class="glass-select">
-                        <option value="64">64 (Ultra Light)</option>
-                        <option value="128">128 (Light)</option>
-                        <option value="256">256 (Balanced)</option>
-                        <option value="512">512 (Detailed)</option>
-                      </select>
-                    </div>
-                    <div class="field span-2">
-                      <label class="field-label" for="optDefVol">
-                        <span>Startup Volume</span>
-                        <span id="optDefVolLabel">70%</span>
-                      </label>
-                      <input
-                        id="optDefVol"
-                        class="range-slider"
-                        type="range"
-                        min="0"
-                        max="100"
-                        step="1"
-                        value="70"
-                      />
-                    </div>
+                    <span class="tag-pill info">Audio</span>
                   </div>
 
                   <div class="toggle-row">
                     <div class="toggle-info">
                       <span class="toggle-title"
-                        >Audio Spectrum Visualizer</span
+                        >Remember Last State Volume</span
                       >
                       <span class="toggle-sub"
-                        >Enable real-time frequency bars in Player UI</span
+                        >Restore previous volume level automatically on
+                        startup</span
                       >
                     </div>
                     <label class="switch">
-                      <input id="optSpectrum" type="checkbox" checked />
+                      <input id="optDefVol" type="checkbox" checked />
                       <span class="switch-track"></span>
                     </label>
                   </div>
 
-                  <div class="toggle-row">
+                  <div class="toggle-row" style="margin-top: auto">
                     <div class="toggle-info">
                       <span class="toggle-title">Auto-Resume Last Track</span>
                       <span class="toggle-sub"
-                        >Restore queue &amp; position on player load</span
+                        >Restore queue &amp; track position when player
+                        loads</span
                       >
                     </div>
                     <label class="switch">
@@ -4175,15 +4475,148 @@
                   </div>
                 </div>
 
-                <!-- Hardware & Firmware Info -->
+                <!-- Card 3: Audio Spectrum Visualizer -->
+                <div
+                  class="cfg-card span-2"
+                  data-search="others audio spectrum fft visualizer animation bars wave graph mirror led radial"
+                >
+                  <div class="cfg-card-head">
+                    <div class="cfg-card-title-wrap">
+                      <svg
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2"
+                      >
+                        <line x1="18" y1="20" x2="18" y2="10"></line>
+                        <line x1="12" y1="20" x2="12" y2="4"></line>
+                        <line x1="6" y1="20" x2="6" y2="14"></line>
+                      </svg>
+                      <span class="cfg-card-title"
+                        >Audio Spectrum Visualizer</span
+                      >
+                    </div>
+                    <div class="field-row">
+                      <select
+                        id="optFftSize"
+                        class="glass-select"
+                        style="width: auto; height: 30px; font-size: 0.75rem"
+                        aria-label="Spectrum FFT Size"
+                      >
+                        <option value="64">FFT 64 (Ultra Light)</option>
+                        <option value="128">FFT 128 (Light)</option>
+                        <option value="256">FFT 256 (Balanced)</option>
+                        <option value="512">FFT 512 (Detailed)</option>
+                      </select>
+                      <label class="switch" title="Enable/Disable Visualizer">
+                        <input id="optSpectrum" type="checkbox" checked />
+                        <span class="switch-track"></span>
+                      </label>
+                    </div>
+                  </div>
+
+                  <p class="cfg-card-desc">
+                    Choose the real-time animation style shown in the Music
+                    Player UI.
+                  </p>
+
+                  <div
+                    id="vizStyleGrid"
+                    class="viz-grid"
+                    role="radiogroup"
+                    aria-label="Visualizer Animation Style"
+                  >
+                    <button
+                      type="button"
+                      class="viz-option active"
+                      data-viz-style="bars"
+                      aria-pressed="true"
+                    >
+                      <div class="viz-preview viz-bars" aria-hidden="true">
+                        <i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+                      </div>
+                      <span class="viz-label">Classic Bars</span>
+                      <span class="viz-sub">EQ vertical columns</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      class="viz-option"
+                      data-viz-style="wave"
+                      aria-pressed="false"
+                    >
+                      <div class="viz-preview viz-wave" aria-hidden="true">
+                        <svg viewBox="0 0 100 32" preserveAspectRatio="none">
+                          <path
+                            d="M 2 22 C 14 4, 24 28, 38 14 C 50 2, 62 28, 76 12 C 86 4, 92 22, 98 16"
+                          ></path>
+                        </svg>
+                      </div>
+                      <span class="viz-label">Smooth Graph</span>
+                      <span class="viz-sub">Curved neon wave</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      class="viz-option"
+                      data-viz-style="mirror"
+                      aria-pressed="false"
+                    >
+                      <div class="viz-preview viz-mirror" aria-hidden="true">
+                        <i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+                      </div>
+                      <span class="viz-label">Mirror Wave</span>
+                      <span class="viz-sub">Centered studio pulse</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      class="viz-option"
+                      data-viz-style="led"
+                      aria-pressed="false"
+                    >
+                      <div class="viz-preview viz-led" aria-hidden="true">
+                        <i></i><i></i><i></i><i></i><i></i><i></i>
+                      </div>
+                      <span class="viz-label">LED Matrix</span>
+                      <span class="viz-sub">Segmented peak meter</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      class="viz-option"
+                      data-viz-style="radial"
+                      aria-pressed="false"
+                    >
+                      <div class="viz-preview viz-radial" aria-hidden="true">
+                        <span class="viz-ring"></span>
+                      </div>
+                      <span class="viz-label">Radial Ring</span>
+                      <span class="viz-sub">Circular audio halo</span>
+                    </button>
+                  </div>
+                </div>
+
+                <!-- Card 4: Hardware & Firmware Info -->
                 <div
                   class="cfg-card span-2"
                   data-search="others hardware firmware chip esp32 version flash mac info"
                 >
                   <div class="cfg-card-head">
-                    <span class="cfg-card-title"
-                      >Hardware &amp; Firmware Information</span
-                    >
+                    <div class="cfg-card-title-wrap">
+                      <svg
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2"
+                      >
+                        <rect x="4" y="4" width="16" height="16" rx="2"></rect>
+                        <rect x="9" y="9" width="6" height="6"></rect>
+                      </svg>
+                      <span class="cfg-card-title"
+                        >Hardware &amp; Firmware Information</span
+                      >
+                    </div>
                     <span id="hwFwBadge" class="tag-pill neutral">v2.0</span>
                   </div>
                   <div class="cfg-grid cols-4">
@@ -4350,10 +4783,10 @@
           },
         },
         player: {
-          defaultRepeat: "all",
-          defaultVolume: 70,
+          rememberLastVolume: true,
           autoResume: true,
           spectrumEnabled: true,
+          spectrumStyle: "bars",
           spectrumFftSize: 256,
         },
       });
@@ -4760,13 +5193,13 @@
         cfg.schema = 2;
         cfg.mdns = normalizeMdns(cfg.network.mdns);
         cfg.network.mdns = cfg.mdns;
-        cfg.wifiMode = cfg.network.wifiMode;
         cfg.requirePin = Boolean(
           cfg.admin.policy.requireLoginPlayer ||
           cfg.admin.policy.requireLoginConfig,
         );
-        cfg.defaultRepeat = cfg.player.defaultRepeat;
+        cfg.rememberLastVolume = Boolean(cfg.player.rememberLastVolume ?? true);
         cfg.spectrumEnabled = Boolean(cfg.player.spectrumEnabled);
+        cfg.spectrumStyle = cfg.player.spectrumStyle || "bars";
         cfg.spectrumFftSize = Number(cfg.player.spectrumFftSize) || 256;
         return cfg;
       }
@@ -5181,16 +5614,22 @@
 
         // Others
         $("optDeviceName").value = draftConfig.deviceName || "MPlayer";
-        $("optWifiMode").value = net.wifiMode || "STA_AP_FALLBACK";
         $("optApSsid").value = net.apSsid || "MPlayer-Setup";
         $("optApPass").value = net.apPassword || "";
-        $("optRepeat").value = ply.defaultRepeat || "all";
-        $("optFftSize").value = String(ply.spectrumFftSize || 256);
-        $("optDefVol").value = String(ply.defaultVolume ?? 70);
-        $("optDefVolLabel").textContent = `${ply.defaultVolume ?? 70}%`;
-        updateSliderFill($("optDefVol"));
-        $("optSpectrum").checked = Boolean(ply.spectrumEnabled);
+        $("optDefVol").checked = Boolean(ply.rememberLastVolume ?? true);
         $("optAutoResume").checked = Boolean(ply.autoResume);
+
+        const specOn = Boolean(ply.spectrumEnabled);
+        const activeStyle = ply.spectrumStyle || "bars";
+        $("optSpectrum").checked = specOn;
+        $("optFftSize").value = String(ply.spectrumFftSize || 256);
+        $("optFftSize").disabled = !specOn;
+        $("vizStyleGrid").classList.toggle("is-disabled", !specOn);
+        document.querySelectorAll("[data-viz-style]").forEach((btn) => {
+          const isAct = btn.dataset.vizStyle === activeStyle;
+          btn.classList.toggle("active", isAct);
+          btn.setAttribute("aria-pressed", String(isAct));
+        });
 
         updatePendingUI();
       }
@@ -5244,17 +5683,31 @@
       }
 
       // === Render Telemetry Across Sidebar, Network, Storage, Performance & Others ===
-      function buildSparkPoints(arr) {
-        const maxVal = Math.max(100, ...arr);
+      function buildSmoothSparkPath(arr, maxVal) {
         const w = 600;
         const h = 76;
-        return arr
-          .map((v, i) => {
-            const x = (i / (arr.length - 1)) * w;
-            const y = h - (v / maxVal) * (h - 6) + 2;
-            return `${x.toFixed(1)},${y.toFixed(1)}`;
-          })
-          .join(" ");
+        const pts = arr.map((v, i) => ({
+          x: (i / (arr.length - 1)) * w,
+          y: h - (v / maxVal) * (h - 8) + 2,
+        }));
+        if (pts.length < 2) return `M 0 ${h} L ${w} ${h}`;
+
+        let d = `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
+        for (let i = 0; i < pts.length - 1; i++) {
+          const p0 = pts[i - 1] || pts[i];
+          const p1 = pts[i];
+          const p2 = pts[i + 1];
+          const p3 = pts[i + 2] || p2;
+
+          // Catmull-Rom to Cubic Bezier for smooth corners
+          const cp1x = p1.x + (p2.x - p0.x) / 6;
+          const cp1y = Math.min(h + 2, Math.max(2, p1.y + (p2.y - p0.y) / 6));
+          const cp2x = p2.x - (p3.x - p1.x) / 6;
+          const cp2y = Math.min(h + 2, Math.max(2, p2.y - (p3.y - p1.y) / 6));
+
+          d += ` C ${cp1x.toFixed(1)} ${cp1y.toFixed(1)}, ${cp2x.toFixed(1)} ${cp2y.toFixed(1)}, ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
+        }
+        return d;
       }
 
       function renderTelemetry() {
@@ -5432,13 +5885,14 @@
 
         $("pfDownVal").textContent = fmtSpeed(t.downKbps);
         $("pfUpVal").textContent = fmtSpeed(t.upKbps);
+        const sharedMax = Math.max(100, ...speedHistoryDown, ...speedHistoryUp);
         $("sparkDownLine").setAttribute(
-          "points",
-          buildSparkPoints(speedHistoryDown),
+          "d",
+          buildSmoothSparkPath(speedHistoryDown, sharedMax),
         );
         $("sparkUpLine").setAttribute(
-          "points",
-          buildSparkPoints(speedHistoryUp),
+          "d",
+          buildSmoothSparkPath(speedHistoryUp, sharedMax),
         );
 
         $("pfRamPct").textContent = `${ramPct}%`;
@@ -5917,10 +6371,6 @@
         draftConfig.deviceName = $("optDeviceName").value.trim() || "MPlayer";
         markDirty("deviceName");
       };
-      $("optWifiMode").onchange = () => {
-        draftConfig.network.wifiMode = $("optWifiMode").value;
-        markDirty("network.wifiMode");
-      };
       $("optApSsid").oninput = () => {
         draftConfig.network.apSsid = $("optApSsid").value.trim();
         markDirty("network.apSsid");
@@ -5929,29 +6379,30 @@
         draftConfig.network.apPassword = $("optApPass").value;
         markDirty("network.apPassword");
       };
-      $("optRepeat").onchange = () => {
-        draftConfig.player.defaultRepeat = $("optRepeat").value;
-        markDirty("player.defaultRepeat");
-      };
-      $("optFftSize").onchange = () => {
-        draftConfig.player.spectrumFftSize = Number($("optFftSize").value);
-        markDirty("player.spectrumFftSize");
-      };
-      $("optDefVol").oninput = () => {
-        const v = Number($("optDefVol").value);
-        draftConfig.player.defaultVolume = v;
-        $("optDefVolLabel").textContent = `${v}%`;
-        updateSliderFill($("optDefVol"));
-        markDirty("player.defaultVolume");
-      };
-      $("optSpectrum").onchange = () => {
-        draftConfig.player.spectrumEnabled = $("optSpectrum").checked;
-        markDirty("player.spectrumEnabled");
+      $("optDefVol").onchange = () => {
+        draftConfig.player.rememberLastVolume = $("optDefVol").checked;
+        markDirty("player.rememberLastVolume");
       };
       $("optAutoResume").onchange = () => {
         draftConfig.player.autoResume = $("optAutoResume").checked;
         markDirty("player.autoResume");
       };
+      $("optFftSize").onchange = () => {
+        draftConfig.player.spectrumFftSize = Number($("optFftSize").value);
+        markDirty("player.spectrumFftSize");
+      };
+      $("optSpectrum").onchange = () => {
+        draftConfig.player.spectrumEnabled = $("optSpectrum").checked;
+        markDirty("player.spectrumEnabled");
+        renderConfigUI();
+      };
+      document.querySelectorAll("[data-viz-style]").forEach((btn) => {
+        btn.onclick = () => {
+          draftConfig.player.spectrumStyle = btn.dataset.vizStyle;
+          markDirty("player.spectrumStyle");
+          renderConfigUI();
+        };
+      });
 
       // === Backup & Recovery Actions ===
       $("btnExportJson").onclick = () => {

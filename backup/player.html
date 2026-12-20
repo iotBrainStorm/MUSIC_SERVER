@@ -478,6 +478,12 @@
         flex: 1;
         overflow-x: hidden;
         contain: strict;
+        transform: translateZ(0);
+        will-change: scroll-position;
+      }
+
+      #trackList.is-scrolling .track-row {
+        pointer-events: none;
       }
 
       .track-row {
@@ -522,6 +528,7 @@
         flex-shrink: 0;
         color: var(--text-muted);
         isolation: isolate;
+        contain: strict;
       }
 
       .track-thumb-fallback {
@@ -2298,6 +2305,42 @@
       const ART_AMBIENT_KEY = "glass_player_art_ambient_v1";
       const DB_CACHE_KEY = "glass_player_db_v1";
 
+      const SETTINGS_CACHE_KEY = "mplayer_settings_v1";
+      const VALID_VIZ_STYLES = new Set([
+        "bars",
+        "wave",
+        "mirror",
+        "led",
+        "radial",
+      ]);
+
+      function parsePlayerSettings(raw) {
+        const p = raw && raw.player ? raw.player : raw || {};
+        const rawFft = Number(p.spectrumFftSize ?? raw?.spectrumFftSize ?? 256);
+        const validFft = [64, 128, 256, 512, 1024].includes(rawFft)
+          ? rawFft
+          : 256;
+        const style = p.spectrumStyle || raw?.spectrumStyle || "bars";
+        return {
+          rememberLastVolume: Boolean(
+            p.rememberLastVolume ?? raw?.rememberLastVolume ?? true,
+          ),
+          autoResume: Boolean(p.autoResume ?? true),
+          spectrumEnabled: Boolean(
+            p.spectrumEnabled ?? raw?.spectrumEnabled ?? true,
+          ),
+          spectrumStyle: VALID_VIZ_STYLES.has(style) ? style : "bars",
+          spectrumFftSize: validFft,
+        };
+      }
+
+      let playerSettings = parsePlayerSettings(null);
+      try {
+        const cachedCfg = localStorage.getItem(SETTINGS_CACHE_KEY);
+        if (cachedCfg)
+          playerSettings = parsePlayerSettings(JSON.parse(cachedCfg));
+      } catch {}
+
       const DB = {
         index: null,
         songs: {},
@@ -2737,7 +2780,7 @@
       const bgLayers = [$("bgLayerA"), $("bgLayerB")];
       const glowLayers = [$("artGlowA"), $("artGlowB")];
 
-      if (isTouchDevice) {
+      if (isTouchDevice || !playerSettings.spectrumEnabled) {
         $("spectrumWrap").classList.add("disabled");
       }
 
@@ -3048,9 +3091,15 @@
 
       // === Synchronous Pre-Hydration (Zero FOUC) ===
       const initialState = loadSavedState();
-      if (typeof initialState.volume === "number") {
+      if (
+        playerSettings.rememberLastVolume &&
+        typeof initialState.volume === "number"
+      ) {
         audio.volume = Math.min(1, Math.max(0, initialState.volume));
         volBar.value = String(audio.volume);
+      } else {
+        audio.volume = 0.7;
+        volBar.value = "0.7";
       }
       if (typeof initialState.muted === "boolean") {
         userMuted = initialState.muted;
@@ -3419,15 +3468,25 @@
       trackListEl.addEventListener(
         "scroll",
         () => {
-          isListScrolling = true;
+          if (!isListScrolling) {
+            isListScrolling = true;
+            trackListEl.classList.add("is-scrolling");
+          }
           clearTimeout(listScrollIdleTimer);
           listScrollIdleTimer = setTimeout(() => {
             isListScrolling = false;
+            trackListEl.classList.remove("is-scrolling");
             pumpThumbQueue();
           }, 110);
         },
         { passive: true },
       );
+
+      function isImgNearListViewport(imgEl) {
+        const listRect = trackListEl.getBoundingClientRect();
+        const r = imgEl.getBoundingClientRect();
+        return r.bottom >= listRect.top - 180 && r.top <= listRect.bottom + 180;
+      }
 
       function applyThumbToImg(imgEl, url) {
         if (!imgEl || !url) return;
@@ -3444,6 +3503,12 @@
 
           if (thumbCache[path] !== undefined) {
             if (thumbCache[path]) applyThumbToImg(imgEl, thumbCache[path]);
+            continue;
+          }
+
+          // Skip thumbnails that scrolled far away during a fast flick
+          if (!isImgNearListViewport(imgEl)) {
+            thumbObserver.observe(imgEl);
             continue;
           }
 
@@ -3782,7 +3847,10 @@
 
       function restoreLastTrack() {
         if (currentSongId) return;
-        let targetId = initialState.songId ? String(initialState.songId) : null;
+        let targetId =
+          playerSettings.autoResume && initialState.songId
+            ? String(initialState.songId)
+            : null;
         if (!targetId || !DB.songs[targetId]) {
           targetId = queue[0] || null;
         }
@@ -4033,45 +4101,107 @@
         playAt(Number(row.dataset.idx), false, false, NEXT_FADE_OUT_MS);
       });
 
-      // === Premium 60fps Desktop Spectrum Visualizer (Zero Reflows) ===
+      // === Ultra-Smooth 5-Style Desktop Spectrum Visualizer (Physics-Accurate & Zero-GC) ===
       const VIZ_BARS = 44;
+      const RADIAL_SPOKES = 36;
+      const RADIAL_COS = new Float32Array(RADIAL_SPOKES);
+      const RADIAL_SIN = new Float32Array(RADIAL_SPOKES);
+      for (let i = 0; i < RADIAL_SPOKES; i++) {
+        const ang = (i / RADIAL_SPOKES) * Math.PI * 2 - Math.PI * 0.5;
+        RADIAL_COS[i] = Math.cos(ang);
+        RADIAL_SIN[i] = Math.sin(ang);
+      }
+
       let audioCtx = null,
         analyser = null,
         freqData = null,
         vizRaf = 0,
         vizCtx = null,
         vizGrad = null,
+        vizMirrorGrad = null,
+        vizWaveFill = null,
         vizGradDirty = true,
         vizW = 360,
         vizH = 44,
         vizDpr = 1,
-        vizBinMap = null;
+        vizBinTable = null,
+        vizLastTs = 0,
+        vizScrollToggle = false,
+        vizPhase = 0;
 
       const vizLevels = new Float32Array(VIZ_BARS);
       const vizPeaks = new Float32Array(VIZ_BARS);
       const vizPeakHold = new Float32Array(VIZ_BARS);
 
-      function buildVizBinMap(binCount) {
-        const map = new Uint16Array(VIZ_BARS * 2);
-        const minBin = 1;
-        const maxBin = Math.min(binCount - 1, 96);
+      function getAdaptiveSmoothing(fftSize) {
+        if (fftSize <= 64) return 0.78;
+        if (fftSize <= 128) return 0.74;
+        if (fftSize <= 256) return 0.68;
+        return 0.62;
+      }
+
+      // Logarithmic Hz-to-fractional-bin table (accurate across 64, 128, 256, 512, 1024 FFT)
+      function buildLogBinTable(binCount, sampleRate) {
+        const table = new Float32Array(VIZ_BARS * 2);
+        const nyquist = (sampleRate || 48000) * 0.5;
+        const binHz = nyquist / Math.max(1, binCount);
+        const minHz = Math.max(binHz * 0.5, 55);
+        const maxHz = Math.min(nyquist * 0.85, 15500);
+        const ratio = maxHz / minHz;
+
         for (let i = 0; i < VIZ_BARS; i++) {
-          const t0 = i / VIZ_BARS;
-          const t1 = (i + 1) / VIZ_BARS;
-          const b0 = Math.floor(minBin * Math.pow(maxBin / minBin, t0));
-          const b1 = Math.max(
-            b0 + 1,
-            Math.floor(minBin * Math.pow(maxBin / minBin, t1)),
-          );
-          map[i * 2] = Math.min(b0, binCount - 1);
-          map[i * 2 + 1] = Math.min(b1, binCount);
+          const f0 = minHz * Math.pow(ratio, i / VIZ_BARS);
+          const f1 = minHz * Math.pow(ratio, (i + 1) / VIZ_BARS);
+          table[i * 2] = Math.max(0, Math.min(binCount - 1, f0 / binHz));
+          table[i * 2 + 1] = Math.max(0, Math.min(binCount - 1, f1 / binHz));
         }
-        return map;
+        return table;
+      }
+
+      function applyFftPhysics(fftSize) {
+        if (!analyser || !audioCtx) return;
+        const valid = [64, 128, 256, 512, 1024].includes(fftSize)
+          ? fftSize
+          : 256;
+        if (analyser.fftSize !== valid) {
+          analyser.fftSize = valid;
+        }
+        analyser.minDecibels = -86;
+        analyser.maxDecibels = -18;
+        analyser.smoothingTimeConstant = getAdaptiveSmoothing(valid);
+        freqData = new Uint8Array(analyser.frequencyBinCount);
+        vizBinTable = buildLogBinTable(
+          analyser.frequencyBinCount,
+          audioCtx.sampleRate,
+        );
+      }
+
+      function applySpectrumSettings(nextSettings) {
+        playerSettings = nextSettings;
+        const wrap = $("spectrumWrap");
+        const enabled = !isTouchDevice && playerSettings.spectrumEnabled;
+        wrap.classList.toggle("disabled", !enabled);
+
+        if (!enabled) {
+          stopViz(true);
+          return;
+        }
+
+        if (analyser) {
+          applyFftPhysics(playerSettings.spectrumFftSize);
+        }
+        vizGradDirty = true;
+        syncSpectrumSize();
+        if (!audio.paused) {
+          startViz();
+        } else if (vizCtx) {
+          drawSpectrumFrame(true, 1 / 60);
+        }
       }
 
       function syncSpectrumSize() {
         const canvas = $("spectrum");
-        if (!canvas || isTouchDevice) return;
+        if (!canvas || isTouchDevice || !playerSettings.spectrumEnabled) return;
         const rect = canvas.getBoundingClientRect();
         if (!rect.width || !rect.height) return;
         vizW = rect.width;
@@ -4081,7 +4211,7 @@
         canvas.height = Math.round(vizH * vizDpr);
         vizCtx = canvas.getContext("2d", { alpha: true });
         vizGradDirty = true;
-        if (audio.paused) drawSpectrumFrame(true);
+        if (audio.paused) drawSpectrumFrame(true, 1 / 60);
       }
 
       if (!isTouchDevice && "ResizeObserver" in window) {
@@ -4089,9 +4219,10 @@
       }
 
       function initVisualizer() {
-        if (isTouchDevice) return;
+        if (isTouchDevice || !playerSettings.spectrumEnabled) return;
         if (audioCtx) {
           if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
+          applyFftPhysics(playerSettings.spectrumFftSize);
           return;
         }
         try {
@@ -4099,19 +4230,25 @@
           audioCtx = new Ctx({ latencyHint: "playback" });
           const src = audioCtx.createMediaElementSource(audio);
           analyser = audioCtx.createAnalyser();
-          analyser.fftSize = 256;
-          analyser.smoothingTimeConstant = 0.68;
+          applyFftPhysics(playerSettings.spectrumFftSize);
           src.connect(analyser);
           analyser.connect(audioCtx.destination);
-          freqData = new Uint8Array(analyser.frequencyBinCount);
-          vizBinMap = buildVizBinMap(analyser.frequencyBinCount);
           syncSpectrumSize();
         } catch {}
       }
 
       function startViz() {
-        if (isTouchDevice || !analyser || vizRaf || document.hidden) return;
+        if (
+          isTouchDevice ||
+          !playerSettings.spectrumEnabled ||
+          !analyser ||
+          vizRaf ||
+          document.hidden
+        ) {
+          return;
+        }
         if (!vizCtx) syncSpectrumSize();
+        vizLastTs = 0;
         vizRaf = requestAnimationFrame(drawSpectrumLoop);
       }
 
@@ -4119,38 +4256,106 @@
         if (immediate && vizRaf) {
           cancelAnimationFrame(vizRaf);
           vizRaf = 0;
+          vizLastTs = 0;
         }
       }
 
-      function drawSpectrumFrame(isIdle) {
-        if (!vizCtx) return false;
-        const ctx = vizCtx;
-        const w = vizW;
-        const h = vizH;
+      function rebuildVizGradients(ctx, h) {
+        const [r, g, b] = currentAccentRgb;
+        vizGrad = ctx.createLinearGradient(0, h, 0, 0);
+        vizGrad.addColorStop(0, `rgba(${r}, ${g}, ${b}, 0.34)`);
+        vizGrad.addColorStop(0.58, `rgba(${r}, ${g}, ${b}, 0.82)`);
+        vizGrad.addColorStop(1, "rgba(255, 255, 255, 0.96)");
 
-        if (vizGradDirty || !vizGrad) {
-          const [r, g, b] = currentAccentRgb;
-          vizGrad = ctx.createLinearGradient(0, h, 0, 0);
-          vizGrad.addColorStop(0, `rgba(${r}, ${g}, ${b}, 0.34)`);
-          vizGrad.addColorStop(0.55, `rgba(${r}, ${g}, ${b}, 0.78)`);
-          vizGrad.addColorStop(1, "rgba(255, 255, 255, 0.96)");
-          vizGradDirty = false;
-        }
+        vizMirrorGrad = ctx.createLinearGradient(0, 0, 0, h);
+        vizMirrorGrad.addColorStop(0, "rgba(255, 255, 255, 0.95)");
+        vizMirrorGrad.addColorStop(0.28, `rgba(${r}, ${g}, ${b}, 0.82)`);
+        vizMirrorGrad.addColorStop(0.5, `rgba(${r}, ${g}, ${b}, 0.48)`);
+        vizMirrorGrad.addColorStop(0.72, `rgba(${r}, ${g}, ${b}, 0.82)`);
+        vizMirrorGrad.addColorStop(1, "rgba(255, 255, 255, 0.95)");
 
-        ctx.setTransform(vizDpr, 0, 0, vizDpr, 0, 0);
-        ctx.clearRect(0, 0, w, h);
+        vizWaveFill = ctx.createLinearGradient(0, 2, 0, h);
+        vizWaveFill.addColorStop(0, `rgba(${r}, ${g}, ${b}, 0.42)`);
+        vizWaveFill.addColorStop(1, `rgba(${r}, ${g}, ${b}, 0.02)`);
 
+        vizGradDirty = false;
+      }
+
+      // Computes normalized, interpolated, delta-time-smoothed levels into vizLevels & vizPeaks
+      function sampleSpectrumPhysics(isIdle, dt) {
         if (!isIdle && analyser && freqData) {
           analyser.getByteFrequencyData(freqData);
         }
 
+        const attack = 1 - Math.exp(-dt * 28);
+        const release = 1 - Math.exp(-dt * 11);
+        const peakFall = dt * 1.05;
+        const maxIdx = freqData ? freqData.length - 1 : 0;
+        let stillMoving = false;
+
+        for (let i = 0; i < VIZ_BARS; i++) {
+          let target = 0;
+          if (!isIdle && freqData && vizBinTable && maxIdx > 0) {
+            const pos0 = vizBinTable[i * 2];
+            const pos1 = vizBinTable[i * 2 + 1];
+            let norm = 0;
+
+            if (pos1 - pos0 <= 1.05) {
+              // Smooth linear interpolation prevents duplicate steps at fftSize 64 / 128
+              const mid = (pos0 + pos1) * 0.5;
+              const i0 = Math.min(maxIdx, Math.floor(mid));
+              const i1 = Math.min(maxIdx, i0 + 1);
+              const frac = mid - i0;
+              norm = (freqData[i0] * (1 - frac) + freqData[i1] * frac) / 255;
+            } else {
+              // Peak-weighted average preserves snare/hi-hat transients at fftSize 256 / 512
+              const b0 = Math.min(maxIdx, Math.floor(pos0));
+              const b1 = Math.min(maxIdx, Math.ceil(pos1));
+              let sum = 0;
+              let pk = 0;
+              for (let b = b0; b <= b1; b++) {
+                const v = freqData[b];
+                sum += v;
+                if (v > pk) pk = v;
+              }
+              const mean = sum / Math.max(1, b1 - b0 + 1);
+              norm = (mean * 0.65 + pk * 0.35) / 255;
+            }
+
+            // Gentle pink-noise tilt compensation so treble matches bass energy visually
+            const tilt = 0.86 + (i / VIZ_BARS) * 0.34;
+            target = Math.min(1, Math.pow(norm * tilt, 1.12));
+          }
+
+          const cur = vizLevels[i];
+          const next =
+            target > cur
+              ? cur + (target - cur) * attack
+              : cur + (target - cur) * release;
+          vizLevels[i] = next < 0.004 ? 0 : next;
+
+          if (vizLevels[i] >= vizPeaks[i]) {
+            vizPeaks[i] = vizLevels[i];
+            vizPeakHold[i] = 0.16;
+          } else if (vizPeakHold[i] > 0) {
+            vizPeakHold[i] -= dt;
+          } else {
+            vizPeaks[i] = Math.max(0, vizPeaks[i] - peakFall);
+          }
+
+          if (vizLevels[i] > 0.005 || vizPeaks[i] > 0.01) stillMoving = true;
+        }
+        return stillMoving;
+      }
+
+      // Style 1: Classic Bars (Vertical EQ + Peak Caps)
+      function renderVizBars(ctx, w, h) {
         const gap = 3.5;
         const stepX = w / VIZ_BARS;
         const barW = Math.max(2, Math.min(5, stepX - gap));
         const halfW = barW * 0.5;
         const maxBarH = h - 7;
         const baseY = h - 2;
-        let stillMoving = false;
 
         ctx.lineCap = "round";
         ctx.lineWidth = barW;
@@ -4158,36 +4363,6 @@
         ctx.beginPath();
 
         for (let i = 0; i < VIZ_BARS; i++) {
-          let target = 0;
-          if (!isIdle && freqData && vizBinMap) {
-            const b0 = vizBinMap[i * 2];
-            const b1 = vizBinMap[i * 2 + 1];
-            let sum = 0;
-            for (let b = b0; b < b1; b++) sum += freqData[b];
-            const avg = sum / Math.max(1, b1 - b0) / 255;
-            // Slight treble lift for balanced musical response
-            const boost = 0.88 + (i / VIZ_BARS) * 0.36;
-            target = Math.min(1, Math.pow(avg * boost, 1.15));
-          }
-
-          const cur = vizLevels[i];
-          const next =
-            target > cur
-              ? cur + (target - cur) * 0.44
-              : cur + (target - cur) * 0.16;
-          vizLevels[i] = next < 0.004 ? 0 : next;
-
-          if (vizLevels[i] >= vizPeaks[i]) {
-            vizPeaks[i] = vizLevels[i];
-            vizPeakHold[i] = 10;
-          } else if (vizPeakHold[i] > 0) {
-            vizPeakHold[i]--;
-          } else {
-            vizPeaks[i] = Math.max(0, vizPeaks[i] - 0.018);
-          }
-
-          if (vizLevels[i] > 0.005 || vizPeaks[i] > 0.01) stillMoving = true;
-
           const x = i * stepX + stepX * 0.5;
           const barH = Math.max(2, vizLevels[i] * maxBarH);
           const topY = baseY - barH + halfW;
@@ -4196,7 +4371,6 @@
         }
         ctx.stroke();
 
-        // Delicate floating peak-hold caps
         ctx.fillStyle = "rgba(255, 255, 255, 0.86)";
         for (let i = 0; i < VIZ_BARS; i++) {
           if (vizPeaks[i] < 0.06) continue;
@@ -4204,17 +4378,243 @@
           const py = baseY - vizPeaks[i] * maxBarH - 2.5;
           ctx.fillRect(x - halfW, Math.max(1, py), barW, 1.8);
         }
+      }
+
+      // Style 2: Smooth Graph (Curved Neon Spline Wave — zero shadowBlur)
+      function renderVizWave(ctx, w, h) {
+        const [r, g, b] = currentAccentRgb;
+        const stepX = w / (VIZ_BARS - 1);
+        const padTop = 5;
+        const baseY = h - 2;
+        const maxAmp = baseY - padTop;
+
+        const buildCurve = () => {
+          let prevX = 0;
+          let prevY = baseY - vizLevels[0] * maxAmp;
+          ctx.moveTo(prevX, prevY);
+          for (let i = 1; i < VIZ_BARS; i++) {
+            const x = i * stepX;
+            const y = baseY - vizLevels[i] * maxAmp;
+            const mx = (prevX + x) * 0.5;
+            const my = (prevY + y) * 0.5;
+            ctx.quadraticCurveTo(prevX, prevY, mx, my);
+            prevX = x;
+            prevY = y;
+          }
+          ctx.lineTo(prevX, prevY);
+        };
+
+        // Soft under-curve fill
+        ctx.beginPath();
+        buildCurve();
+        ctx.lineTo(w, baseY);
+        ctx.lineTo(0, baseY);
+        ctx.closePath();
+        ctx.fillStyle = vizWaveFill;
+        ctx.fill();
+
+        // Fast GPU glow pass (replaces expensive shadowBlur)
+        ctx.beginPath();
+        buildCurve();
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        ctx.lineWidth = 4.5;
+        ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, 0.28)`;
+        ctx.stroke();
+
+        // Crisp bright thin core line
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.94)";
+        ctx.stroke();
+      }
+
+      // Style 3: Mirror Wave (Centered Studio Pulse)
+      function renderVizMirror(ctx, w, h) {
+        const [r, g, b] = currentAccentRgb;
+        const stepX = w / VIZ_BARS;
+        const barW = Math.max(2, Math.min(4.2, stepX - 3.6));
+        const midY = h * 0.5;
+        const maxHalf = midY - 3;
+
+        // Subtle center horizon hairline
+        ctx.fillStyle = `rgba(${r}, ${g}, ${b}, 0.22)`;
+        ctx.fillRect(0, midY - 0.5, w, 1);
+
+        ctx.lineCap = "round";
+        ctx.lineWidth = barW;
+        ctx.strokeStyle = vizMirrorGrad;
+        ctx.beginPath();
+
+        for (let i = 0; i < VIZ_BARS; i++) {
+          const x = i * stepX + stepX * 0.5;
+          const halfH = Math.max(1.5, vizLevels[i] * maxHalf);
+          ctx.moveTo(x, midY - halfH);
+          ctx.lineTo(x, midY + halfH);
+        }
+        ctx.stroke();
+      }
+
+      // Style 4: LED Matrix (Segmented Hardware Peak Meter — 3 batched fills)
+      function renderVizLed(ctx, w, h) {
+        const [r, g, b] = currentAccentRgb;
+        const cols = 32;
+        const rows = 8;
+        const colStep = w / cols;
+        const segW = Math.max(2.5, colStep - 3);
+        const segGapY = 2;
+        const segH = (h - 4 - segGapY * (rows - 1)) / rows;
+        const baseY = h - 2;
+
+        // Bucket 1: Low (rows 0-3), Bucket 2: Mid (rows 4-5), Bucket 3: High (rows 6-7)
+        const colors = [
+          "rgba(74, 222, 128, 0.82)",
+          `rgba(${r}, ${g}, ${b}, 0.9)`,
+          "rgba(255, 255, 255, 0.96)",
+        ];
+
+        for (let bucket = 0; bucket < 3; bucket++) {
+          const rStart = bucket === 0 ? 0 : bucket === 1 ? 4 : 6;
+          const rEnd = bucket === 0 ? 3 : bucket === 1 ? 5 : 7;
+          ctx.fillStyle = colors[bucket];
+
+          for (let c = 0; c < cols; c++) {
+            const idx = Math.min(
+              VIZ_BARS - 1,
+              Math.floor((c / cols) * VIZ_BARS),
+            );
+            const litRows = Math.round(vizLevels[idx] * rows);
+            const peakRow = Math.min(
+              rows - 1,
+              Math.floor(vizPeaks[idx] * rows),
+            );
+            const x = c * colStep + (colStep - segW) * 0.5;
+
+            for (let row = rStart; row <= rEnd; row++) {
+              if (row < litRows || (row === peakRow && vizPeaks[idx] > 0.08)) {
+                const y = baseY - (row + 1) * segH - row * segGapY;
+                ctx.fillRect(x, y, segW, segH);
+              }
+            }
+          }
+        }
+      }
+
+      // Style 5: Radial Ring (Centered Audio Halo + Symmetrical Side Horizon Waves)
+      function renderVizRadial(ctx, w, h, dt, isIdle) {
+        const [r, g, b] = currentAccentRgb;
+        const cx = w * 0.5;
+        const cy = h * 0.5;
+        const bass =
+          (vizLevels[0] + vizLevels[1] + vizLevels[2] + vizLevels[3]) * 0.25;
+        const baseR = Math.min(h * 0.3, 13) + bass * 2.5;
+        const maxSpoke = Math.max(4, cy - baseR - 2);
+
+        if (!isIdle) vizPhase += dt * 0.65;
+
+        // Symmetrical side horizon waves flanking the center halo
+        const wingStart = baseR + maxSpoke + 12;
+        const wingSpan = cx - wingStart - 4;
+        if (wingSpan > 20) {
+          const wingPts = 18;
+          ctx.lineCap = "round";
+          ctx.lineWidth = 1.6;
+          ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, 0.55)`;
+          ctx.beginPath();
+          for (let side = -1; side <= 1; side += 2) {
+            for (let i = 0; i < wingPts; i++) {
+              const frac = i / (wingPts - 1);
+              const x = cx + side * (wingStart + frac * wingSpan);
+              const lvl =
+                vizLevels[Math.min(VIZ_BARS - 1, Math.floor(frac * 36))];
+              const amp = Math.max(1, lvl * (cy - 6) * (1 - frac * 0.55));
+              ctx.moveTo(x, cy - amp);
+              ctx.lineTo(x, cy + amp);
+            }
+          }
+          ctx.stroke();
+        }
+
+        // Inner pulsing halo ring
+        ctx.beginPath();
+        ctx.arc(cx, cy, baseR, 0, Math.PI * 2);
+        ctx.lineWidth = 1.4;
+        ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, ${0.55 + bass * 0.4})`;
+        ctx.stroke();
+
+        // Radial frequency spokes (zero trig per frame using lookup tables)
+        const cosP = Math.cos(vizPhase);
+        const sinP = Math.sin(vizPhase);
+        ctx.lineCap = "round";
+        ctx.lineWidth = 1.8;
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.9)";
+        ctx.beginPath();
+
+        for (let i = 0; i < RADIAL_SPOKES; i++) {
+          const binIdx = Math.floor(
+            (Math.abs(i - RADIAL_SPOKES * 0.5) / (RADIAL_SPOKES * 0.5)) *
+              (VIZ_BARS - 1),
+          );
+          const len = 1.5 + vizLevels[binIdx] * maxSpoke;
+          // Rotate precomputed unit vector by vizPhase
+          const ux = RADIAL_COS[i] * cosP - RADIAL_SIN[i] * sinP;
+          const uy = RADIAL_SIN[i] * cosP + RADIAL_COS[i] * sinP;
+          ctx.moveTo(cx + ux * baseR, cy + uy * baseR);
+          ctx.lineTo(cx + ux * (baseR + len), cy + uy * (baseR + len));
+        }
+        ctx.stroke();
+      }
+
+      function drawSpectrumFrame(isIdle, dt) {
+        if (!vizCtx) return false;
+        const ctx = vizCtx;
+        const w = vizW;
+        const h = vizH;
+
+        if (vizGradDirty || !vizGrad) {
+          rebuildVizGradients(ctx, h);
+        }
+
+        ctx.setTransform(vizDpr, 0, 0, vizDpr, 0, 0);
+        ctx.clearRect(0, 0, w, h);
+
+        const stillMoving = sampleSpectrumPhysics(isIdle, dt);
+        const style = playerSettings.spectrumStyle;
+
+        if (style === "wave") renderVizWave(ctx, w, h);
+        else if (style === "mirror") renderVizMirror(ctx, w, h);
+        else if (style === "led") renderVizLed(ctx, w, h);
+        else if (style === "radial") renderVizRadial(ctx, w, h, dt, isIdle);
+        else renderVizBars(ctx, w, h);
 
         return stillMoving;
       }
 
-      function drawSpectrumLoop() {
+      function drawSpectrumLoop(ts) {
         vizRaf = 0;
-        if (document.hidden || !analyser) return;
+        if (document.hidden || !analyser || !playerSettings.spectrumEnabled) {
+          return;
+        }
+
+        // Half-rate Canvas repaint while actively scrolling #trackList so scroll stays 120fps silky
+        if (isListScrolling) {
+          vizScrollToggle = !vizScrollToggle;
+          if (vizScrollToggle) {
+            vizRaf = requestAnimationFrame(drawSpectrumLoop);
+            return;
+          }
+        }
+
+        const dt = vizLastTs
+          ? Math.min(0.05, Math.max(0.004, (ts - vizLastTs) / 1000))
+          : 1 / 60;
+        vizLastTs = ts;
+
         const isPaused = audio.paused;
-        const stillMoving = drawSpectrumFrame(isPaused);
+        const stillMoving = drawSpectrumFrame(isPaused, dt);
         if (!isPaused || stillMoving) {
           vizRaf = requestAnimationFrame(drawSpectrumLoop);
+        } else {
+          vizLastTs = 0;
         }
       }
 
@@ -4989,6 +5389,36 @@
           updateMediaPosition(target);
         });
       }
+
+      // Sync settings from ESP32 / db/settings.json on startup
+      async function syncPlayerSettingsFromServer() {
+        try {
+          let res = await fetch(`/api/config?t=${Date.now()}`, {
+            cache: "no-store",
+          });
+          if (!res.ok) {
+            res = await fetch(`db/settings.json?t=${Date.now()}`, {
+              cache: "no-store",
+            });
+          }
+          if (!res.ok) return;
+          const raw = await res.json();
+          try {
+            localStorage.setItem(SETTINGS_CACHE_KEY, JSON.stringify(raw));
+          } catch {}
+          applySpectrumSettings(parsePlayerSettings(raw));
+        } catch {}
+      }
+
+      // Live cross-tab sync when "Save All" is clicked in config.html
+      window.addEventListener("storage", (e) => {
+        if (e.key !== SETTINGS_CACHE_KEY || !e.newValue) return;
+        try {
+          applySpectrumSettings(parsePlayerSettings(JSON.parse(e.newValue)));
+        } catch {}
+      });
+
+      syncPlayerSettingsFromServer();
 
       loadDb();
     </script>

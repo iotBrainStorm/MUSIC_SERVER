@@ -2258,6 +2258,10 @@
           grid-template-columns: repeat(2, minmax(0, 1fr));
         }
       }
+      .pane:not(.active) .viz-preview *,
+      .viz-grid.is-disabled .viz-preview * {
+        animation-play-state: paused !important;
+      }
     </style>
   </head>
   <body style="background: #070910; color: #f8fafc">
@@ -4708,6 +4712,7 @@
       "use strict";
 
       const ART_AMBIENT_KEY = "glass_player_art_ambient_v1";
+      const SETTINGS_CACHE_KEY = "mplayer_settings_v1";
       const $ = (id) => document.getElementById(id);
       const clone =
         typeof structuredClone === "function"
@@ -4738,10 +4743,10 @@
         schema: 2,
         deviceName: "MPlayer",
         mdns: "mplayer.local",
-        wifiMode: "STA_AP_FALLBACK",
         requirePin: false,
-        defaultRepeat: "all",
+        rememberLastVolume: true,
         spectrumEnabled: true,
+        spectrumStyle: "bars",
         spectrumFftSize: 256,
         network: {
           wifiMode: "STA_AP_FALLBACK",
@@ -5185,6 +5190,15 @@
         if (raw.spectrumFftSize && !raw.player?.spectrumFftSize) {
           out.player.spectrumFftSize = Number(raw.spectrumFftSize) || 256;
         }
+        if (raw.spectrumStyle && !raw.player?.spectrumStyle) {
+          out.player.spectrumStyle = raw.spectrumStyle;
+        }
+        if (
+          typeof raw.rememberLastVolume === "boolean" &&
+          raw.player?.rememberLastVolume === undefined
+        ) {
+          out.player.rememberLastVolume = raw.rememberLastVolume;
+        }
 
         return syncFlatMirrors(out);
       }
@@ -5321,6 +5335,7 @@
 
       async function saveConfigToTarget(cfg) {
         const payload = syncFlatMirrors(clone(cfg));
+        safeStorageSet(SETTINGS_CACHE_KEY, JSON.stringify(payload));
         if (rootDirHandle) {
           await writeLocalFile(
             rootDirHandle,

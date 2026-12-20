@@ -2,10 +2,10 @@
   "schema": 2,
   "deviceName": "ESP32 MusicBox",
   "mdns": "mp3server.local",
-  "wifiMode": "STA_AP_FALLBACK",
   "requirePin": false,
-  "defaultRepeat": "all",
+  "rememberLastVolume": true,
   "spectrumEnabled": true,
+  "spectrumStyle": "wave",
   "spectrumFftSize": 256,
   "network": {
     "wifiMode": "STA_AP_FALLBACK",
@@ -47,10 +47,12 @@
     }
   },
   "player": {
-    "defaultRepeat": "all",
-    "defaultVolume": 70,
+    "rememberLastVolume": true,
     "autoResume": true,
     "spectrumEnabled": true,
-    "spectrumFftSize": 256
+    "spectrumStyle": "wave",
+    "spectrumFftSize": 256,
+    "defaultRepeat": "all",
+    "defaultVolume": 70
   }
 }

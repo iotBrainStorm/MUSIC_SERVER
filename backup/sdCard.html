@@ -3203,7 +3203,7 @@
           elPreviewAudio.load();
         }
         revokePlayingBlob();
-        if (playingId !== null) {
+        if (playingId !== null || !elPreviewTitle.classList.contains("idle")) {
           playingId = null;
           lastPvCurSec = -1;
           pvDurSec = 100;
@@ -3417,7 +3417,12 @@
             src = playingBlobUrl;
           } catch (err) {
             if (token !== playReqToken) return;
+            switchingTrack = false;
+            playingId = null;
+            syncPreviewPlayBtn();
+            syncSongPlayStates(false);
             log(`Local MP3 read failed: ${err.message}`, "err");
+            return;
           }
         }
 
@@ -4015,8 +4020,18 @@
                   entry[0] &&
                   entry[0].toLowerCase() === oldPathLower
                 ) {
+                  const oldDefaultTitle = oldName
+                    .replace(/\.mp3$/i, "")
+                    .replace(/^\d+_/, "")
+                    .replace(/_/g, " ")
+                    .replace(/\s+/g, " ")
+                    .trim();
                   entry[0] = `songs/${fid}/${newName}`;
-                  entry[1] = newName.replace(/\.mp3$/i, "").replace(/_/g, " ");
+                  if (!entry[1] || entry[1] === oldDefaultTitle) {
+                    entry[1] = newName
+                      .replace(/\.mp3$/i, "")
+                      .replace(/_/g, " ");
+                  }
                 }
               }
 
@@ -4159,12 +4174,12 @@
             selectedFolders = new Set(
               savedIndex.folders
                 .map((f) => f.id)
-                .filter((id) => selectedFolders.has(id)),
+                .filter((id) => prevSelected.has(id)),
             );
             selectedPlaylists = new Set(
               savedIndex.playlists
                 .map((p) => p.id)
-                .filter((id) => selectedPlaylists.has(id)),
+                .filter((id) => prevSelectedPlaylists.has(id)),
             );
           } else {
             selectedFolders = new Set();
@@ -4450,6 +4465,7 @@
           if (selectedPlaylists.size > 0) {
             selectedPlaylists.clear();
             selectedSongs.clear();
+            selectedTrackId = null;
             renderPlaylists();
           }
           selectedFolders.add(fid);
@@ -4479,7 +4495,9 @@
         }
 
         if (shouldSelect) {
-          await ensureFoldersLoaded([fid]);
+          await ensureFoldersLoaded([
+            fObj && fObj._savedId ? fObj._savedId : fid,
+          ]);
         }
         renderSongs();
       }
@@ -4489,6 +4507,7 @@
           if (selectedFolders.size > 0) {
             selectedFolders.clear();
             selectedSongs.clear();
+            selectedTrackId = null;
             renderFolders();
           }
           selectedPlaylists.add(pid);
@@ -4596,16 +4615,21 @@
           if (selectedPlaylists.size > 0) {
             selectedPlaylists.clear();
             selectedSongs.clear();
+            selectedTrackId = null;
             renderPlaylists();
           }
-          const allIds = draftIndex.folders.map((f) => f.id);
-          selectedFolders = new Set(allIds);
+          selectedFolders = new Set();
+          draftIndex.folders.forEach((f) => {
+            selectedFolders.add(f.id);
+            if (f._savedId) selectedFolders.add(f._savedId);
+          });
           if (activePane !== "songs") setPane("songs");
           renderFolders();
-          await ensureFoldersLoaded(allIds);
+          await ensureFoldersLoaded(savedIndex.folders.map((f) => f.id));
         } else {
           selectedFolders = new Set();
           selectedSongs.clear();
+          selectedTrackId = null;
           renderFolders();
         }
         renderSongs();
@@ -4616,6 +4640,7 @@
           if (selectedFolders.size > 0) {
             selectedFolders.clear();
             selectedSongs.clear();
+            selectedTrackId = null;
             renderFolders();
           }
           selectedPlaylists = new Set(draftIndex.playlists.map((p) => p.id));
@@ -4627,6 +4652,7 @@
         } else {
           selectedPlaylists = new Set();
           selectedSongs.clear();
+          selectedTrackId = null;
           renderPlaylists();
         }
         renderSongs();
@@ -5538,8 +5564,9 @@
           }
         });
 
-        const wasSelected = selectedFolders.delete(f.id);
-        if (f._savedId) selectedFolders.delete(f._savedId);
+        const wasSelected =
+          selectedFolders.delete(f.id) ||
+          Boolean(f._savedId && selectedFolders.delete(f._savedId));
         removedIds.forEach((id) => selectedSongs.delete(id));
         if (selectedTrackId && removedIds.has(selectedTrackId)) {
           selectedTrackId = null;
@@ -5825,6 +5852,10 @@
       function applyJsonEditor() {
         const p = elJsonPicker.value;
         if (!p || !jsonEditorDirty) return true;
+        if (deletedJson.has(p)) {
+          jsonEditorDirty = false;
+          return true;
+        }
         let parsed;
         try {
           parsed = JSON.parse(elJsonEditor.value);
@@ -5832,10 +5863,19 @@
           log(`Invalid JSON in ${p}: ${e.message}`, "err");
           return false;
         }
-        if (p.startsWith("db/songs/"))
+        if (p.startsWith("db/songs/")) {
+          if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+            log(`Invalid format in ${p}: expected a JSON object {}.`, "err");
+            return false;
+          }
           draftFolderSongs[p.slice(9, -5)] = parsed;
-        else if (p.startsWith("db/playlists/"))
+        } else if (p.startsWith("db/playlists/")) {
+          if (!Array.isArray(parsed)) {
+            log(`Invalid format in ${p}: expected a JSON array [].`, "err");
+            return false;
+          }
           draftPlaylistData[p.slice(13, -5)] = parsed;
+        }
         jsonEditorDirty = false;
         markJsonDirty(p);
         syncDraftCounts();
@@ -5864,6 +5904,11 @@
         selectedTrackId = null;
         invalidatePlaylistMap();
         clearPending();
+        selectedFolders = new Set(
+          savedIndex.folders
+            .map((f) => f.id)
+            .filter((id) => selectedFolders.has(id)),
+        );
         selectedPlaylists = new Set(
           savedIndex.playlists
             .map((p) => p.id)

@@ -21,6 +21,8 @@
 #include "esp_timer.h"
 #include "mbedtls/sha256.h"
 #include "time.h"
+#include "esp_system.h"
+#include <sys/time.h>
 
 #include <WiFi.h>
 #include <Wire.h>
@@ -146,9 +148,11 @@ struct PsramCacheEntry {
 };
 static PsramCacheEntry psramCache[MAX_PSRAM_CACHE_ENTRIES];
 static size_t psramCacheTotalBytes = 0;
+static uint32_t psramCacheGen = 1;
 
 // Must be called ONLY while holding fsMutex
 void clearPsramCacheLocked() {
+  psramCacheGen++;
   for (size_t i = 0; i < MAX_PSRAM_CACHE_ENTRIES; i++) {
     if (psramCache[i].data) {
       free(psramCache[i].data);
@@ -539,11 +543,12 @@ struct HubNetworkConfig {
   String subnet = "255.255.255.0";
   String gateway = "192.168.0.1";
   String dns = "8.8.8.8";
+  String dns2 = "1.1.1.1";
   String apName = "ESP MUSIC STATION";
   String apPass = "";
   int apTimeout = 180;
   bool mdnsEnabled = true;
-  String mdnsHost = "musicstation";  // Stored WITHOUT ".local"
+  String mdnsHost = "mplayer";  // Stored WITHOUT ".local"
 };
 HubNetworkConfig netCfg;
 
@@ -557,6 +562,8 @@ PlayerSettings playerCfg;
 
 // Time / NTP State
 static char ntpServerBuf[64] = "pool.ntp.org";
+static char ntpServer2Buf[64] = "time.google.com";
+static char tzIanaBuf[40] = "Asia/Kolkata";
 float tzOffsetHours = 5.5f;
 long gmtOffsetSec = 19800L;
 String lastSyncTimeStr = "Never";
@@ -594,6 +601,17 @@ unsigned long lowHeapSinceMs = 0;
 unsigned long notifyStorageOffAt = 0;
 unsigned long lastTrafficSampleMs = 0;
 unsigned long lastWsBroadcastMs = 0;
+
+// Deferred WiFi connect / forget & SD format (fixed buffers = zero heap fragmentation)
+bool pendingWifiConnect = false;
+unsigned long wifiConnectAt = 0;
+char pendingWifiSsid[33] = "";
+char pendingWifiPass[65] = "";
+
+bool pendingWifiForget = false;
+unsigned long wifiForgetAt = 0;
+
+bool pendingSdFormat = false;
 
 // Dynamic LED blink timers
 bool uploadLedState = false;
@@ -674,6 +692,58 @@ unsigned long ufWindowDeadlineMs = 0;
 unsigned long ufHoldStartMs = 0;
 unsigned long ufReleaseSinceMs = 0;
 char ufStatusMsg[96] = "";
+
+static constexpr uint8_t MAX_TRACKED_CLIENTS = 10;
+struct TrackedClient {
+  bool active = false;
+  char ip[16] = "";
+  char agent[24] = "";
+  char activity[20] = "";
+  unsigned long firstSeenMs = 0;
+  unsigned long lastSeenMs = 0;
+};
+static TrackedClient trackedClients[MAX_TRACKED_CLIENTS];
+
+void touchClientActivity(AsyncWebServerRequest *req, const char *activity) {
+  if (!req || !req->client() || !asyncReqMutex) return;
+  char ipBuf[16];
+  snprintf(ipBuf, sizeof(ipBuf), "%s", req->client()->remoteIP().toString().c_str());
+
+  const char *agentLabel = "Web Client";
+  if (req->hasHeader("User-Agent")) {
+    const String &ua = req->getHeader("User-Agent")->value();
+    if (ua.indexOf("Android") >= 0) agentLabel = "Android Browser";
+    else if (ua.indexOf("iPhone") >= 0 || ua.indexOf("iPad") >= 0) agentLabel = "iOS Browser";
+    else if (ua.indexOf("Edg") >= 0) agentLabel = "Edge Desktop";
+    else if (ua.indexOf("Chrome") >= 0) agentLabel = "Chrome Desktop";
+    else if (ua.indexOf("Firefox") >= 0) agentLabel = "Firefox";
+    else if (ua.indexOf("Safari") >= 0) agentLabel = "Safari";
+  }
+
+  unsigned long now = millis();
+  if (xSemaphoreTake(asyncReqMutex, pdMS_TO_TICKS(20)) == pdTRUE) {
+    int slot = -1;
+    int oldest = 0;
+    for (int i = 0; i < MAX_TRACKED_CLIENTS; i++) {
+      if (trackedClients[i].active && strcmp(trackedClients[i].ip, ipBuf) == 0) {
+        slot = i;
+        break;
+      }
+      if (!trackedClients[i].active && slot < 0) slot = i;
+      if (trackedClients[i].lastSeenMs < trackedClients[oldest].lastSeenMs) oldest = i;
+    }
+    if (slot < 0) slot = oldest;
+    if (!trackedClients[slot].active || strcmp(trackedClients[slot].ip, ipBuf) != 0) {
+      trackedClients[slot].active = true;
+      trackedClients[slot].firstSeenMs = now;
+      strncpy(trackedClients[slot].ip, ipBuf, sizeof(trackedClients[slot].ip) - 1);
+    }
+    strncpy(trackedClients[slot].agent, agentLabel, sizeof(trackedClients[slot].agent) - 1);
+    strncpy(trackedClients[slot].activity, activity, sizeof(trackedClients[slot].activity) - 1);
+    trackedClients[slot].lastSeenMs = now;
+    xSemaphoreGive(asyncReqMutex);
+  }
+}
 
 // ============================================================================
 // 8. FORWARD DECLARATIONS
@@ -1325,12 +1395,74 @@ void sntpTimeAvailableCallback(struct timeval *tv) {
   syncTimestampPending = true;
 }
 
+struct TzMapEntry {
+  const char *iana;
+  const char *posix;
+};
+static const TzMapEntry TZ_MAP[] PROGMEM = {
+  { "Etc/GMT+12", "UTC12" },
+  { "Pacific/Pago_Pago", "SST11" },
+  { "Pacific/Honolulu", "HST10" },
+  { "America/Anchorage", "AKST9AKDT,M3.2.0,M11.1.0" },
+  { "America/Los_Angeles", "PST8PDT,M3.2.0,M11.1.0" },
+  { "America/Denver", "MST7MDT,M3.2.0,M11.1.0" },
+  { "America/Chicago", "CST6CDT,M3.2.0,M11.1.0" },
+  { "America/New_York", "EST5EDT,M3.2.0,M11.1.0" },
+  { "America/Santiago", "<-04>4<-03>,M9.1.6/24,M4.1.6/24" },
+  { "America/St_Johns", "NST3:30NDT,M3.2.0,M11.1.0" },
+  { "America/Sao_Paulo", "<-03>3" },
+  { "Atlantic/South_Georgia", "<-02>2" },
+  { "Atlantic/Azores", "<-01>1<+00>,M3.5.0/0,M10.5.0/1" },
+  { "UTC", "UTC0" },
+  { "Europe/London", "GMT0BST,M3.5.0/1,M10.5.0" },
+  { "Europe/Berlin", "CET-1CEST,M3.5.0,M10.5.0/3" },
+  { "Africa/Cairo", "EET-2" },
+  { "Europe/Moscow", "MSK-3" },
+  { "Asia/Tehran", "<+0330>-3:30" },
+  { "Asia/Dubai", "<+04>-4" },
+  { "Asia/Kabul", "<+0430>-4:30" },
+  { "Asia/Karachi", "PKT-5" },
+  { "Asia/Kolkata", "IST-5:30" },
+  { "Asia/Kathmandu", "<+0545>-5:45" },
+  { "Asia/Dhaka", "<+06>-6" },
+  { "Asia/Yangon", "<+0630>-6:30" },
+  { "Asia/Bangkok", "<+07>-7" },
+  { "Asia/Singapore", "<+08>-8" },
+  { "Asia/Tokyo", "JST-9" },
+  { "Australia/Adelaide", "ACST-9:30ACDT,M10.1.0,M4.1.0/3" },
+  { "Australia/Sydney", "AEST-10AEDT,M10.1.0,M4.1.0/3" },
+  { "Pacific/Noumea", "<+11>-11" },
+  { "Pacific/Auckland", "NZST-12NZDT,M9.5.0,M4.1.0/3" }
+};
+
+const char *ianaToPosixTz(const char *iana) {
+  if (!iana || !iana[0]) return "IST-5:30";
+  for (size_t i = 0; i < (sizeof(TZ_MAP) / sizeof(TZ_MAP[0])); i++) {
+    if (strcasecmp(iana, TZ_MAP[i].iana) == 0) return TZ_MAP[i].posix;
+  }
+  return "IST-5:30";
+}
+
+const char *getResetReasonStr() {
+  switch (esp_reset_reason()) {
+    case ESP_RST_POWERON: return "Power On";
+    case ESP_RST_SW: return "Software";
+    case ESP_RST_PANIC: return "Exception";
+    case ESP_RST_INT_WDT:
+    case ESP_RST_TASK_WDT:
+    case ESP_RST_WDT: return "Watchdog";
+    case ESP_RST_BROWNOUT: return "Brownout";
+    default: return "Normal";
+  }
+}
+
 bool syncTime() {
   if (WiFi.status() != WL_CONNECTED) return false;
   lastNtpSyncAttemptMs = millis();
-  gmtOffsetSec = (long)lroundf(tzOffsetHours * 3600.0f);
   sntp_set_time_sync_notification_cb(sntpTimeAvailableCallback);
-  configTime(gmtOffsetSec, 0, ntpServerBuf, "pool.ntp.org", "time.nist.gov");
+  configTzTime(ianaToPosixTz(tzIanaBuf), ntpServerBuf,
+               ntpServer2Buf[0] ? ntpServer2Buf : "time.google.com",
+               "time.nist.gov");
   return true;
 }
 
@@ -1764,6 +1896,7 @@ void serveSdFile(AsyncWebServerRequest *req, const String &sdPath) {
 
   String contentType = getContentTypeForSdPath(sdPath);
   bool isSongFile = sdPath.startsWith("/songs/");
+  if (isSongFile) touchClientActivity(req, "Streaming");
   int httpCode = 200;
   size_t startOffset = 0;
   size_t endOffset = (totalSize > 0) ? (totalSize - 1) : 0;
@@ -1816,26 +1949,37 @@ void loadNetworkAndTimeFromNvs() {
   netCfg.subnet = p.getString("mask", "255.255.255.0");
   netCfg.gateway = p.getString("gw", "192.168.0.1");
   netCfg.dns = p.getString("dns", "8.8.8.8");
-  netCfg.apName = p.getString("apName", "ESP MUSIC STATION");
+  netCfg.dns2 = p.getString("dns2", "1.1.1.1");
+  netCfg.apName = p.getString("apName", "MPlayer-Setup");
   netCfg.apPass = p.getString("apPass", "");
   netCfg.apTimeout = p.getInt("apTo", 180);
   netCfg.mdnsEnabled = p.getBool("mdnsEn", true);
-  netCfg.mdnsHost = sanitizeMdnsHost(p.getString("mdns", "musicstation"));
+  netCfg.mdnsHost = sanitizeMdnsHost(p.getString("mdns", "mplayer"));
   p.end();
 
-  if (netCfg.apName.isEmpty()) netCfg.apName = "ESP MUSIC STATION";
+  if (netCfg.apName.isEmpty()) netCfg.apName = "MPlayer-Setup";
   if (netCfg.apTimeout < 30 || netCfg.apTimeout > 600) netCfg.apTimeout = 180;
 
   p.begin("hubtime", true);
   String storedNtp = p.getString("ntp", "pool.ntp.org");
+  String storedNtp2 = p.getString("ntp2", "time.google.com");
+  String storedTz = p.getString("tzIana", "Asia/Kolkata");
   tzOffsetHours = p.getFloat("tz", 5.5f);
   lastSyncTimeStr = p.getString("lastSync", "Never");
   p.end();
 
   storedNtp.trim();
+  storedNtp2.trim();
+  storedTz.trim();
   if (storedNtp.isEmpty()) storedNtp = "pool.ntp.org";
+  if (storedTz.isEmpty()) storedTz = "Asia/Kolkata";
+
   strncpy(ntpServerBuf, storedNtp.c_str(), sizeof(ntpServerBuf) - 1);
   ntpServerBuf[sizeof(ntpServerBuf) - 1] = '\0';
+  strncpy(ntpServer2Buf, storedNtp2.c_str(), sizeof(ntpServer2Buf) - 1);
+  ntpServer2Buf[sizeof(ntpServer2Buf) - 1] = '\0';
+  strncpy(tzIanaBuf, storedTz.c_str(), sizeof(tzIanaBuf) - 1);
+  tzIanaBuf[sizeof(tzIanaBuf) - 1] = '\0';
   gmtOffsetSec = (long)lroundf(tzOffsetHours * 3600.0f);
 }
 
@@ -1847,6 +1991,7 @@ void saveNetworkToNvs() {
   p.putString("mask", netCfg.subnet);
   p.putString("gw", netCfg.gateway);
   p.putString("dns", netCfg.dns);
+  p.putString("dns2", netCfg.dns2);
   p.putString("apName", netCfg.apName);
   p.putString("apPass", netCfg.apPass);
   p.putInt("apTo", netCfg.apTimeout);
@@ -1859,6 +2004,8 @@ void saveTimeToNvs() {
   Preferences p;
   p.begin("hubtime", false);
   p.putString("ntp", (const char *)ntpServerBuf);
+  p.putString("ntp2", (const char *)ntpServer2Buf);
+  p.putString("tzIana", (const char *)tzIanaBuf);
   p.putFloat("tz", tzOffsetHours);
   p.putString("lastSync", lastSyncTimeStr);
   p.end();
@@ -1901,7 +2048,7 @@ void loadPlayerSettingsFromSd() {
       JsonDocument doc(&psramAllocator);
       if (!deserializeJson(doc, f)) {
         if (doc["deviceName"].is<const char *>()) {
-          String dn = String(doc["deviceName"].as<const char *>());
+          String dn = doc["deviceName"].as<const char *>();
           dn.trim();
           if (!dn.isEmpty()) playerCfg.deviceName = dn;
         }
@@ -1909,7 +2056,7 @@ void loadPlayerSettingsFromSd() {
           playerCfg.requirePin = doc["requirePin"].as<bool>();
         }
         if (doc["pin"].is<const char *>()) {
-          String pn = String(doc["pin"].as<const char *>());
+          String pn = doc["pin"].as<const char *>();
           if (!pn.isEmpty()) playerCfg.pin = pn;
         }
         if (doc["mdns"].is<const char *>()) {
@@ -1933,8 +2080,12 @@ bool syncRuntimeFromConfigFile(const char *path) {
   if (!f) return false;
 
   JsonDocument filter(&psramAllocator);
+  filter["deviceName"] = true;
+  filter["requirePin"] = true;
   filter["network"] = true;
-  filter["admin"]["time"] = true;
+  filter["admin"]["ntpServer"] = true;
+  filter["admin"]["ntpServer2"] = true;
+  filter["admin"]["timeZone"] = true;
 
   JsonDocument doc(&psramAllocator);
   DeserializationError err = deserializeJson(doc, f, DeserializationOption::Filter(filter));
@@ -1945,28 +2096,39 @@ bool syncRuntimeFromConfigFile(const char *path) {
   bool mdnsChanged = false;
   bool timeChanged = false;
 
+  if (doc["deviceName"].is<const char *>()) {
+    String dn = doc["deviceName"].as<const char *>();
+    dn.trim();
+    if (!dn.isEmpty()) playerCfg.deviceName = dn;
+  }
+  if (doc["requirePin"].is<bool>()) {
+    playerCfg.requirePin = doc["requirePin"].as<bool>();
+  }
+
   if (doc["network"].is<JsonObject>()) {
     JsonObject net = doc["network"].as<JsonObject>();
-    bool newDhcp = strcmp(net["mode"] | "dhcp", "static") != 0;
+    bool newDhcp = strcmp(net["ipMode"] | "dhcp", "static") != 0;
     String newSip = String(net["staticIp"] | "");
     String newMask = String(net["subnet"] | "255.255.255.0");
     String newGw = String(net["gateway"] | "192.168.0.1");
-    String newDns = String(net["dns"] | "8.8.8.8");
-    String newApName = String(net["apName"] | "ESP MUSIC STATION");
-    String newApPass = String(net["apPass"] | "");
-    int newApTo = net["apTimeout"] | 180;
+    String newDns1 = String(net["dns1"] | "8.8.8.8");
+    String newDns2 = String(net["dns2"] | "1.1.1.1");
+    String newApName = String(net["apSsid"] | "MPlayer-Setup");
+    String newApPass = String(net["apPassword"] | "");
+    int newApTo = net["apTimeout"] | netCfg.apTimeout;
     bool newMdnsEn = net["mdnsEnabled"].is<bool>() ? net["mdnsEnabled"].as<bool>() : true;
-    String newMdns = sanitizeMdnsHost(String(net["mdns"] | "musicstation.local"));
+    String newMdns = sanitizeMdnsHost(String(net["mdns"] | "mplayer.local"));
 
     newSip.trim();
     newMask.trim();
     newGw.trim();
-    newDns.trim();
+    newDns1.trim();
+    newDns2.trim();
     newApName.trim();
-    if (newApName.isEmpty()) newApName = "ESP MUSIC STATION";
+    if (newApName.isEmpty()) newApName = "MPlayer-Setup";
     if (newApTo < 30 || newApTo > 600) newApTo = 180;
 
-    if (newDhcp != netCfg.dhcp || (!newDhcp && (newSip != netCfg.staticIp || newMask != netCfg.subnet || newGw != netCfg.gateway || newDns != netCfg.dns))) {
+    if (newDhcp != netCfg.dhcp || (!newDhcp && (newSip != netCfg.staticIp || newMask != netCfg.subnet || newGw != netCfg.gateway || newDns1 != netCfg.dns || newDns2 != netCfg.dns2))) {
       ipChanged = true;
     }
     if (newMdnsEn != netCfg.mdnsEnabled || newMdns != netCfg.mdnsHost) {
@@ -1977,7 +2139,8 @@ bool syncRuntimeFromConfigFile(const char *path) {
     netCfg.staticIp = newSip;
     netCfg.subnet = newMask;
     netCfg.gateway = newGw;
-    netCfg.dns = newDns;
+    netCfg.dns = newDns1;
+    netCfg.dns2 = newDns2;
     netCfg.apName = newApName;
     netCfg.apPass = newApPass;
     netCfg.apTimeout = newApTo;
@@ -1986,20 +2149,24 @@ bool syncRuntimeFromConfigFile(const char *path) {
     saveNetworkToNvs();
   }
 
-  if (doc["admin"]["time"].is<JsonObject>()) {
-    JsonObject tmObj = doc["admin"]["time"].as<JsonObject>();
-    String newNtp = String(tmObj["ntpServer"] | (const char *)ntpServerBuf);
-    newNtp.trim();
-    if (newNtp.isEmpty()) newNtp = "pool.ntp.org";
+  if (doc["admin"].is<JsonObject>()) {
+    JsonObject adm = doc["admin"].as<JsonObject>();
+    String newNtp1 = String(adm["ntpServer"] | (const char *)ntpServerBuf);
+    String newNtp2 = String(adm["ntpServer2"] | (const char *)ntpServer2Buf);
+    String newTz = String(adm["timeZone"] | (const char *)tzIanaBuf);
+    newNtp1.trim();
+    newNtp2.trim();
+    newTz.trim();
+    if (newNtp1.isEmpty()) newNtp1 = "pool.ntp.org";
+    if (newTz.isEmpty()) newTz = "Asia/Kolkata";
 
-    float newTz = tzOffsetHours;
-    if (!tmObj["tzOffset"].isNull()) newTz = tmObj["tzOffset"].as<String>().toFloat();
-
-    if (strcmp(ntpServerBuf, newNtp.c_str()) != 0 || fabsf(newTz - tzOffsetHours) > 0.01f) {
-      strncpy(ntpServerBuf, newNtp.c_str(), sizeof(ntpServerBuf) - 1);
+    if (strcmp(ntpServerBuf, newNtp1.c_str()) != 0 || strcmp(ntpServer2Buf, newNtp2.c_str()) != 0 || strcmp(tzIanaBuf, newTz.c_str()) != 0) {
+      strncpy(ntpServerBuf, newNtp1.c_str(), sizeof(ntpServerBuf) - 1);
       ntpServerBuf[sizeof(ntpServerBuf) - 1] = '\0';
-      tzOffsetHours = newTz;
-      gmtOffsetSec = (long)lroundf(tzOffsetHours * 3600.0f);
+      strncpy(ntpServer2Buf, newNtp2.c_str(), sizeof(ntpServer2Buf) - 1);
+      ntpServer2Buf[sizeof(ntpServer2Buf) - 1] = '\0';
+      strncpy(tzIanaBuf, newTz.c_str(), sizeof(tzIanaBuf) - 1);
+      tzIanaBuf[sizeof(tzIanaBuf) - 1] = '\0';
       saveTimeToNvs();
       timeChanged = true;
     }
@@ -2022,9 +2189,10 @@ bool applyStationIpConfig() {
   WiFi.setHostname(netCfg.mdnsHost.c_str());
 
   if (!netCfg.dhcp) {
-    IPAddress ip, gw, mask, dns;
-    if (ip.fromString(netCfg.staticIp) && gw.fromString(netCfg.gateway) && mask.fromString(netCfg.subnet) && dns.fromString(netCfg.dns)) {
-      WiFi.config(ip, gw, mask, dns);
+    IPAddress ip, gw, mask, dns1, dns2;
+    if (ip.fromString(netCfg.staticIp) && gw.fromString(netCfg.gateway) && mask.fromString(netCfg.subnet) && dns1.fromString(netCfg.dns)) {
+      if (dns2.fromString(netCfg.dns2)) WiFi.config(ip, gw, mask, dns1, dns2);
+      else WiFi.config(ip, gw, mask, dns1);
       return true;
     }
     Serial.println("[WIFI] Static IP invalid - falling back to DHCP");
@@ -2943,19 +3111,30 @@ void handleSmallJsonBody(AsyncWebServerRequest *req, uint8_t *data, size_t len,
   buf->data[buf->len] = '\0';
 }
 
+// Always consumes & deletes req->_tempObject cleanly
+bool parseAndFreeSmallJson(AsyncWebServerRequest *req, JsonDocument &doc) {
+  SmallJsonBody *buf = static_cast<SmallJsonBody *>(req->_tempObject);
+  req->_tempObject = nullptr;
+  if (!buf) return false;
+  bool ok = (!buf->overflow && buf->len > 0 && !deserializeJson(doc, buf->data));
+  delete buf;
+  return ok;
+}
+
 // ============================================================================
 // 17. PSRAM-CACHED STATIC WEB FILE SERVING (SPIFFS / FFat)
 // ============================================================================
-bool getOrLoadPsramAsset(const char *path, const uint8_t *&outData,
-                         size_t &outLen, bool &outIsGzip) {
+bool getOrLoadPsramAssetSlot(const char *path, int &outSlot, size_t &outLen,
+                             bool &outIsGzip, uint32_t &outGen) {
   if (!hasPsram || !hubFS || !fsMutex) return false;
   if (xSemaphoreTake(fsMutex, pdMS_TO_TICKS(500)) != pdTRUE) return false;
 
   for (size_t i = 0; i < MAX_PSRAM_CACHE_ENTRIES; i++) {
     if (psramCache[i].valid && strcmp(psramCache[i].path, path) == 0) {
-      outData = psramCache[i].data;
+      outSlot = (int)i;
       outLen = psramCache[i].len;
       outIsGzip = psramCache[i].isGzip;
+      outGen = psramCacheGen;
       xSemaphoreGive(fsMutex);
       return true;
     }
@@ -3025,9 +3204,10 @@ bool getOrLoadPsramAsset(const char *path, const uint8_t *&outData,
   psramCache[freeSlot].valid = true;
   psramCacheTotalBytes += sz;
 
-  outData = buf;
+  outSlot = freeSlot;
   outLen = sz;
   outIsGzip = isGz;
+  outGen = psramCacheGen;
   xSemaphoreGive(fsMutex);
 
   Serial.printf("[PSRAM] Cached %s (%u B, gzip=%d)\n", actualPath, (unsigned)sz, isGz ? 1 : 0);
@@ -3045,19 +3225,26 @@ void sendWebFile(AsyncWebServerRequest *req, const char *path,
     return;
   }
 
-  // Fast path: serve from 8 MB OPI PSRAM cache
+  // Fast path: serve from 8 MB OPI PSRAM cache (generation-guarded against UAF)
   if (hasPsram) {
-    const uint8_t *data = nullptr;
+    int slot = -1;
     size_t len = 0;
     bool isGzip = false;
-    if (getOrLoadPsramAsset(path, data, len, isGzip)) {
+    uint32_t gen = 0;
+    if (getOrLoadPsramAssetSlot(path, slot, len, isGzip, gen)) {
       AsyncWebServerResponse *res = req->beginChunkedResponse(
         contentType,
-        [data, len](uint8_t *buffer, size_t maxLen, size_t index) -> size_t {
+        [slot, len, gen](uint8_t *buffer, size_t maxLen, size_t index) -> size_t {
           if (index >= len) return 0;
+          if (xSemaphoreTake(fsMutex, pdMS_TO_TICKS(20)) != pdTRUE) return RESPONSE_TRY_AGAIN;
+          if (gen != psramCacheGen || !psramCache[slot].valid || !psramCache[slot].data) {
+            xSemaphoreGive(fsMutex);
+            return 0;  // Cache invalidated mid-stream — abort safely
+          }
           size_t toCopy = len - index;
           if (toCopy > maxLen) toCopy = maxLen;
-          memcpy(buffer, data + index, toCopy);
+          memcpy(buffer, psramCache[slot].data + index, toCopy);
+          xSemaphoreGive(fsMutex);
           recordDownloadBytes(toCopy);
           return toCopy;
         });
@@ -3136,61 +3323,71 @@ void buildTelemetryJson(JsonDocument &d) {
   uint32_t psramTotal = hasPsram ? ESP.getPsramSize() : 0;
   uint32_t psramFree = hasPsram ? ESP.getFreePsram() : 0;
   uint32_t psramUsed = (psramTotal > psramFree) ? (psramTotal - psramFree) : 0;
-  uint64_t sdFreeB = (sdTotalBytesCached > sdUsedBytesCached) ? (sdTotalBytesCached - sdUsedBytesCached) : 0;
+  int rssi = connected ? WiFi.RSSI() : -100;
+  int sigPct = !connected ? 0 : (rssi <= -100 ? 0 : (rssi >= -50 ? 100 : 2 * (rssi + 100)));
 
-  char uptimeBuf[24];
-  formatUptimeStr(uptimeBuf, sizeof(uptimeBuf));
-
-  d["board"] = HUB_BOARD_NAME;
-  d["deviceName"] = playerCfg.deviceName;
+  // Network & System (exact keys expected by config.html)
+  d["wifiConnected"] = connected;
   d["wifiOk"] = connected;
-  d["ssid"] = connected ? WiFi.SSID() : "";
+  d["ssid"] = connected ? WiFi.SSID() : "Not Connected";
   d["ip"] = connected ? WiFi.localIP().toString() : "0.0.0.0";
-  d["gateway"] = connected ? WiFi.gatewayIP().toString() : netCfg.gateway;
-  d["subnet"] = connected ? WiFi.subnetMask().toString() : netCfg.subnet;
-  d["dns"] = connected ? WiFi.dnsIP().toString() : netCfg.dns;
   d["mac"] = WiFi.macAddress();
-  d["rssi"] = connected ? WiFi.RSSI() : 0;
+  d["rssi"] = rssi;
+  d["signalPct"] = sigPct;
   d["mdns"] = netCfg.mdnsHost + ".local";
-  d["bootId"] = (const char *)bootIdStr;
-  d["uptime"] = (const char *)uptimeBuf;
+  d["wifiMode"] = "STA_AP_FALLBACK";
+  d["ipMode"] = netCfg.dhcp ? "dhcp" : "static";
+
+  // CPU, Uptime & Hardware Info
   d["cpuTemp"] = roundf(temperatureRead() * 10.0f) / 10.0f;
-  d["cpuMhz"] = ESP.getCpuFreqMHz();
-  d["flashMb"] = ESP.getFlashChipSize() / (1024UL * 1024UL);
-  d["fsType"] = fsTypeName;
-  d["timeSynced"] = timeSynced;
-  d["lastSync"] = lastSyncTimeStr;
+  d["cpuFreqMhz"] = ESP.getCpuFreqMHz();
+  d["uptime"] = (uint32_t)(esp_timer_get_time() / 1000000ULL);  // MUST be numeric seconds!
+  d["uptimeSec"] = (uint32_t)(esp_timer_get_time() / 1000000ULL);
+  d["resetReason"] = getResetReasonStr();
+  d["epoch"] = (uint32_t)time(nullptr);
+  d["chip"] = ESP.getChipModel();
+  d["firmware"] = "MPlayer v2.0";
+  char flashStr[16];
+  snprintf(flashStr, sizeof(flashStr), "%lu MB", (unsigned long)(ESP.getFlashChipSize() / 1048576UL));
+  d["flashSize"] = flashStr;
+  d["sdk"] = ESP.getSdkVersion();
 
-  // RAM & PSRAM Telemetry
-  d["ramUsedKb"] = usedHeap / 1024;
-  d["ramTotalKb"] = totalHeap / 1024;
-  d["freeHeap"] = freeHeap;
-  d["minHeap"] = ESP.getMinFreeHeap();
-  d["maxBlock"] = ESP.getMaxAllocHeap();
-  d["psramOk"] = hasPsram;
-  d["psramTotalKb"] = psramTotal / 1024;
-  d["psramUsedKb"] = psramUsed / 1024;
-  d["psramFreeKb"] = psramFree / 1024;
-  d["psramCacheKb"] = roundf((psramCacheTotalBytes / 1024.0f) * 10.0f) / 10.0f;
+  // Throughput
+  d["downloadKbps"] = roundf((currentDownloadBps / 1024.0f) * 10.0f) / 10.0f;
+  d["uploadKbps"] = roundf((currentUploadBps / 1024.0f) * 10.0f) / 10.0f;
 
-  // Flash UI Storage
-  d["storageUsedKb"] = roundf((fsUsedBytes() / 1024.0f) * 10.0f) / 10.0f;
-  d["storageTotalKb"] = roundf((fsTotalBytes() / 1024.0f) * 10.0f) / 10.0f;
-
-  // SD Card Usage
+  // Memory & Storage in BYTES (config.html runs fmtBytes() on these)
+  d["ramUsed"] = usedHeap;
+  d["ramTotal"] = totalHeap;
+  d["ramMinFree"] = ESP.getMinFreeHeap();
+  d["psramUsed"] = psramUsed;
+  d["psramTotal"] = psramTotal;
+  d["spiffsUsed"] = fsUsedBytes();
+  d["spiffsTotal"] = fsTotalBytes();
+  d["sdMounted"] = sdReady;
   d["sdOk"] = sdReady;
   d["sdType"] = sdCardTypeStr;
-  d["sdTotalMb"] = roundf((sdTotalBytesCached / 1048576.0f) * 10.0f) / 10.0f;
-  d["sdUsedMb"] = roundf((sdUsedBytesCached / 1048576.0f) * 10.0f) / 10.0f;
-  d["sdFreeMb"] = roundf((sdFreeB / 1048576.0f) * 10.0f) / 10.0f;
+  d["sdUsed"] = sdUsedBytesCached;
+  d["sdTotal"] = sdTotalBytesCached;
 
-  // Live Connections & Transfer Speeds
-  d["wsClients"] = (uint32_t)ws.count();
-  d["activeStreams"] = (uint8_t)activeStreamCount;
-  d["uploadBps"] = (uint32_t)currentUploadBps;
-  d["downloadBps"] = (uint32_t)currentDownloadBps;
-  d["uploadKbps"] = roundf((currentUploadBps / 1024.0f) * 10.0f) / 10.0f;
-  d["downloadKbps"] = roundf((currentDownloadBps / 1024.0f) * 10.0f) / 10.0f;
+  // Connected Clients Table (expires entries idle > 120s)
+  JsonArray cArr = d["clients"].to<JsonArray>();
+  unsigned long now = millis();
+  if (asyncReqMutex && xSemaphoreTake(asyncReqMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+    for (int i = 0; i < MAX_TRACKED_CLIENTS; i++) {
+      if (!trackedClients[i].active) continue;
+      if (now - trackedClients[i].lastSeenMs > 120000UL) {
+        trackedClients[i].active = false;
+        continue;
+      }
+      JsonObject c = cArr.add<JsonObject>();
+      c["ip"] = trackedClients[i].ip;
+      c["agent"] = trackedClients[i].agent;
+      c["activity"] = trackedClients[i].activity;
+      c["durationSec"] = (uint32_t)((now - trackedClients[i].firstSeenMs) / 1000UL);
+    }
+    xSemaphoreGive(asyncReqMutex);
+  }
 }
 
 void serviceWebSocketTelemetry() {
@@ -3219,9 +3416,11 @@ void serviceWebSocketTelemetry() {
   d["rssi"] = (WiFi.status() == WL_CONNECTED) ? WiFi.RSSI() : 0;
   d["cpuTemp"] = roundf(temperatureRead() * 10.0f) / 10.0f;
 
-  String out;
-  serializeJson(d, out);
-  ws.textAll(out);
+  char outBuf[512];
+  size_t n = serializeJson(d, outBuf, sizeof(outBuf));
+  if (n > 0 && n < sizeof(outBuf)) {
+    ws.textAll(outBuf, n);
+  }
 }
 
 // ============================================================================
@@ -3453,12 +3652,16 @@ void setupWebServer() {
       File root = hubFS->open("/");
       if (root) {
         for (File f = root.openNextFile(); f; f = root.openNextFile()) {
-          if (f.isDirectory()) continue;
+          if (f.isDirectory()) {
+            f.close();
+            continue;
+          }
           String name = String(f.name());
           if (!name.startsWith("/")) name = String("/") + name;
           JsonObject item = arr.add<JsonObject>();
           item["name"] = name;
           item["size"] = (uint32_t)f.size();
+          f.close();
         }
         root.close();
       }
@@ -3553,18 +3756,23 @@ void setupWebServer() {
   // B. HOSTED MUSICSTATION WEB UI ASSETS (SPIFFS / FFat + PSRAM CACHE)
   // ==========================================================================
   server.on("/", ASYNC_GET, [](AsyncWebServerRequest *req) {
+    touchClientActivity(req, "Player UI");
     sendWebFile(req, "/player.html", "text/html", false);
   });
   server.on("/player.html", ASYNC_GET, [](AsyncWebServerRequest *req) {
+    touchClientActivity(req, "Player UI");
     sendWebFile(req, "/player.html", "text/html", false);
   });
   server.on("/config.html", ASYNC_GET, [](AsyncWebServerRequest *req) {
+    touchClientActivity(req, "Config UI");
     sendWebFile(req, "/config.html", "text/html", false);
   });
   server.on("/sdCard.html", ASYNC_GET, [](AsyncWebServerRequest *req) {
+    touchClientActivity(req, "SD Manager");
     sendWebFile(req, "/sdCard.html", "text/html", false);
   });
   server.on("/songUpload.html", ASYNC_GET, [](AsyncWebServerRequest *req) {
+    touchClientActivity(req, "Uploader");
     sendWebFile(req, "/songUpload.html", "text/html", false);
   });
 
@@ -3859,6 +4067,7 @@ void setupWebServer() {
   // D. SYSTEM, NETWORK, CONFIG, TIME & RESET ROUTES
   // ==========================================================================
   server.on("/api/status", ASYNC_GET, [](AsyncWebServerRequest *req) {
+    touchClientActivity(req, "Config UI");
     JsonDocument d(&psramAllocator);
     buildTelemetryJson(d);
     AsyncResponseStream *res = req->beginResponseStream("application/json");
@@ -3879,48 +4088,164 @@ void setupWebServer() {
     nullptr, handleFlashStreamBody);
 
   server.on(
-    "/api/time/sync", ASYNC_POST,
-    [](AsyncWebServerRequest *req) {
-      SmallJsonBody *buf = static_cast<SmallJsonBody *>(req->_tempObject);
-      if (buf && !buf->overflow && buf->len > 0) {
-        JsonDocument doc(&psramAllocator);
-        if (!deserializeJson(doc, buf->data)) {
-          String srv = String(doc["ntpServer"] | (const char *)ntpServerBuf);
-          srv.trim();
-          if (!srv.isEmpty()) {
-            strncpy(ntpServerBuf, srv.c_str(), sizeof(ntpServerBuf) - 1);
-            ntpServerBuf[sizeof(ntpServerBuf) - 1] = '\0';
-          }
-          if (!doc["tzOffset"].isNull()) {
-            tzOffsetHours = doc["tzOffset"].as<String>().toFloat();
-            gmtOffsetSec = (long)lroundf(tzOffsetHours * 3600.0f);
-          }
-          saveTimeToNvs();
+    "/api/time/sync", ASYNC_POST, [](AsyncWebServerRequest *req) {
+      JsonDocument doc(&psramAllocator);
+      if (parseAndFreeSmallJson(req, doc)) {
+        String srv1 = String(doc["ntpServer"] | (const char *)ntpServerBuf);
+        String srv2 = String(doc["ntpServer2"] | (const char *)ntpServer2Buf);
+        String tz = String(doc["timeZone"] | (const char *)tzIanaBuf);
+        srv1.trim();
+        srv2.trim();
+        tz.trim();
+        if (!srv1.isEmpty()) strncpy(ntpServerBuf, srv1.c_str(), sizeof(ntpServerBuf) - 1);
+        if (!srv2.isEmpty()) strncpy(ntpServer2Buf, srv2.c_str(), sizeof(ntpServer2Buf) - 1);
+        if (!tz.isEmpty()) strncpy(tzIanaBuf, tz.c_str(), sizeof(tzIanaBuf) - 1);
+        saveTimeToNvs();
+
+        // Instant fallback seed from browser if NTP hasn't synced yet
+        uint32_t browserEpoch = doc["browserEpoch"] | 0;
+        if (!timeSynced && browserEpoch > 1577836800UL) {
+          struct timeval tv = { (time_t)browserEpoch, 0 };
+          settimeofday(&tv, nullptr);
         }
-      }
-      if (buf) {
-        delete buf;
-        req->_tempObject = nullptr;
       }
 
       bool started = syncTime();
-      char formatted[32] = "";
-      struct tm ti;
-      if (readCurrentLocalTime(&ti)) {
-        formatSyncTimestamp(&ti, formatted, sizeof(formatted));
-        lastSyncTimeStr = String(formatted);
-        saveTimeToNvs();
-      }
-
       JsonDocument out(&psramAllocator);
       out["ok"] = started;
       out["synced"] = timeSynced;
-      out["formattedTime"] = (const char *)formatted;
+      out["epoch"] = (uint32_t)time(nullptr);
       AsyncResponseStream *res = req->beginResponseStream("application/json");
+      res->addHeader("Cache-Control", "no-store");
       serializeJson(out, *res);
       req->send(res);
     },
     nullptr, handleSmallJsonBody);
+
+  server.on(
+    "/api/users", ASYNC_POST, [](AsyncWebServerRequest *req) {
+      JsonDocument in(&psramAllocator);
+      if (!parseAndFreeSmallJson(req, in)) {
+        req->send(400, "application/json", "{\"ok\":false,\"error\":\"Invalid JSON\"}");
+        return;
+      }
+      String uname = String(in["username"] | "");
+      String pass = String(in["password"] | "");
+      String role = String(in["role"] | "standard");
+      uname.trim();
+      if (uname.length() < 3 || uname.length() > 24 || pass.length() < 4) {
+        req->send(400, "application/json", "{\"ok\":false,\"error\":\"Invalid username or password\"}");
+        return;
+      }
+
+      bool ok = false;
+      if (hubFS && xSemaphoreTake(fsMutex, pdMS_TO_TICKS(1500)) == pdTRUE) {
+        JsonDocument doc(&psramAllocator);
+        if (hubFS->exists(CONFIG_PATH)) {
+          File rf = hubFS->open(CONFIG_PATH, "r");
+          if (rf) {
+            deserializeJson(doc, rf);
+            rf.close();
+          }
+        }
+        if (!doc.is<JsonObject>()) doc.to<JsonObject>();
+        JsonArray users = doc["admin"]["users"].is<JsonArray>()
+                            ? doc["admin"]["users"].as<JsonArray>()
+                            : doc["admin"]["users"].to<JsonArray>();
+
+        char hashBuf[21];
+        hubHashCredential(uname, pass, hashBuf);
+
+        bool updated = false;
+        for (JsonObject u : users) {
+          if (strcasecmp(u["username"] | "", uname.c_str()) == 0) {
+            u["role"] = role;
+            u["passHash"] = (const char *)hashBuf;
+            u.remove("password");
+            updated = true;
+            break;
+          }
+        }
+        if (!updated) {
+          JsonObject u = users.add<JsonObject>();
+          u["id"] = String("u_") + String(millis());
+          u["username"] = uname;
+          u["role"] = role;
+          u["passHash"] = (const char *)hashBuf;
+          u["createdAt"] = (uint32_t)time(nullptr);
+        }
+
+        File wf = hubFS->open(CONFIG_TMP_PATH, "w");
+        if (wf) {
+          size_t n = serializeJson(doc, wf);
+          wf.flush();
+          wf.close();
+          if (n > 0) {
+            if (hubFS->exists(CONFIG_PATH)) hubFS->remove(CONFIG_PATH);
+            ok = hubFS->rename(CONFIG_TMP_PATH, CONFIG_PATH);
+          }
+          if (!ok && hubFS->exists(CONFIG_TMP_PATH)) hubFS->remove(CONFIG_TMP_PATH);
+        }
+        xSemaphoreGive(fsMutex);
+      }
+      req->send(ok ? 200 : 500, "application/json", ok ? "{\"ok\":true}" : "{\"ok\":false}");
+    },
+    nullptr, handleSmallJsonBody);
+
+  server.on("/api/users", ASYNC_DELETE, [](AsyncWebServerRequest *req) {
+    if (!req->hasParam("username")) {
+      req->send(400, "application/json", "{\"ok\":false,\"error\":\"Missing username\"}");
+      return;
+    }
+    String target = req->getParam("username")->value();
+    target.trim();
+
+    bool ok = false;
+    int code = 404;
+    if (hubFS && xSemaphoreTake(fsMutex, pdMS_TO_TICKS(1500)) == pdTRUE) {
+      JsonDocument doc(&psramAllocator);
+      if (hubFS->exists(CONFIG_PATH)) {
+        File rf = hubFS->open(CONFIG_PATH, "r");
+        if (rf) {
+          deserializeJson(doc, rf);
+          rf.close();
+        }
+      }
+      if (doc["admin"]["users"].is<JsonArray>()) {
+        JsonArray users = doc["admin"]["users"].as<JsonArray>();
+        int adminCount = 0;
+        int matchIdx = -1;
+        bool targetIsAdmin = false;
+        for (size_t i = 0; i < users.size(); i++) {
+          JsonObject u = users[i];
+          bool isAdm = isAdminRoleEntry(u);
+          if (isAdm) adminCount++;
+          if (strcasecmp(u["username"] | "", target.c_str()) == 0) {
+            matchIdx = (int)i;
+            targetIsAdmin = isAdm;
+          }
+        }
+        if (matchIdx >= 0 && !(targetIsAdmin && adminCount <= 1)) {
+          users.remove(matchIdx);
+          File wf = hubFS->open(CONFIG_TMP_PATH, "w");
+          if (wf) {
+            size_t n = serializeJson(doc, wf);
+            wf.flush();
+            wf.close();
+            if (n > 0) {
+              if (hubFS->exists(CONFIG_PATH)) hubFS->remove(CONFIG_PATH);
+              ok = hubFS->rename(CONFIG_TMP_PATH, CONFIG_PATH);
+              code = ok ? 200 : 500;
+            }
+          }
+        } else if (matchIdx >= 0) {
+          code = 400;  // Cannot delete last admin
+        }
+      }
+      xSemaphoreGive(fsMutex);
+    }
+    req->send(code, "application/json", ok ? "{\"ok\":true}" : "{\"ok\":false}");
+  });
 
   server.on(
     "/api/wifi/portal", ASYNC_POST,
@@ -3948,6 +4273,47 @@ void setupWebServer() {
       portalForgetWifi = forget;
       portalStartAt = millis() + 450;
       portalPending = true;
+    },
+    nullptr, handleSmallJsonBody);
+
+  server.on(
+    "/api/wifi/connect", ASYNC_POST, [](AsyncWebServerRequest *req) {
+      JsonDocument doc(&psramAllocator);
+      if (!parseAndFreeSmallJson(req, doc)) {
+        req->send(400, "application/json", "{\"ok\":false,\"error\":\"Invalid JSON\"}");
+        return;
+      }
+      String ssid = String(doc["ssid"] | "");
+      String pass = String(doc["password"] | "");
+      ssid.trim();
+      if (ssid.isEmpty() || ssid.length() > 32 || pass.length() > 64) {
+        req->send(400, "application/json", "{\"ok\":false,\"error\":\"Invalid SSID or password\"}");
+        return;
+      }
+
+      Preferences p;
+      p.begin("wfcfg", false);
+      p.putString("ssid", ssid);
+      p.putString("pass", pass);
+      p.end();
+
+      strncpy(pendingWifiSsid, ssid.c_str(), sizeof(pendingWifiSsid) - 1);
+      strncpy(pendingWifiPass, pass.c_str(), sizeof(pendingWifiPass) - 1);
+      pendingWifiConnect = true;
+      wifiConnectAt = millis() + 500;
+
+      req->send(200, "application/json", "{\"ok\":true}");
+    },
+    nullptr, handleSmallJsonBody);
+
+  server.on(
+    "/api/wifi/forget", ASYNC_POST, [](AsyncWebServerRequest *req) {
+      JsonDocument doc(&psramAllocator);
+      parseAndFreeSmallJson(req, doc);  // free body if present
+      clearSavedWifiCredentials();
+      pendingWifiForget = true;
+      wifiForgetAt = millis() + 500;
+      req->send(200, "application/json", "{\"ok\":true}");
     },
     nullptr, handleSmallJsonBody);
 
@@ -4020,6 +4386,111 @@ void setupWebServer() {
     }
 
     req->send(400, "application/json", "{\"ok\":false,\"error\":\"Invalid reset mode\"}");
+  });
+
+  // Format SD (deferred to loop() so wiping large song libraries never trips AsyncTCP WDT)
+  server.on("/api/sd/format", ASYNC_POST, [](AsyncWebServerRequest *req) {
+    if (!isSdApiPinAuthorized(req)) {
+      req->send(401, "application/json", "{\"ok\":false,\"error\":\"Invalid PIN\"}");
+      return;
+    }
+    if (!sdReady) {
+      req->send(503, "application/json", "{\"ok\":false,\"error\":\"SD not mounted\"}");
+      return;
+    }
+    if (activeStreamCount > 0) {
+      req->send(409, "application/json", "{\"ok\":false,\"error\":\"Stop active playback before formatting\"}");
+      return;
+    }
+    pendingSdFormat = true;
+    req->send(200, "application/json", "{\"ok\":true}");
+  });
+
+  // Restart Device (config.html calls /api/system/restart)
+  server.on("/api/system/restart", ASYNC_POST, [](AsyncWebServerRequest *req) {
+    if (uploadAuthLocked) {
+      req->send(423, "application/json", "{\"ok\":false,\"error\":\"Locked\"}");
+      return;
+    }
+    req->send(200, "application/json", "{\"ok\":true}");
+    oledPostAlert("REBOOTING", "Restart requested", "Please wait...", "", 0, true);
+    restartPending = true;
+    restartAt = millis() + 600;
+  });
+
+  // Reset Settings (keeps SD songs & WiFi credentials)
+  server.on("/api/system/reset-settings", ASYNC_POST, [](AsyncWebServerRequest *req) {
+    if (hubFS && xSemaphoreTake(fsMutex, pdMS_TO_TICKS(1000)) == pdTRUE) {
+      if (hubFS->exists(CONFIG_PATH)) hubFS->remove(CONFIG_PATH);
+      xSemaphoreGive(fsMutex);
+    }
+    bool wasStatic = !netCfg.dhcp;
+    Preferences p;
+    p.begin("hubnet", false);
+    p.clear();
+    p.end();
+    p.begin("hubtime", false);
+    p.clear();
+    p.end();
+    loadNetworkAndTimeFromNvs();
+    pendingMdnsRefresh = true;
+    pendingNtpResync = true;
+    if (wasStatic) {
+      pendingIpReapply = true;
+      ipReapplyAt = millis() + 1200;
+    }
+    notifyStorage();
+    req->send(200, "application/json", "{\"ok\":true}");
+  });
+
+  // Reset Data (clears /db/songs/*.json, /db/playlists/*.json, resets /db/index.json; keeps MP3s)
+  server.on("/api/system/reset-data", ASYNC_POST, [](AsyncWebServerRequest *req) {
+    if (!sdReady) {
+      req->send(503, "application/json", "{\"ok\":false,\"error\":\"SD not mounted\"}");
+      return;
+    }
+    bool ok = false;
+    if (xSemaphoreTake(sdMutex, pdMS_TO_TICKS(3000)) == pdTRUE) {
+      removeSdDirRecursiveLocked(SD_DIR_DB_SONGS);
+      removeSdDirRecursiveLocked(SD_DIR_DB_PL);
+      ensureSdDirLocked(SD_DIR_DB_SONGS);
+      ensureSdDirLocked(SD_DIR_DB_PL);
+      File inf = SD_MMC.open(SD_INDEX_PATH, FILE_WRITE);
+      if (inf) {
+        inf.print("{\n  \"schema\": 2,\n  \"nextId\": 1,\n  \"updated\": 0,\n  \"folders\": [],\n  \"playlists\": []\n}\n");
+        inf.close();
+        ok = true;
+      }
+      sdTotalBytesCached = SD_MMC.totalBytes();
+      sdUsedBytesCached = SD_MMC.usedBytes();
+      xSemaphoreGive(sdMutex);
+    }
+    notifyStorage();
+    req->send(ok ? 200 : 500, "application/json", ok ? "{\"ok\":true}" : "{\"ok\":false}");
+  });
+
+  // Factory Reset (clears config, users, WiFi NVS, reboots into AP mode; keeps SD songs safe)
+  server.on("/api/system/factory-reset", ASYNC_POST, [](AsyncWebServerRequest *req) {
+    if (hubFS && xSemaphoreTake(fsMutex, pdMS_TO_TICKS(1000)) == pdTRUE) {
+      if (hubFS->exists(CONFIG_PATH)) hubFS->remove(CONFIG_PATH);
+      if (hubFS->exists(CONFIG_TMP_PATH)) hubFS->remove(CONFIG_TMP_PATH);
+      xSemaphoreGive(fsMutex);
+    }
+    Preferences p;
+    p.begin("hubnet", false);
+    p.clear();
+    p.end();
+    p.begin("hubtime", false);
+    p.clear();
+    p.end();
+    clearSavedWifiCredentials();
+    loadNetworkAndTimeFromNvs();
+    notifyStorage();
+    req->send(200, "application/json", "{\"ok\":true,\"rebooting\":true}");
+    factoryWifiWipePending = true;
+    oledPostAlert("!! FACTORY RESET !!", "Settings cleared", "SD music kept safe", "Rebooting...", 0, true);
+    restartPending = true;
+    restartAt = millis() + 800;
   });
 
   // ==========================================================================
@@ -4131,9 +4602,10 @@ void setup() {
     oledShowBoot("SD CARD MISSING!", 48);
   }
 
-  // 3. Load NVS Network/Time & SD Player Settings
+  // 3. Load NVS Network/Time, SD fallback, then Flash /config.json (highest priority)
   loadNetworkAndTimeFromNvs();
   loadPlayerSettingsFromSd();
+  syncRuntimeFromConfigFile(CONFIG_PATH);
   oledShowBoot("Config Loaded", 58);
 
   // Hold BOOT at startup to reset Static IP to DHCP & open AP Portal
@@ -4254,6 +4726,48 @@ void loop() {
   serviceUploadForgetButton();
   serviceWebSocketTelemetry();
   serviceOledDisplay();
+
+  // Deferred WiFi Connect (from POST /api/wifi/connect)
+  if (pendingWifiConnect && (int32_t)(now - wifiConnectAt) >= 0) {
+    pendingWifiConnect = false;
+    oledPostAlert("CONNECTING WIFI", pendingWifiSsid, "Please wait...", "", 4000, false);
+    WiFi.disconnect(false, false);
+    delay(100);
+    applyStationIpConfig();
+    WiFi.begin(pendingWifiSsid, pendingWifiPass);
+    memset(pendingWifiPass, 0, sizeof(pendingWifiPass));  // scrub password from RAM
+  }
+
+  // Deferred WiFi Forget -> launch AP portal (from POST /api/wifi/forget)
+  if (pendingWifiForget && (int32_t)(now - wifiForgetAt) >= 0) {
+    pendingWifiForget = false;
+    runWifiConfigPortal(true, true);
+  }
+
+  // Deferred SD Wipe/Format (from POST /api/sd/format — safe against WDT)
+  if (pendingSdFormat && sdReady && activeStreamCount == 0) {
+    pendingSdFormat = false;
+    oledPostAlert("FORMATTING SD", "Wiping songs & DB", "Do not power off", "", 0, true);
+    if (xSemaphoreTake(sdMutex, pdMS_TO_TICKS(5000)) == pdTRUE) {
+      removeSdDirRecursiveLocked(SD_DIR_SONGS);
+      removeSdDirRecursiveLocked(SD_DIR_DB);
+      ensureSdDirLocked(SD_DIR_DB);
+      ensureSdDirLocked(SD_DIR_DB_SONGS);
+      ensureSdDirLocked(SD_DIR_DB_PL);
+      ensureSdDirLocked(SD_DIR_SONGS);
+      File inf = SD_MMC.open(SD_INDEX_PATH, FILE_WRITE);
+      if (inf) {
+        inf.print("{\n  \"schema\": 2,\n  \"nextId\": 1,\n  \"updated\": 0,\n  \"folders\": [],\n  \"playlists\": []\n}\n");
+        inf.close();
+      }
+      sdTotalBytesCached = SD_MMC.totalBytes();
+      sdUsedBytesCached = SD_MMC.usedBytes();
+      lastSdStatsRefreshMs = millis();
+      xSemaphoreGive(sdMutex);
+    }
+    notifyStorage();
+    oledPostAlert("SD FORMATTED", "Card ready", "", "", 3000, false);
+  }
 
   // 7. Launch WiFiManager AP Portal safely after HTTP response flushes
   if (portalPending && (int32_t)(now - portalStartAt) >= 0) {

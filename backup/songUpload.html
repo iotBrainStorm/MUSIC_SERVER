@@ -3754,22 +3754,64 @@
         }
       }
 
-      function xhrUpload(relPath, body, contentType, onProgress = null) {
+      let useTurboPort = location.protocol === "http:";
+
+      function getTurboBase() {
+        return useTurboPort ? `http://${location.hostname}:81` : "";
+      }
+
+      function fmtSpeed(bytesPerSec) {
+        if (!Number.isFinite(bytesPerSec) || bytesPerSec <= 0) return "";
+        if (bytesPerSec >= 1048576) {
+          return `${(bytesPerSec / 1048576).toFixed(2)} MB/s`;
+        }
+        return `${Math.round(bytesPerSec / 1024)} KB/s`;
+      }
+
+      function sendXhrUpload(url, body, contentType, onProgress) {
         return new Promise((resolve) => {
           const xhr = new XMLHttpRequest();
-          xhr.open("POST", `/api/upload?path=${encodeURIComponent(relPath)}`);
+          xhr.open("POST", url);
           const pin = safeStorageGet("esp_pin");
           if (pin) xhr.setRequestHeader("X-Pin", pin);
           if (contentType) xhr.setRequestHeader("Content-Type", contentType);
           if (onProgress && xhr.upload) {
             xhr.upload.onprogress = (e) => {
-              if (e.lengthComputable) onProgress(e.loaded / e.total);
+              if (e.lengthComputable) {
+                onProgress(e.loaded / e.total, e.loaded, e.total);
+              }
             };
           }
-          xhr.onload = () => resolve(xhr.status >= 200 && xhr.status < 300);
-          xhr.onerror = () => resolve(false);
+          xhr.onload = () =>
+            resolve({
+              ok: xhr.status >= 200 && xhr.status < 300,
+              status: xhr.status,
+              text: xhr.responseText || "",
+            });
+          xhr.onerror = () => resolve({ ok: false, status: 0, text: "" });
           xhr.send(body);
         });
+      }
+
+      async function xhrUpload(relPath, body, contentType, onProgress = null) {
+        const qs = `/api/upload?path=${encodeURIComponent(relPath)}`;
+
+        // 1. Try high-speed Port 81 first
+        if (useTurboPort) {
+          const res = await sendXhrUpload(
+            `${getTurboBase()}${qs}`,
+            body,
+            contentType,
+            onProgress,
+          );
+          if (res.status !== 0) return res.ok; // Port 81 responded
+          // Port 81 unreachable -> fall back to Port 80 for this session
+          useTurboPort = false;
+        }
+
+        // 2. Fallback to standard Port 80
+        const fallback = await sendXhrUpload(qs, body, contentType, onProgress);
+        return fallback.ok;
       }
 
       // === SVG Icons ===
@@ -5261,30 +5303,61 @@
               "ok",
             );
           } else {
-            // Mode 2: Live ESP32-S3 sequential commit
+            // Mode 2: Live ESP32-S3 sequential commit (Port 81 Turbo -> Port 80 fallback)
+            const batchStart = performance.now();
+            let totalMp3Bytes = 0;
+
             for (let i = 0; i < total; i++) {
               const item = songQueue[i];
               const songPath =
                 (shardObj[String(item.id)] && shardObj[String(item.id)][0]) ||
                 item.path;
-              log(`Uploading (${i + 1}/${total}) ${songPath}...`);
+              const fileStart = performance.now();
+              let lastUiMs = 0;
+
+              log(
+                `Uploading (${i + 1}/${total}) ${useTurboPort ? "[Turbo :81] " : ""}${songPath}...`,
+              );
+
               const okMp3 = await xhrUpload(
                 songPath,
                 item.file,
                 "audio/mpeg",
-                (p) => {
+                (p, loaded, totalB) => {
                   setProgress(((i + p) / total) * 85, true);
+                  const nowMs = performance.now();
+                  if (nowMs - lastUiMs < 200 && p < 1) return;
+                  lastUiMs = nowMs;
+                  const modeTag = useTurboPort ? "[Turbo :81]" : "[Port 80]";
+                  if (loaded >= totalB) {
+                    log(
+                      `Saving (${i + 1}/${total}) ${modeTag} ${songPath} to SD...`,
+                    );
+                  } else {
+                    const sec = (nowMs - fileStart) / 1000;
+                    const spd = sec > 0.15 ? fmtSpeed(loaded / sec) : "";
+                    log(
+                      `Uploading (${i + 1}/${total}) ${modeTag} ${songPath}${spd ? ` • ${spd}` : ""}`,
+                    );
+                  }
                 },
               );
               if (!okMp3) {
                 setProgress(0, false);
                 return log(
-                  'Live Server is read-only — click "Link SD Folder" above, then Upload.',
+                  'Upload failed — check ESP32 connection/PIN or click "Link SD Folder".',
                   "err",
                 );
               }
+              totalMp3Bytes += item.file.size;
             }
 
+            const elapsedSec = (performance.now() - batchStart) / 1000;
+            const avgSpeed =
+              elapsedSec > 0.05 ? fmtSpeed(totalMp3Bytes / elapsedSec) : "";
+            const usedPort = useTurboPort ? "Port 81 Turbo" : "Port 80";
+
+            log("Updating database JSON files...");
             let ok = await xhrUpload(
               shardPath,
               JSON.stringify(shardObj, null, 2),
@@ -5315,7 +5388,10 @@
             if (ok) {
               resetAfterUpload();
               await loadIndex();
-              log(`Uploaded ${total} song(s) to ESP32 SD card.`, "ok");
+              log(
+                `Uploaded ${total} song(s) via ${usedPort}${avgSpeed ? ` (avg ${avgSpeed})` : ""}.`,
+                "ok",
+              );
             } else {
               log(
                 "MP3(s) uploaded, but one or more JSON updates failed.",

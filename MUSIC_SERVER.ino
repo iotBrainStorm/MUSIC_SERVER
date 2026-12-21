@@ -9,6 +9,10 @@
 //   - CPU Frequency:     240MHz (WiFi)
 // ============================================================================
 
+#include <fcntl.h>
+#include <unistd.h>
+#include "esp_wifi.h"
+#include "turbo_server.h"
 #include <Arduino.h>
 
 #if !defined(CONFIG_IDF_TARGET_ESP32S3)
@@ -17,6 +21,7 @@
 
 #include "esp_heap_caps.h"
 #include "esp_partition.h"
+#include "esp_vfs_fat.h"
 #include "esp_sntp.h"
 #include "esp_timer.h"
 #include "mbedtls/sha256.h"
@@ -75,9 +80,11 @@ static constexpr uint32_t I2C_CLOCK_HZ = 400000UL;
 static constexpr uint8_t FS_MAX_OPEN_FILES = 16;
 static constexpr uint8_t SD_MAX_OPEN_FILES = 12;
 static constexpr uint8_t MAX_CONCURRENT_SD_STREAMS = 8;
-static constexpr size_t SD_STREAM_CHUNK_BYTES = 8192;  // 8 KB read chunks (never loads full MP3 into RAM)
-static constexpr size_t MAX_CONFIG_BYTES = 524288;     // 512 KB for /config.json in flash
-static constexpr size_t MAX_SMALL_JSON_BYTES = 4096;   // 4 KB for small control POSTs
+static constexpr size_t SD_STREAM_CHUNK_BYTES = 8192;       // Fallback chunk size if PSRAM is off
+static constexpr size_t SD_STREAM_READAHEAD_BYTES = 65536;  // 64 KB PSRAM read-ahead per stream
+static constexpr size_t SD_UPLOAD_BUF_BYTES = 32768;        // 32 KB aligned SD write buffer
+static constexpr size_t MAX_CONFIG_BYTES = 524288;          // 512 KB for /config.json in flash
+static constexpr size_t MAX_SMALL_JSON_BYTES = 4096;        // 4 KB for small control POSTs
 
 static const char *CONFIG_PATH = "/config.json";
 static const char *CONFIG_TMP_PATH = "/config.tmp";
@@ -302,6 +309,7 @@ static const char UPLOAD_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
         <span>MusicStation Flash Uploader</span>
         <span style="display:flex;gap:8px;flex-wrap:wrap">
           <a class="btn sec" href="/">Open Player</a>
+          <button id="fmtSdBtn" class="warn hidden" onclick="formatNewSd()">Format New SD</button>
           <button class="sec" onclick="rebootHub()">Reboot</button>
           <button class="del" onclick="doLogout()">Logout</button>
         </span>
@@ -362,7 +370,7 @@ dropFileList=document.getElementById('dropFileList'),fileInput=document.getEleme
 upBtn=document.getElementById('upBtn'),clrBtn=document.getElementById('clrBtn'),
 upStatus=document.getElementById('upStatus'),upBar=document.getElementById('upBar'),logEl=document.getElementById('log');
 
-var escHtml=(s)=>String(s).replace(/[&<>"']/g,c=>({'&':'&','<':'<','>':'>','"':'"',"'":'''}[c]));
+var escHtml=(s)=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 var fmtBytes=(b)=>{if(b>=1048576)return(b/1048576).toFixed(2)+' MB';if(b>=1024)return(b/1024).toFixed(1)+' KB';return b+' B'};
 var showAuthAlert=(t,m)=>{authMsg.className='alert '+t;authMsg.textContent=m;authMsg.classList.remove('hidden')};
 var authHeaders=()=>authToken?{'X-Upload-Token':authToken}:{};
@@ -402,6 +410,7 @@ var loadList=async()=>{
     document.getElementById('stUsed').textContent=fmtBytes(d.usedBytes)+' / '+fmtBytes(d.totalBytes);
     document.getElementById('stFree').textContent=fmtBytes(d.freeBytes);
     document.getElementById('stPsram').textContent=(d.psramOk?fmtBytes(d.psramTotalBytes):'Off')+' / '+(d.sdOk?'SD OK':'No SD');
+    document.getElementById('fmtSdBtn').classList.toggle('hidden',!!d.sdOk);
     const pct=d.totalBytes?Math.min(100,(d.usedBytes/d.totalBytes)*100):0;document.getElementById('stBar').style.width=pct.toFixed(1)+'%';
     document.getElementById('fCount').textContent=d.files.length;
     const tb=document.getElementById('fBody');
@@ -460,6 +469,32 @@ var uploadQueued=async()=>{
 };
 var delFile=async(path)=>{if(!confirm('Delete '+path+'?'))return;const r=await fetch('/api/fs/delete?path='+encodeURIComponent(path),{method:'POST',headers:authHeaders()});if(r.status===401){lockUiToAuth('Session expired.');return}if(r.ok)await loadList()};
 var rebootHub=async()=>{if(!confirm('Reboot device now?'))return;const r=await fetch('/api/fs/reboot',{method:'POST',headers:authHeaders()});if(r.status===401){lockUiToAuth('Session expired.');return}upStatus.textContent='Rebooting...'};
+var formatNewSd=async()=>{
+  if(!authToken)return;
+  if(!confirm('Format this unmounted/new SD card as FAT32?\n\nSafety check: If the card already has a valid FAT32 filesystem, formatting will be cancelled automatically.'))return;
+  const btn=document.getElementById('fmtSdBtn');
+  btn.disabled=true;upStatus.textContent='Checking & formatting SD card (10-30s)...';
+  try{
+    const r=await fetch('/api/fs/sd-format-new',{method:'POST',headers:authHeaders()});
+    if(r.status===401){lockUiToAuth('Session expired.');return}
+    const d=await r.json();
+    if(!r.ok||!d.ok){alert(d.error||'Format blocked');btn.disabled=false;upStatus.textContent='';return}
+    const poll=setInterval(async()=>{
+      try{
+        const sr=await fetch('/api/fs/sd-format-status',{cache:'no-store',headers:authHeaders()});
+        if(sr.status===401){clearInterval(poll);lockUiToAuth('Session expired.');return}
+        const sd=await sr.json();
+        if(!sd.inProgress){
+          clearInterval(poll);btn.disabled=false;
+          if(sd.status==='done'){upStatus.textContent='SD formatted (FAT32) & ready!';addLog('[OK] SD card formatted to FAT32 and mounted.')}
+          else if(sd.status==='already_fat32'){upStatus.textContent='Existing FAT32 card detected — mounted safely without wiping!';addLog('[SAFE] Existing FAT32 card found. Format skipped.')}
+          else{upStatus.textContent='SD format failed. Check card seating or format on PC.';addLog('[ERR] SD format failed.')}
+          await loadList();
+        }
+      }catch(e){}
+    },1000);
+  }catch(e){btn.disabled=false;upStatus.textContent='Error: '+e.message}
+};
 
 checkAuthStatus();
 </script>
@@ -611,13 +646,26 @@ char pendingWifiPass[65] = "";
 bool pendingWifiForget = false;
 unsigned long wifiForgetAt = 0;
 
-bool pendingSdFormat = false;
+enum SdFormatResult : uint8_t {
+  SDFMT_IDLE = 0,
+  SDFMT_RUNNING,
+  SDFMT_DONE,
+  SDFMT_ALREADY_FAT32,
+  SDFMT_FAILED
+};
+volatile bool sdFormatInProgress = false;
+volatile uint8_t sdFormatResult = SDFMT_IDLE;
+bool pendingSdFormat = false;     // Folder wipe for an already-mounted card
+bool pendingSdRawFormat = false;  // Brand-new / exFAT -> FAT32 format (Admin /upload only)
 
-// Dynamic LED blink timers
+// Dynamic LED blink timers (External GPIO 1/2 + Onboard RGB GPIO 48)
 bool uploadLedState = false;
 bool downloadLedState = false;
+bool rgbLedState = false;
+bool rgbTrafficActive = false;
 unsigned long lastUploadBlinkMs = 0;
 unsigned long lastDownloadBlinkMs = 0;
+unsigned long lastRgbBlinkMs = 0;
 
 // Streaming Upload Session: Flash /api/config
 struct FlashStreamSession {
@@ -648,21 +696,39 @@ struct FsFileUploadSession {
 };
 FsFileUploadSession fsUploadSession;
 
-// Dedicated SD Card Upload Session: POST /api/upload?path=...
-// Separate file handle from playback + temporary .part file + atomic rename!
-struct SdUploadSession {
+// High-Speed Async SD Upload Session (512 KB PSRAM Ring Buffer + Core 1 DMA Writer)
+static constexpr size_t SD_UP_RING_SIZE = 512 * 1024;  // 512 KB PSRAM buffer (power of 2)
+static constexpr size_t SD_UP_DMA_CHUNK = 32768;       // 32 KB aligned internal DMA write block
+
+struct FastSdUpload {
   bool active = false;
   AsyncWebServerRequest *owner = nullptr;
-  File file;
-  char finalPath[192] = "";
-  char tmpPath[200] = "";
-  size_t expectedTotal = 0;
-  size_t bytesWritten = 0;
-  bool failed = false;
+
+  uint8_t *ringBuf = nullptr;  // Persistent 512 KB PSRAM ring buffer
+  uint8_t *dmaBuf = nullptr;   // Persistent 32 KB internal DMA buffer
+  portMUX_TYPE ringMux = portMUX_INITIALIZER_UNLOCKED;
+  volatile size_t head = 0;
+  volatile size_t tail = 0;
+  volatile size_t used = 0;
+
+  volatile bool finished = false;
+  volatile bool aborted = false;
+  volatile bool failed = false;
+  bool taskStarted = false;
   int errorCode = 200;
   char errorMsg[80] = "";
+
+  char finalPath[192] = "";
+  char tmpPath[200] = "";
+  char vfsTmpPath[216] = "";
+  size_t expectedTotal = 0;
+  volatile size_t bytesReceived = 0;
+  volatile size_t bytesWritten = 0;
+
+  SemaphoreHandle_t wakeSem = nullptr;
+  SemaphoreHandle_t doneSem = nullptr;
 };
-SdUploadSession sdUploadSession;
+FastSdUpload sdUploadSession;
 
 // Lightweight fixed buffer for tiny JSON POSTs
 struct SmallJsonBody {
@@ -864,27 +930,31 @@ void beepShort(uint8_t count = 1) {
   }
 }
 
-// Maps live throughput (bytes/sec) to LED half-period in ms:
-//   0 B/s        -> 0 (OFF)
-//   ~1 KB/s      -> 420 ms (slow pulse)
-//   >= 512 KB/s  -> 40 ms  (rapid flicker)
-uint16_t speedToBlinkIntervalMs(uint32_t bps) {
+// Maps live throughput (bytes/sec) to LED half-period in ms.
+// fastMode=true (Blue download/transmit): 15 ms (rapid flicker) to 110 ms
+// fastMode=false (Upload):                20 ms (rapid flicker) to 160 ms
+uint16_t speedToBlinkIntervalMs(uint32_t bps, bool fastMode = false) {
   if (bps == 0) return 0;
-  const uint32_t maxBps = 524288UL;  // 512 KB/s ceiling for max blink rate
-  if (bps >= maxBps) return 40;
-  // Logarithmic mapping feels far more natural across KB/s .. MB/s
+  const uint32_t maxBps = 524288UL;  // 512 KB/s ceiling for maximum blink speed
+  const uint16_t minMs = fastMode ? 15 : 20;
+  const uint16_t maxMs = fastMode ? 110 : 160;
+  if (bps >= maxBps) return minMs;
   float ratio = logf(1.0f + (float)bps / 2048.0f) / logf(1.0f + (float)maxBps / 2048.0f);
   if (ratio < 0.0f) ratio = 0.0f;
   if (ratio > 1.0f) ratio = 1.0f;
-  return (uint16_t)(420.0f - ratio * 380.0f);
+  return (uint16_t)((float)maxMs - ratio * (float)(maxMs - minMs));
 }
 
-// Samples upload/download throughput every 250ms & drives dynamic LED blink rates
+// Samples throughput every 100 ms & drives external LEDs + onboard RGB LED:
+//   - Upload speed color: Yellow (<100 KB/s) -> Orange (100-300 KB/s) -> Magenta (>300 KB/s)
+//   - Download / data transmit: Fast Bright Blue
+//   - Both simultaneously: Fast Cyan
+//   - Song saved confirmation: Green pulse (handled by serviceNotifyStorage)
 void serviceTrafficAndLeds() {
   if (portalActive) return;
   unsigned long now = millis();
 
-  if (now - lastTrafficSampleMs >= 250UL) {
+  if (now - lastTrafficSampleMs >= 100UL) {
     unsigned long elapsedMs = now - lastTrafficSampleMs;
     lastTrafficSampleMs = now;
 
@@ -900,22 +970,21 @@ void serviceTrafficAndLeds() {
     uint32_t instUpBps = (uint32_t)((upBytes * 1000ULL) / (elapsedMs ? elapsedMs : 1));
     uint32_t instDnBps = (uint32_t)((dnBytes * 1000ULL) / (elapsedMs ? elapsedMs : 1));
 
-    // Responsive exponential smoothing (instant attack, smooth decay to 0)
     if (instUpBps > 0) {
       currentUploadBps = (currentUploadBps == 0) ? instUpBps : (uint32_t)((currentUploadBps * 2UL + instUpBps * 3UL) / 5UL);
     } else {
-      currentUploadBps = (currentUploadBps > 512) ? (currentUploadBps / 3UL) : 0;
+      currentUploadBps = (currentUploadBps > 1024) ? (currentUploadBps / 2UL) : 0;
     }
 
     if (instDnBps > 0) {
       currentDownloadBps = (currentDownloadBps == 0) ? instDnBps : (uint32_t)((currentDownloadBps * 2UL + instDnBps * 3UL) / 5UL);
     } else {
-      currentDownloadBps = (currentDownloadBps > 512) ? (currentDownloadBps / 3UL) : 0;
+      currentDownloadBps = (currentDownloadBps > 1024) ? (currentDownloadBps / 2UL) : 0;
     }
   }
 
-  // Upload Activity LED (GPIO 1)
-  uint16_t upPeriod = speedToBlinkIntervalMs(currentUploadBps);
+  // 1. External Upload LED (GPIO 1)
+  uint16_t upPeriod = speedToBlinkIntervalMs(currentUploadBps, false);
   if (upPeriod == 0) {
     if (uploadLedState) {
       uploadLedState = false;
@@ -927,8 +996,8 @@ void serviceTrafficAndLeds() {
     digitalWrite(UPLOAD_LED_PIN, uploadLedState ? HIGH : LOW);
   }
 
-  // Download / Playback Activity LED (GPIO 2)
-  uint16_t dnPeriod = speedToBlinkIntervalMs(currentDownloadBps);
+  // 2. External Download / Data Transmit LED (GPIO 2 — extra fast)
+  uint16_t dnPeriod = speedToBlinkIntervalMs(currentDownloadBps, true);
   if (dnPeriod == 0) {
     if (downloadLedState) {
       downloadLedState = false;
@@ -938,6 +1007,44 @@ void serviceTrafficAndLeds() {
     lastDownloadBlinkMs = now;
     downloadLedState = !downloadLedState;
     digitalWrite(DOWNLOAD_LED_PIN, downloadLedState ? HIGH : LOW);
+  }
+
+  // 3. Onboard WS2812B RGB LED (GPIO 48) — yields during green save flash or BOOT hold
+  if (notifyStorageOffAt != 0 || ufState == UF_HOLDING) return;
+
+  bool uploading = (upPeriod > 0);
+  bool downloading = (dnPeriod > 0);
+
+  if (!uploading && !downloading) {
+    if (rgbTrafficActive) {
+      rgbTrafficActive = false;
+      rgbLedState = false;
+      setBuiltinLed(false);
+    }
+    return;
+  }
+
+  rgbTrafficActive = true;
+  uint16_t rgbPeriod = (uploading && downloading)
+                         ? ((upPeriod < dnPeriod) ? upPeriod : dnPeriod)
+                         : (uploading ? upPeriod : dnPeriod);
+  if (rgbPeriod < 200) rgbPeriod = 200;
+
+  if (now - lastRgbBlinkMs >= rgbPeriod) {
+    lastRgbBlinkMs = now;
+    rgbLedState = !rgbLedState;
+    if (!rgbLedState) {
+      setBuiltinLed(false);
+    } else if (uploading && downloading) {
+      setBuiltinLed(true, 0, 45, 60);  // Cyan: both upload & download active
+    } else if (uploading) {
+      uint32_t upKbps = currentUploadBps / 1024UL;
+      if (upKbps < 100) setBuiltinLed(true, 45, 25, 0);       // Amber/Yellow: slow upload (<100 KB/s)
+      else if (upKbps < 300) setBuiltinLed(true, 60, 12, 0);  // Orange: medium upload (100-300 KB/s)
+      else setBuiltinLed(true, 55, 0, 55);                    // Magenta/Purple: fast upload (>300 KB/s)
+    } else {
+      setBuiltinLed(true, 0, 12, 70);  // Fast Bright Blue: download / streaming
+    }
   }
 }
 
@@ -1096,7 +1203,8 @@ void serviceOledDisplay() {
     oledForceRedraw = true;
   }
 
-  unsigned long refreshPeriod = (ufState == UF_WAIT_PRESS || ufState == UF_HOLDING) ? 200UL : 1000UL;
+  unsigned long refreshPeriod = (ufState == UF_WAIT_PRESS || ufState == UF_HOLDING) ? 200UL
+                                                                                    : ((sdUploadSession.active || turboUploadActive) ? 2500UL : 1000UL);
   if (!oledForceRedraw && (now - lastOledDrawMs < refreshPeriod)) return;
   oledForceRedraw = false;
   lastOledDrawMs = now;
@@ -1532,12 +1640,36 @@ bool isPathOrPrefixStreaming(const char *targetPath, bool matchAsPrefix = false)
   return busy;
 }
 
+// Reads true SD card capacity/usage by VFS path (avoids SD_MMC's hardcoded "0:" collision with FFat)
+void readSdSpaceLocked(uint64_t &totalOut, uint64_t &usedOut) {
+#if defined(ESP_IDF_VERSION_MAJOR) && (ESP_IDF_VERSION_MAJOR >= 5)
+  uint64_t totalB = 0, freeB = 0;
+  if (esp_vfs_fat_info("/sdcard", &totalB, &freeB) == ESP_OK) {
+    totalOut = totalB;
+    usedOut = (totalB >= freeB) ? (totalB - freeB) : 0;
+    return;
+  }
+#else
+  FATFS *fsinfo = nullptr;
+  DWORD fre_clust = 0;
+  const char *drv = fsIsFFat ? "1:" : "0:";
+  if (f_getfree(drv, &fre_clust, &fsinfo) == FR_OK && fsinfo) {
+    uint64_t totalSect = (uint64_t)(fsinfo->n_fatent - 2) * fsinfo->csize;
+    uint64_t freeSect = (uint64_t)fre_clust * fsinfo->csize;
+    totalOut = totalSect * 512ULL;
+    usedOut = (totalSect >= freeSect) ? ((totalSect - freeSect) * 512ULL) : 0;
+    return;
+  }
+#endif
+  totalOut = SD_MMC.cardSize();
+  usedOut = 0;
+}
+
 // Refresh cached SD card stats safely under sdMutex
 void refreshSdStats() {
   if (!sdReady || !sdMutex) return;
   if (xSemaphoreTake(sdMutex, pdMS_TO_TICKS(150)) == pdTRUE) {
-    sdTotalBytesCached = SD_MMC.totalBytes();
-    sdUsedBytesCached = SD_MMC.usedBytes();
+    readSdSpaceLocked(sdTotalBytesCached, sdUsedBytesCached);
     lastSdStatsRefreshMs = millis();
     xSemaphoreGive(sdMutex);
   }
@@ -1588,6 +1720,7 @@ bool removeSdDirRecursiveLocked(const String &dirPath) {
 
   for (const String &f : files) {
     if (!SD_MMC.remove(f.c_str())) return false;
+    delay(1);  // Prevents Watchdog reset when wiping large libraries
   }
   for (const String &d : subDirs) {
     if (!removeSdDirRecursiveLocked(d)) return false;
@@ -1626,13 +1759,28 @@ void cleanupStalePartFilesLocked(const String &dirPath, uint8_t depth = 0) {
   }
 }
 
-bool initSdCard() {
+bool initSdCard(bool allowFormat = false) {
   if (!sdMutex) return false;
-  if (xSemaphoreTake(sdMutex, pdMS_TO_TICKS(3000)) != pdTRUE) return false;
+  if (xSemaphoreTake(sdMutex, pdMS_TO_TICKS(5000)) != pdTRUE) return false;
 
+  SD_MMC.end();
+  delay(50);
   SD_MMC.setPins(SD_MMC_CLK_PIN, SD_MMC_CMD_PIN, SD_MMC_D0_PIN);
-  // 1-bit mode, NEVER auto-format user's music SD card, up to SD_MAX_OPEN_FILES concurrent handles
-  if (!SD_MMC.begin("/sdcard", true, false, SDMMC_FREQ_DEFAULT, SD_MAX_OPEN_FILES)) {
+
+  if (allowFormat) {
+    Serial.println("[SD] Formatting unformatted/exFAT card to FAT32 (please wait)...");
+  }
+
+  // Try 40 MHz High-Speed first (2x faster), fall back to 20 MHz if card prefers default speed
+  bool mounted = SD_MMC.begin("/sdcard", true, allowFormat, SDMMC_FREQ_HIGHSPEED, SD_MAX_OPEN_FILES);
+  if (!mounted) {
+    Serial.println("[SD] 40 MHz mount failed - retrying at 20 MHz...");
+    SD_MMC.end();
+    delay(30);
+    SD_MMC.setPins(SD_MMC_CLK_PIN, SD_MMC_CMD_PIN, SD_MMC_D0_PIN);
+    mounted = SD_MMC.begin("/sdcard", true, allowFormat, SDMMC_FREQ_DEFAULT, SD_MAX_OPEN_FILES);
+  }
+  if (!mounted) {
     Serial.println("[SD] SD_MMC mount failed! Check card seating or pins (CLK=39, CMD=38, D0=40).");
     sdReady = false;
     xSemaphoreGive(sdMutex);
@@ -1653,8 +1801,7 @@ bool initSdCard() {
   else sdCardTypeStr = "UNKNOWN";
 
   sdReady = true;
-  sdTotalBytesCached = SD_MMC.totalBytes();
-  sdUsedBytesCached = SD_MMC.usedBytes();
+  readSdSpaceLocked(sdTotalBytesCached, sdUsedBytesCached);
   lastSdStatsRefreshMs = millis();
 
   // Auto-create mandatory root directories: /db, /db/songs, /db/playlists, /songs
@@ -1703,26 +1850,33 @@ bool initSdCard() {
   return true;
 }
 
-// Custom Zero-RAM-Copy SD Card Streaming Response:
-// - Own independent File handle per playback/download client
-// - Full HTTP 206 Partial Content (Range) support for ID3v2 headers & MP3 seeking
-// - Protected by FreeRTOS sdMutex with non-blocking RESPONSE_TRY_AGAIN backoff
-// - Automatically locks/unlocks path in activeStreams[] to prevent overwrite while playing
 class SdStreamResponse : public AsyncAbstractResponse {
 private:
-  File _file;
+  int _fd = -1;
+  uint8_t *_buf = nullptr;
+  size_t _bufCap = 0;
+  size_t _bufPos = 0;
+  size_t _bufLen = 0;
   size_t _remaining = 0;
   int8_t _slotIdx = -1;
   bool _valid = false;
 
   void closeHandleAndUnlock() {
-    if (_file) {
+    if (_fd >= 0) {
       if (sdMutex && xSemaphoreTake(sdMutex, pdMS_TO_TICKS(500)) == pdTRUE) {
-        _file.close();
+        ::close(_fd);
         xSemaphoreGive(sdMutex);
       } else {
-        _file.close();
+        ::close(_fd);
       }
+      _fd = -1;
+    }
+    if (_buf) {
+      heap_caps_free(_buf);
+      _buf = nullptr;
+      _bufCap = 0;
+      _bufPos = 0;
+      _bufLen = 0;
     }
     if (_slotIdx >= 0) {
       releasePlaybackSlot(_slotIdx);
@@ -1756,18 +1910,30 @@ public:
       _slotIdx = acquirePlaybackSlot(sdPath.c_str());
     }
 
+    char vfsPath[216];
+    snprintf(vfsPath, sizeof(vfsPath), "/sdcard%s", sdPath.c_str());
+
     if (sdReady && sdMutex && xSemaphoreTake(sdMutex, pdMS_TO_TICKS(500)) == pdTRUE) {
-      _file = SD_MMC.open(sdPath.c_str(), FILE_READ);
-      if (_file && !_file.isDirectory()) {
-        if (startOffset == 0 || _file.seek(startOffset)) {
+      _fd = ::open(vfsPath, O_RDONLY);
+      if (_fd >= 0) {
+        if (startOffset == 0 || ::lseek(_fd, (off_t)startOffset, SEEK_SET) == (off_t)startOffset) {
           _valid = true;
         } else {
-          _file.close();
+          ::close(_fd);
+          _fd = -1;
         }
-      } else if (_file) {
-        _file.close();
       }
       xSemaphoreGive(sdMutex);
+    }
+
+    // 16 KB 32-byte-aligned internal DMA buffer (direct SDMMC DMA, zero PSRAM bounce)
+    if (_valid && length > 0) {
+      size_t wantCap = (ESP.getFreeHeap() > 90000) ? 16384 : 8192;
+      if (length < wantCap) wantCap = (length + 511) & ~(size_t)511;
+      if (wantCap < 512) wantCap = 512;
+      _buf = static_cast<uint8_t *>(
+        heap_caps_aligned_alloc(32, wantCap, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
+      if (_buf) _bufCap = wantCap;
     }
 
     if (!_valid && _slotIdx >= 0) {
@@ -1785,40 +1951,65 @@ public:
   }
 
   size_t _fillBuffer(uint8_t *buf, size_t maxLen) override {
-    if (!_valid || !_file || _remaining == 0) {
+    if (!_valid || _remaining == 0) {
       closeHandleAndUnlock();
       return 0;
     }
 
-    size_t toRead = _remaining;
-    if (toRead > maxLen) toRead = maxLen;
-    if (toRead > SD_STREAM_CHUNK_BYTES) toRead = SD_STREAM_CHUNK_BYTES;
+    // Fast path: serve from internal DMA read-ahead buffer without touching SD
+    if (_buf && _bufPos < _bufLen) {
+      size_t avail = _bufLen - _bufPos;
+      size_t toCopy = (avail < maxLen) ? avail : maxLen;
+      if (toCopy > _remaining) toCopy = _remaining;
+      memcpy(buf, _buf + _bufPos, toCopy);
+      _bufPos += toCopy;
+      _remaining -= toCopy;
+      recordDownloadBytes(toCopy);
+      if (_remaining == 0) closeHandleAndUnlock();
+      return toCopy;
+    }
 
-    // Short mutex wait: yield cleanly via RESPONSE_TRY_AGAIN if SD is momentarily busy
+    if (_fd < 0) {
+      closeHandleAndUnlock();
+      return 0;
+    }
+
     if (!sdMutex || xSemaphoreTake(sdMutex, pdMS_TO_TICKS(25)) != pdTRUE) {
       return RESPONSE_TRY_AGAIN;
     }
 
-    size_t bytesRead = _file.read(buf, toRead);
+    size_t want = (_remaining < _bufCap) ? _remaining : _bufCap;
+    ssize_t bytesRead = _buf ? ::read(_fd, _buf, want)
+                             : ::read(_fd, buf, (_remaining < maxLen) ? _remaining : maxLen);
     xSemaphoreGive(sdMutex);
 
-    if (bytesRead == 0) {
+    if (bytesRead <= 0) {
       closeHandleAndUnlock();
       return 0;
     }
-
-    _remaining -= bytesRead;
-    recordDownloadBytes(bytesRead);
 
     if (_slotIdx >= 0 && streamSlotMutex && xSemaphoreTake(streamSlotMutex, 0) == pdTRUE) {
       activeStreams[_slotIdx].lastReadMs = millis();
       xSemaphoreGive(streamSlotMutex);
     }
 
-    if (_remaining == 0) {
-      closeHandleAndUnlock();
+    if (_buf) {
+      _bufLen = (size_t)bytesRead;
+      _bufPos = 0;
+      size_t toCopy = (_bufLen < maxLen) ? _bufLen : maxLen;
+      if (toCopy > _remaining) toCopy = _remaining;
+      memcpy(buf, _buf, toCopy);
+      _bufPos = toCopy;
+      _remaining -= toCopy;
+      recordDownloadBytes(toCopy);
+      if (_remaining == 0) closeHandleAndUnlock();
+      return toCopy;
     }
-    return bytesRead;
+
+    _remaining -= (size_t)bytesRead;
+    recordDownloadBytes((size_t)bytesRead);
+    if (_remaining == 0) closeHandleAndUnlock();
+    return (size_t)bytesRead;
   }
 };
 
@@ -1864,7 +2055,7 @@ bool parseHttpRangeHeader(const String &rangeHdr, size_t totalSize,
 }
 
 void serveSdFile(AsyncWebServerRequest *req, const String &sdPath) {
-  if (!sdReady) {
+  if (!sdReady || sdFormatInProgress) {
     req->send(503, "application/json", "{\"ok\":false,\"error\":\"SD card not mounted\"}");
     return;
   }
@@ -1934,6 +2125,7 @@ void serveSdFile(AsyncWebServerRequest *req, const String &sdPath) {
   }
 
   res->addHeader("Cache-Control", isSongFile ? "public, max-age=3600" : "no-store");
+  if (req->client()) req->client()->setNoDelay(true);
   req->send(res);
 }
 
@@ -1950,14 +2142,14 @@ void loadNetworkAndTimeFromNvs() {
   netCfg.gateway = p.getString("gw", "192.168.0.1");
   netCfg.dns = p.getString("dns", "8.8.8.8");
   netCfg.dns2 = p.getString("dns2", "1.1.1.1");
-  netCfg.apName = p.getString("apName", "MPlayer-Setup");
+  netCfg.apName = p.getString("apName", "MPlayer");
   netCfg.apPass = p.getString("apPass", "");
   netCfg.apTimeout = p.getInt("apTo", 180);
   netCfg.mdnsEnabled = p.getBool("mdnsEn", true);
   netCfg.mdnsHost = sanitizeMdnsHost(p.getString("mdns", "mplayer"));
   p.end();
 
-  if (netCfg.apName.isEmpty()) netCfg.apName = "MPlayer-Setup";
+  if (netCfg.apName.isEmpty()) netCfg.apName = "MPlayer";
   if (netCfg.apTimeout < 30 || netCfg.apTimeout > 600) netCfg.apTimeout = 180;
 
   p.begin("hubtime", true);
@@ -2113,7 +2305,7 @@ bool syncRuntimeFromConfigFile(const char *path) {
     String newGw = String(net["gateway"] | "192.168.0.1");
     String newDns1 = String(net["dns1"] | "8.8.8.8");
     String newDns2 = String(net["dns2"] | "1.1.1.1");
-    String newApName = String(net["apSsid"] | "MPlayer-Setup");
+    String newApName = String(net["apSsid"] | "MPlayer");
     String newApPass = String(net["apPassword"] | "");
     int newApTo = net["apTimeout"] | netCfg.apTimeout;
     bool newMdnsEn = net["mdnsEnabled"].is<bool>() ? net["mdnsEnabled"].as<bool>() : true;
@@ -2125,7 +2317,7 @@ bool syncRuntimeFromConfigFile(const char *path) {
     newDns1.trim();
     newDns2.trim();
     newApName.trim();
-    if (newApName.isEmpty()) newApName = "MPlayer-Setup";
+    if (newApName.isEmpty()) newApName = "MPlayer";
     if (newApTo < 30 || newApTo > 600) newApTo = 180;
 
     if (newDhcp != netCfg.dhcp || (!newDhcp && (newSip != netCfg.staticIp || newMask != netCfg.subnet || newGw != netCfg.gateway || newDns1 != netCfg.dns || newDns2 != netCfg.dns2))) {
@@ -2186,6 +2378,7 @@ bool syncRuntimeFromConfigFile(const char *path) {
 // ============================================================================
 bool applyStationIpConfig() {
   WiFi.mode(WIFI_STA);
+  esp_wifi_set_bandwidth(WIFI_IF_STA, WIFI_BW_HT40);
   WiFi.setHostname(netCfg.mdnsHost.c_str());
 
   if (!netCfg.dhcp) {
@@ -2229,6 +2422,7 @@ bool runWifiConfigPortal(bool forgetBeforeStart = false, bool restartOnSuccess =
   if (webServerRunning) {
     ws.closeAll();
     server.end();
+    stopTurboServer();
     webServerRunning = false;
   }
   if (mdnsMutex && xSemaphoreTake(mdnsMutex, pdMS_TO_TICKS(1000)) == pdTRUE) {
@@ -2318,6 +2512,8 @@ bool connectToSavedWiFi() {
 
   for (int i = 0; i < WIFI_BOOT_MAX_ATTEMPTS; i++) {
     if (WiFi.status() == WL_CONNECTED) {
+      esp_wifi_set_ps(WIFI_PS_NONE);
+      WiFi.setTxPower(WIFI_POWER_19_5dBm);
       Serial.printf("[WIFI] Connected! IP: %s  GW: %s\n",
                     WiFi.localIP().toString().c_str(),
                     WiFi.gatewayIP().toString().c_str());
@@ -2629,145 +2825,303 @@ void serviceUploadForgetButton() {
 // ============================================================================
 
 // --- SD Card Raw Streaming Upload: POST /api/upload?path=... ---
-void abortSdUploadIfOwner(AsyncWebServerRequest *req) {
-  if (!sdMutex) return;
-  if (xSemaphoreTake(sdMutex, pdMS_TO_TICKS(1000)) == pdTRUE) {
-    if (sdUploadSession.active && sdUploadSession.owner == req) {
-      if (sdUploadSession.file) sdUploadSession.file.close();
-      if (sdReady && sdUploadSession.tmpPath[0] != '\0' && SD_MMC.exists(sdUploadSession.tmpPath)) {
-        SD_MMC.remove(sdUploadSession.tmpPath);
-      }
-      sdUploadSession.active = false;
-      sdUploadSession.owner = nullptr;
-      Serial.printf("[SD-UP] Aborted & cleaned temp file: %s\n", sdUploadSession.tmpPath);
-    }
+static bool writeAllPosix(int fd, const uint8_t *buf, size_t len) {
+  size_t off = 0;
+  while (off < len) {
+    ssize_t w = ::write(fd, buf + off, len - off);
+    if (w <= 0) return false;
+    off += (size_t)w;
+  }
+  return true;
+}
+
+void initFastSdUploadBuffers() {
+  if (!sdUploadSession.wakeSem) sdUploadSession.wakeSem = xSemaphoreCreateBinary();
+  if (!sdUploadSession.doneSem) sdUploadSession.doneSem = xSemaphoreCreateBinary();
+
+  if (!sdUploadSession.ringBuf && hasPsram) {
+    sdUploadSession.ringBuf = static_cast<uint8_t *>(
+      heap_caps_malloc(SD_UP_RING_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  }
+  if (!sdUploadSession.dmaBuf) {
+    sdUploadSession.dmaBuf = static_cast<uint8_t *>(
+      heap_caps_aligned_alloc(32, SD_UP_DMA_CHUNK, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
+  }
+}
+
+void sdUploadWriterTask(void *param) {
+  (void)param;
+  int fd = -1;
+
+  if (xSemaphoreTake(sdMutex, pdMS_TO_TICKS(2000)) == pdTRUE) {
+    ::unlink(sdUploadSession.vfsTmpPath);
+    fd = ::open(sdUploadSession.vfsTmpPath, O_WRONLY | O_CREAT | O_TRUNC, 0666);
     xSemaphoreGive(sdMutex);
   }
+
+  if (fd < 0) {
+    sdUploadSession.failed = true;
+    sdUploadSession.errorCode = 500;
+    strncpy(sdUploadSession.errorMsg, "Failed to open .part file (POSIX)", sizeof(sdUploadSession.errorMsg) - 1);
+  }
+
+  while (fd >= 0 && !sdUploadSession.failed && !sdUploadSession.aborted) {
+    size_t avail = 0;
+    portENTER_CRITICAL(&sdUploadSession.ringMux);
+    avail = sdUploadSession.used;
+    portEXIT_CRITICAL(&sdUploadSession.ringMux);
+
+    bool isFinishing = sdUploadSession.finished;
+
+    // Wait for a full 32 KB block unless upload has finished
+    if (avail < SD_UP_DMA_CHUNK && !(isFinishing && avail > 0)) {
+      if (isFinishing) break;
+      xSemaphoreTake(sdUploadSession.wakeSem, pdMS_TO_TICKS(10));
+      continue;
+    }
+
+    size_t toPull = (avail > SD_UP_DMA_CHUNK) ? SD_UP_DMA_CHUNK : avail;
+    // Keep SD writes 512-byte sector-aligned until the final tail bytes
+    if (!isFinishing && toPull >= 512) {
+      toPull &= ~(size_t)511;
+    }
+
+    size_t t = 0;
+    portENTER_CRITICAL(&sdUploadSession.ringMux);
+    t = sdUploadSession.tail;
+    portEXIT_CRITICAL(&sdUploadSession.ringMux);
+
+    size_t firstPart = SD_UP_RING_SIZE - t;
+    if (firstPart >= toPull) {
+      memcpy(sdUploadSession.dmaBuf, sdUploadSession.ringBuf + t, toPull);
+    } else {
+      memcpy(sdUploadSession.dmaBuf, sdUploadSession.ringBuf + t, firstPart);
+      memcpy(sdUploadSession.dmaBuf + firstPart, sdUploadSession.ringBuf, toPull - firstPart);
+    }
+
+    portENTER_CRITICAL(&sdUploadSession.ringMux);
+    sdUploadSession.tail = (t + toPull) & (SD_UP_RING_SIZE - 1);
+    sdUploadSession.used -= toPull;
+    portEXIT_CRITICAL(&sdUploadSession.ringMux);
+
+    if (xSemaphoreTake(sdMutex, pdMS_TO_TICKS(3000)) == pdTRUE) {
+      bool ok = writeAllPosix(fd, sdUploadSession.dmaBuf, toPull);
+      xSemaphoreGive(sdMutex);
+      if (!ok) {
+        sdUploadSession.failed = true;
+        sdUploadSession.errorCode = 507;
+        strncpy(sdUploadSession.errorMsg, "SD write failed (full or removed)", sizeof(sdUploadSession.errorMsg) - 1);
+        break;
+      }
+      sdUploadSession.bytesWritten += toPull;
+      recordUploadBytes(toPull);
+    } else {
+      sdUploadSession.failed = true;
+      sdUploadSession.errorCode = 503;
+      strncpy(sdUploadSession.errorMsg, "SD mutex timeout during write", sizeof(sdUploadSession.errorMsg) - 1);
+      break;
+    }
+  }
+
+  if (fd >= 0) {
+    if (xSemaphoreTake(sdMutex, pdMS_TO_TICKS(2000)) == pdTRUE) {
+      ::close(fd);
+      if (sdUploadSession.aborted || sdUploadSession.failed) {
+        ::unlink(sdUploadSession.vfsTmpPath);
+      }
+      xSemaphoreGive(sdMutex);
+    } else {
+      ::close(fd);
+    }
+  }
+
+  if (sdUploadSession.doneSem) xSemaphoreGive(sdUploadSession.doneSem);
+  vTaskDelete(nullptr);
+}
+
+void abortSdUploadIfOwner(AsyncWebServerRequest *req) {
+  if (!sdUploadSession.active || sdUploadSession.owner != req) return;
+  sdUploadSession.aborted = true;
+  if (sdUploadSession.taskStarted) {
+    if (sdUploadSession.wakeSem) xSemaphoreGive(sdUploadSession.wakeSem);
+    if (sdUploadSession.doneSem) xSemaphoreTake(sdUploadSession.doneSem, pdMS_TO_TICKS(5000));
+    sdUploadSession.taskStarted = false;
+  }
+  sdUploadSession.active = false;
+  sdUploadSession.owner = nullptr;
+  Serial.printf("[SD-UP] Aborted & cleaned: %s\n", sdUploadSession.tmpPath);
 }
 
 void handleSdRawUploadBody(AsyncWebServerRequest *req, uint8_t *data, size_t len,
                            size_t index, size_t total) {
-  if (!sdMutex) return;
-
   if (index == 0) {
-    if (xSemaphoreTake(sdMutex, pdMS_TO_TICKS(1500)) != pdTRUE) return;
-
-    if (sdUploadSession.active) {
-      xSemaphoreGive(sdMutex);
-      return;  // finalizeSdRawUpload will reply 503 Busy
-    }
+    if (sdUploadSession.active) return;
+    initFastSdUploadBuffers();
 
     sdUploadSession.active = true;
     sdUploadSession.owner = req;
-    sdUploadSession.expectedTotal = total;
-    sdUploadSession.bytesWritten = 0;
+    sdUploadSession.head = 0;
+    sdUploadSession.tail = 0;
+    sdUploadSession.used = 0;
+    sdUploadSession.finished = false;
+    sdUploadSession.aborted = false;
     sdUploadSession.failed = false;
+    sdUploadSession.taskStarted = false;
     sdUploadSession.errorCode = 200;
+    sdUploadSession.errorMsg[0] = '\0';
     sdUploadSession.finalPath[0] = '\0';
     sdUploadSession.tmpPath[0] = '\0';
-    sdUploadSession.errorMsg[0] = '\0';
+    sdUploadSession.vfsTmpPath[0] = '\0';
+    sdUploadSession.expectedTotal = total;
+    sdUploadSession.bytesReceived = 0;
+    sdUploadSession.bytesWritten = 0;
 
+    if (sdUploadSession.wakeSem) xSemaphoreTake(sdUploadSession.wakeSem, 0);
+    if (sdUploadSession.doneSem) xSemaphoreTake(sdUploadSession.doneSem, 0);
+
+    if (req->client()) req->client()->setNoDelay(true);
     req->onDisconnect([req]() {
       abortSdUploadIfOwner(req);
     });
 
+    if (!sdUploadSession.ringBuf || !sdUploadSession.dmaBuf) {
+      sdUploadSession.failed = true;
+      sdUploadSession.errorCode = 503;
+      strncpy(sdUploadSession.errorMsg, "Upload buffers unavailable (enable OPI PSRAM)", sizeof(sdUploadSession.errorMsg) - 1);
+      return;
+    }
     if (!isSdApiPinAuthorized(req)) {
       sdUploadSession.failed = true;
       sdUploadSession.errorCode = 401;
       strncpy(sdUploadSession.errorMsg, "Invalid or missing PIN", sizeof(sdUploadSession.errorMsg) - 1);
-    } else if (!sdReady) {
+      return;
+    }
+    if (!sdReady || sdFormatInProgress) {
       sdUploadSession.failed = true;
       sdUploadSession.errorCode = 503;
       strncpy(sdUploadSession.errorMsg, "SD card not mounted", sizeof(sdUploadSession.errorMsg) - 1);
-    } else if (ESP.getFreeHeap() < MIN_FREE_HEAP_FOR_UPLOAD) {
-      sdUploadSession.failed = true;
-      sdUploadSession.errorCode = 503;
-      strncpy(sdUploadSession.errorMsg, "Low internal memory", sizeof(sdUploadSession.errorMsg) - 1);
-    } else if (!req->hasParam("path")) {
+      return;
+    }
+    if (!req->hasParam("path")) {
       sdUploadSession.failed = true;
       sdUploadSession.errorCode = 400;
       strncpy(sdUploadSession.errorMsg, "Missing ?path= parameter", sizeof(sdUploadSession.errorMsg) - 1);
-    } else {
-      String cleanPath = sanitizeSdPath(req->getParam("path")->value(), false);
-      if (cleanPath.isEmpty()) {
-        sdUploadSession.failed = true;
-        sdUploadSession.errorCode = 400;
-        strncpy(sdUploadSession.errorMsg, "Invalid SD path (must be inside songs/ or db/)", sizeof(sdUploadSession.errorMsg) - 1);
-      } else if (isPathOrPrefixStreaming(cleanPath.c_str(), false)) {
-        // Protect active playback file from being overwritten
-        sdUploadSession.failed = true;
-        sdUploadSession.errorCode = 409;
-        strncpy(sdUploadSession.errorMsg, "File is currently being played", sizeof(sdUploadSession.errorMsg) - 1);
-      } else {
-        uint64_t totalB = SD_MMC.totalBytes();
-        uint64_t usedB = SD_MMC.usedBytes();
-        uint64_t freeB = (totalB > usedB) ? (totalB - usedB) : 0;
-        if (total > 0 && freeB < ((uint64_t)total + 65536ULL)) {
-          sdUploadSession.failed = true;
-          sdUploadSession.errorCode = 507;
-          strncpy(sdUploadSession.errorMsg, "Insufficient SD card space", sizeof(sdUploadSession.errorMsg) - 1);
-        } else if (!ensureSdParentDirsLocked(cleanPath)) {
-          sdUploadSession.failed = true;
-          sdUploadSession.errorCode = 500;
-          strncpy(sdUploadSession.errorMsg, "Failed to create parent folder on SD", sizeof(sdUploadSession.errorMsg) - 1);
-        } else {
-          strncpy(sdUploadSession.finalPath, cleanPath.c_str(), sizeof(sdUploadSession.finalPath) - 1);
-          snprintf(sdUploadSession.tmpPath, sizeof(sdUploadSession.tmpPath), "%s.part", sdUploadSession.finalPath);
-
-          if (SD_MMC.exists(sdUploadSession.tmpPath)) {
-            SD_MMC.remove(sdUploadSession.tmpPath);
-          }
-          sdUploadSession.file = SD_MMC.open(sdUploadSession.tmpPath, FILE_WRITE);
-          if (!sdUploadSession.file) {
-            sdUploadSession.failed = true;
-            sdUploadSession.errorCode = 500;
-            strncpy(sdUploadSession.errorMsg, "Failed to create temporary .part file on SD", sizeof(sdUploadSession.errorMsg) - 1);
-          }
-        }
-      }
+      return;
     }
-    xSemaphoreGive(sdMutex);
-  }
 
-  if (len == 0) return;
+    String cleanPath = sanitizeSdPath(req->getParam("path")->value(), false);
+    if (cleanPath.isEmpty()) {
+      sdUploadSession.failed = true;
+      sdUploadSession.errorCode = 400;
+      strncpy(sdUploadSession.errorMsg, "Invalid SD path (must be inside songs/ or db/)", sizeof(sdUploadSession.errorMsg) - 1);
+      return;
+    }
+    if (isPathOrPrefixStreaming(cleanPath.c_str(), false)) {
+      sdUploadSession.failed = true;
+      sdUploadSession.errorCode = 409;
+      strncpy(sdUploadSession.errorMsg, "File is currently being played", sizeof(sdUploadSession.errorMsg) - 1);
+      return;
+    }
 
-  if (xSemaphoreTake(sdMutex, pdMS_TO_TICKS(2000)) != pdTRUE) return;
-  if (sdUploadSession.active && sdUploadSession.owner == req && !sdUploadSession.failed && sdUploadSession.file) {
-    size_t written = sdUploadSession.file.write(data, len);
-    sdUploadSession.bytesWritten += written;
-    if (written > 0) recordUploadBytes(written);
-    if (written != len) {
+    uint64_t freeB = (sdTotalBytesCached > sdUsedBytesCached) ? (sdTotalBytesCached - sdUsedBytesCached) : 0;
+    if (sdTotalBytesCached > 0 && total > 0 && freeB < ((uint64_t)total + 65536ULL)) {
       sdUploadSession.failed = true;
       sdUploadSession.errorCode = 507;
-      strncpy(sdUploadSession.errorMsg, "SD write failed (card full or removed)", sizeof(sdUploadSession.errorMsg) - 1);
+      strncpy(sdUploadSession.errorMsg, "Insufficient SD card space", sizeof(sdUploadSession.errorMsg) - 1);
+      return;
     }
+
+    bool parentOk = false;
+    if (xSemaphoreTake(sdMutex, pdMS_TO_TICKS(1500)) == pdTRUE) {
+      parentOk = ensureSdParentDirsLocked(cleanPath);
+      xSemaphoreGive(sdMutex);
+    }
+    if (!parentOk) {
+      sdUploadSession.failed = true;
+      sdUploadSession.errorCode = 500;
+      strncpy(sdUploadSession.errorMsg, "Failed to create parent folder on SD", sizeof(sdUploadSession.errorMsg) - 1);
+      return;
+    }
+
+    strncpy(sdUploadSession.finalPath, cleanPath.c_str(), sizeof(sdUploadSession.finalPath) - 1);
+    snprintf(sdUploadSession.tmpPath, sizeof(sdUploadSession.tmpPath), "%s.part", sdUploadSession.finalPath);
+    snprintf(sdUploadSession.vfsTmpPath, sizeof(sdUploadSession.vfsTmpPath), "/sdcard%s", sdUploadSession.tmpPath);
+
+    // Run SD writer on Core 1 so Wi-Fi/LwIP on Core 0 runs at full speed
+    BaseType_t ok = xTaskCreatePinnedToCore(
+      sdUploadWriterTask, "sdWriter", 6144, nullptr, 2, nullptr, 1);
+    if (ok != pdPASS) {
+      sdUploadSession.failed = true;
+      sdUploadSession.errorCode = 500;
+      strncpy(sdUploadSession.errorMsg, "Failed to start SD writer task", sizeof(sdUploadSession.errorMsg) - 1);
+      return;
+    }
+    sdUploadSession.taskStarted = true;
   }
-  xSemaphoreGive(sdMutex);
+
+  if (len == 0 || !sdUploadSession.active || sdUploadSession.owner != req || sdUploadSession.failed || sdUploadSession.aborted) {
+    return;
+  }
+
+  // Copy incoming TCP chunk into 512 KB PSRAM ring buffer (returns immediately)
+  size_t off = 0;
+  unsigned long stallStart = millis();
+  while (off < len && !sdUploadSession.failed && !sdUploadSession.aborted) {
+    size_t freeSpace = 0;
+    size_t h = 0;
+    portENTER_CRITICAL(&sdUploadSession.ringMux);
+    freeSpace = SD_UP_RING_SIZE - sdUploadSession.used;
+    h = sdUploadSession.head;
+    portEXIT_CRITICAL(&sdUploadSession.ringMux);
+
+    if (freeSpace == 0) {
+      if (millis() - stallStart > 8000UL) {
+        sdUploadSession.failed = true;
+        sdUploadSession.errorCode = 504;
+        strncpy(sdUploadSession.errorMsg, "SD write stalled", sizeof(sdUploadSession.errorMsg) - 1);
+        break;
+      }
+      vTaskDelay(1);
+      continue;
+    }
+
+    size_t chunk = (len - off < freeSpace) ? (len - off) : freeSpace;
+    size_t firstPart = SD_UP_RING_SIZE - h;
+    if (firstPart >= chunk) {
+      memcpy(sdUploadSession.ringBuf + h, data + off, chunk);
+    } else {
+      memcpy(sdUploadSession.ringBuf + h, data + off, firstPart);
+      memcpy(sdUploadSession.ringBuf, data + off + firstPart, chunk - firstPart);
+    }
+
+    portENTER_CRITICAL(&sdUploadSession.ringMux);
+    sdUploadSession.head = (h + chunk) & (SD_UP_RING_SIZE - 1);
+    sdUploadSession.used += chunk;
+    bool shouldWake = (sdUploadSession.used >= SD_UP_DMA_CHUNK);
+    portEXIT_CRITICAL(&sdUploadSession.ringMux);
+
+    if (shouldWake && sdUploadSession.wakeSem) {
+      xSemaphoreGive(sdUploadSession.wakeSem);
+    }
+    off += chunk;
+    sdUploadSession.bytesReceived += chunk;
+  }
 }
 
 void finalizeSdRawUpload(AsyncWebServerRequest *req) {
-  if (!sdMutex || !sdReady) {
-    req->send(503, "application/json", "{\"ok\":false,\"error\":\"SD card unavailable\"}");
-    return;
-  }
-
-  if (xSemaphoreTake(sdMutex, pdMS_TO_TICKS(2000)) != pdTRUE) {
-    req->send(503, "application/json", "{\"ok\":false,\"error\":\"SD card busy\"}");
-    return;
-  }
-
   if (!sdUploadSession.active || sdUploadSession.owner != req) {
-    xSemaphoreGive(sdMutex);
     req->send(503, "application/json", "{\"ok\":false,\"error\":\"Another SD upload in progress\"}");
     return;
   }
 
-  if (sdUploadSession.file) {
-    sdUploadSession.file.flush();
-    sdUploadSession.file.close();
+  sdUploadSession.finished = true;
+  if (sdUploadSession.taskStarted) {
+    if (sdUploadSession.wakeSem) xSemaphoreGive(sdUploadSession.wakeSem);
+    if (sdUploadSession.doneSem) xSemaphoreTake(sdUploadSession.doneSem, pdMS_TO_TICKS(10000));
+    sdUploadSession.taskStarted = false;
   }
 
-  bool ok = !sdUploadSession.failed;
+  bool ok = !sdUploadSession.failed && !sdUploadSession.aborted;
   int errCode = sdUploadSession.errorCode;
   String errMsg = sdUploadSession.errorMsg;
   String finalPath = sdUploadSession.finalPath;
@@ -2780,16 +3134,20 @@ void finalizeSdRawUpload(AsyncWebServerRequest *req) {
     errMsg = "Incomplete upload received";
   }
 
-  // Re-verify target file wasn't opened for playback while .part was transferring
   if (ok && isPathOrPrefixStreaming(finalPath.c_str(), false)) {
     ok = false;
     errCode = 409;
     errMsg = "File is currently being played";
   }
 
-  // Atomic commit: remove old target -> rename .part -> finalPath
-  if (ok) {
+  if (ok && xSemaphoreTake(sdMutex, pdMS_TO_TICKS(2000)) == pdTRUE) {
+    size_t oldSz = 0;
     if (SD_MMC.exists(finalPath.c_str())) {
+      File oldF = SD_MMC.open(finalPath.c_str(), FILE_READ);
+      if (oldF) {
+        oldSz = oldF.size();
+        oldF.close();
+      }
       if (!SD_MMC.remove(finalPath.c_str())) {
         ok = false;
         errCode = 500;
@@ -2801,48 +3159,44 @@ void finalizeSdRawUpload(AsyncWebServerRequest *req) {
       errCode = 500;
       errMsg = "Failed to finalize .part file rename";
     }
+    if (ok) {
+      if (sdUsedBytesCached >= oldSz) sdUsedBytesCached -= oldSz;
+      sdUsedBytesCached += bytes;
+      if (sdTotalBytesCached > 0 && sdUsedBytesCached > sdTotalBytesCached) {
+        sdUsedBytesCached = sdTotalBytesCached;
+      }
+    }
+    xSemaphoreGive(sdMutex);
   }
 
-  if (!ok && !tmpPath.isEmpty() && SD_MMC.exists(tmpPath.c_str())) {
-    SD_MMC.remove(tmpPath.c_str());
-  }
-
-  if (ok) {
-    sdTotalBytesCached = SD_MMC.totalBytes();
-    sdUsedBytesCached = SD_MMC.usedBytes();
-    lastSdStatsRefreshMs = millis();
+  if (!ok && !tmpPath.isEmpty() && xSemaphoreTake(sdMutex, pdMS_TO_TICKS(1000)) == pdTRUE) {
+    if (SD_MMC.exists(tmpPath.c_str())) SD_MMC.remove(tmpPath.c_str());
+    xSemaphoreGive(sdMutex);
   }
 
   sdUploadSession.active = false;
   sdUploadSession.owner = nullptr;
-  xSemaphoreGive(sdMutex);
 
+  JsonDocument out(&psramAllocator);
+  out["ok"] = ok;
   if (ok) {
     Serial.printf("[SD-UP] OK -> %s (%u B)\n", finalPath.c_str(), (unsigned)bytes);
     if (finalPath == SD_SETTINGS_PATH) {
       loadPlayerSettingsFromSd();
     }
     notifyStorage();
-
-    JsonDocument out(&psramAllocator);
-    out["ok"] = true;
     out["path"] = finalPath;
     out["bytes"] = (uint32_t)bytes;
-    AsyncResponseStream *res = req->beginResponseStream("application/json");
-    res->addHeader("Cache-Control", "no-store");
-    serializeJson(out, *res);
-    req->send(res);
   } else {
     Serial.printf("[SD-UP] FAIL (%d) %s -> %s\n", errCode, finalPath.c_str(), errMsg.c_str());
-    JsonDocument out(&psramAllocator);
-    out["ok"] = false;
     out["error"] = errMsg.isEmpty() ? "SD upload failed" : errMsg;
-    AsyncResponseStream *res = req->beginResponseStream("application/json");
-    res->setCode(errCode >= 400 ? errCode : 500);
-    res->addHeader("Cache-Control", "no-store");
-    serializeJson(out, *res);
-    req->send(res);
   }
+
+  AsyncResponseStream *res = req->beginResponseStream("application/json");
+  res->setCode(ok ? 200 : (errCode >= 400 ? errCode : 500));
+  res->addHeader("Cache-Control", "no-store");
+  serializeJson(out, *res);
+  req->send(res);
 }
 
 // --- Flash Multipart Upload (/api/fs/upload) ---
@@ -3391,6 +3745,7 @@ void buildTelemetryJson(JsonDocument &d) {
 }
 
 void serviceWebSocketTelemetry() {
+  if (sdUploadSession.active || turboUploadActive) return;
   unsigned long now = millis();
   if (now - lastWsBroadcastMs < 1000UL) return;
   lastWsBroadcastMs = now;
@@ -3628,6 +3983,52 @@ void setupWebServer() {
     restartPending = true;
     oledPostAlert("REBOOTING", "Restart requested", "Please wait...", "", 0, true);
     restartAt = millis() + 600;
+  });
+
+  server.on("/api/fs/sd-format-new", ASYNC_POST, [](AsyncWebServerRequest *req) {
+    if (!isUploadRequestAuthorized(req)) {
+      req->send(401, "application/json", "{\"ok\":false,\"error\":\"Unauthorized\"}");
+      return;
+    }
+    if (sdFormatInProgress || pendingSdFormat || pendingSdRawFormat) {
+      req->send(409, "application/json", "{\"ok\":false,\"error\":\"SD format already in progress\"}");
+      return;
+    }
+    if (sdReady) {
+      req->send(409, "application/json", "{\"ok\":false,\"error\":\"SD card is already mounted and healthy. Format blocked for safety.\"}");
+      return;
+    }
+    if (activeStreamCount > 0 || sdUploadSession.active) {
+      req->send(409, "application/json", "{\"ok\":false,\"error\":\"SD card busy\"}");
+      return;
+    }
+    sdFormatInProgress = true;
+    sdFormatResult = SDFMT_RUNNING;
+    pendingSdRawFormat = true;
+    req->send(200, "application/json", "{\"ok\":true}");
+  });
+
+  server.on("/api/fs/sd-format-status", ASYNC_GET, [](AsyncWebServerRequest *req) {
+    if (!isUploadRequestAuthorized(req)) {
+      req->send(401, "application/json", "{\"ok\":false,\"error\":\"Unauthorized\"}");
+      return;
+    }
+    const char *st = "idle";
+    switch (sdFormatResult) {
+      case SDFMT_RUNNING: st = "running"; break;
+      case SDFMT_DONE: st = "done"; break;
+      case SDFMT_ALREADY_FAT32: st = "already_fat32"; break;
+      case SDFMT_FAILED: st = "failed"; break;
+      default: st = "idle"; break;
+    }
+    JsonDocument d(&psramAllocator);
+    d["inProgress"] = (bool)sdFormatInProgress;
+    d["sdOk"] = sdReady;
+    d["status"] = st;
+    AsyncResponseStream *res = req->beginResponseStream("application/json");
+    res->addHeader("Cache-Control", "no-store");
+    serializeJson(d, *res);
+    req->send(res);
   });
 
   server.on("/api/fs/list", ASYNC_GET, [](AsyncWebServerRequest *req) {
@@ -4013,8 +4414,7 @@ void setupWebServer() {
         ok = SD_MMC.remove(p.c_str());
       }
       if (ok) {
-        sdTotalBytesCached = SD_MMC.totalBytes();
-        sdUsedBytesCached = SD_MMC.usedBytes();
+        readSdSpaceLocked(sdTotalBytesCached, sdUsedBytesCached);
       }
       xSemaphoreGive(sdMutex);
     }
@@ -4050,8 +4450,7 @@ void setupWebServer() {
     if (xSemaphoreTake(sdMutex, pdMS_TO_TICKS(3000)) == pdTRUE) {
       ok = !SD_MMC.exists(p.c_str()) || removeSdDirRecursiveLocked(p);
       if (ok) {
-        sdTotalBytesCached = SD_MMC.totalBytes();
-        sdUsedBytesCached = SD_MMC.usedBytes();
+        readSdSpaceLocked(sdTotalBytesCached, sdUsedBytesCached);
       }
       xSemaphoreGive(sdMutex);
     }
@@ -4388,20 +4787,25 @@ void setupWebServer() {
     req->send(400, "application/json", "{\"ok\":false,\"error\":\"Invalid reset mode\"}");
   });
 
-  // Format SD (deferred to loop() so wiping large song libraries never trips AsyncTCP WDT)
+  // Format SD (safe folder wipe for mounted cards; new/exFAT cards must use Admin /upload)
   server.on("/api/sd/format", ASYNC_POST, [](AsyncWebServerRequest *req) {
     if (!isSdApiPinAuthorized(req)) {
       req->send(401, "application/json", "{\"ok\":false,\"error\":\"Invalid PIN\"}");
       return;
     }
+    if (sdFormatInProgress || pendingSdFormat || pendingSdRawFormat) {
+      req->send(409, "application/json", "{\"ok\":false,\"error\":\"SD format already in progress\"}");
+      return;
+    }
     if (!sdReady) {
-      req->send(503, "application/json", "{\"ok\":false,\"error\":\"SD not mounted\"}");
+      req->send(503, "application/json", "{\"ok\":false,\"error\":\"SD not mounted. Open /upload as Admin to safely format a new card.\"}");
       return;
     }
-    if (activeStreamCount > 0) {
-      req->send(409, "application/json", "{\"ok\":false,\"error\":\"Stop active playback before formatting\"}");
+    if (activeStreamCount > 0 || sdUploadSession.active) {
+      req->send(409, "application/json", "{\"ok\":false,\"error\":\"Stop playback and uploads before formatting\"}");
       return;
     }
+    sdFormatInProgress = true;
     pendingSdFormat = true;
     req->send(200, "application/json", "{\"ok\":true}");
   });
@@ -4461,8 +4865,7 @@ void setupWebServer() {
         inf.close();
         ok = true;
       }
-      sdTotalBytesCached = SD_MMC.totalBytes();
-      sdUsedBytesCached = SD_MMC.usedBytes();
+      readSdSpaceLocked(sdTotalBytesCached, sdUsedBytesCached);
       xSemaphoreGive(sdMutex);
     }
     notifyStorage();
@@ -4521,6 +4924,36 @@ void setupWebServer() {
   });
 
   server.begin();
+  TurboHooks th{};
+  th.sdMutex = &sdMutex;
+  th.sdReady = &sdReady;
+  th.sdFormatInProgress = &sdFormatInProgress;
+  th.hasPsram = &hasPsram;
+  th.sdTotalBytes = &sdTotalBytesCached;
+  th.sdUsedBytes = &sdUsedBytesCached;
+  th.checkPin = [](const char *pin) -> bool {
+    return !playerCfg.requirePin || (pin && secureEquals(pin, playerCfg.pin.c_str()));
+  };
+  th.sanitizeSdPath = [](const char *raw, char *out, size_t outSz) -> bool {
+    String s = sanitizeSdPath(String(raw), false);
+    if (s.isEmpty() || s.length() >= outSz) return false;
+    memcpy(out, s.c_str(), s.length() + 1);
+    return true;
+  };
+  th.isStreaming = isPathOrPrefixStreaming;
+  th.acquireSlot = acquirePlaybackSlot;
+  th.releaseSlot = releasePlaybackSlot;
+  th.ensureParentDirsLocked = [](const char *p) -> bool {
+    return ensureSdParentDirsLocked(String(p));
+  };
+  th.parseRange = [](const char *h, size_t tot, size_t &s, size_t &e) -> bool {
+    return parseHttpRangeHeader(String(h), tot, s, e);
+  };
+  th.onSettingsSaved = loadPlayerSettingsFromSd;
+  th.notifyStorage = notifyStorage;
+  th.recordUpload = recordUploadBytes;
+  th.recordDownload = recordDownloadBytes;
+  startTurboServer(th, 81);
   webServerRunning = true;
   Serial.println("[SERVER] Web server listening on port 80 (WS: /ws | Flash Uploader: /upload)");
 }
@@ -4556,6 +4989,7 @@ void setup() {
 #endif
 
   hasPsram = psramFound() && (ESP.getPsramSize() > 0);
+  initFastSdUploadBuffers();
 
   Serial.println("\n==========================================");
   Serial.printf("  ESP MusicStation Starting (%s)\n", HUB_BOARD_NAME);
@@ -4663,6 +5097,8 @@ void loop() {
   if (wifiGotIpFlag) {
     wifiGotIpFlag = false;
     WiFi.setSleep(false);
+    esp_wifi_set_ps(WIFI_PS_NONE);
+    WiFi.setTxPower(WIFI_POWER_19_5dBm);
     Serial.printf("[WIFI] IP Ready: %s\n", WiFi.localIP().toString().c_str());
     oledPostAlert("WIFI CONNECTED", WiFi.SSID().c_str(), WiFi.localIP().toString().c_str(), "Server & mDNS OK", 3000, false);
     setupWebServer();
@@ -4715,12 +5151,7 @@ void loop() {
     }
   }
 
-  // 5. Periodic SD Stats Refresh (every 30s when idle)
-  if (sdReady && !sdUploadSession.active && (now - lastSdStatsRefreshMs >= 30000UL)) {
-    refreshSdStats();
-  }
-
-  // 6. Hardware Feedback, Dynamic Upload/Download LEDs, BOOT Forget, WS & OLED
+  // 5. Hardware Feedback, Dynamic Upload/Download LEDs, BOOT Forget, WS & OLED
   serviceNotifyStorage();
   serviceTrafficAndLeds();
   serviceUploadForgetButton();
@@ -4744,11 +5175,41 @@ void loop() {
     runWifiConfigPortal(true, true);
   }
 
-  // Deferred SD Wipe/Format (from POST /api/sd/format — safe against WDT)
-  if (pendingSdFormat && sdReady && activeStreamCount == 0) {
+  // A. Safe Brand-New / exFAT -> FAT32 Format (from Admin /upload only)
+  if (pendingSdRawFormat && activeStreamCount == 0 && !sdUploadSession.active) {
+    pendingSdRawFormat = false;
+    oledPostAlert("CHECKING SD", "Safety probe...", "Do not power off", "", 0, true);
+
+    // SAFETY CHECK 1: Try read-safe mount FIRST — never wipe a valid FAT32 card!
+    if (initSdCard(false)) {
+      Serial.println("[SD] SAFETY ABORT: Card is already valid FAT32. Mounted without wiping!");
+      loadPlayerSettingsFromSd();
+      sdFormatResult = SDFMT_ALREADY_FAT32;
+      notifyStorage();
+      oledPostAlert("SD ALREADY OK", "FAT32 card found", "Format skipped!", "", 4000, false);
+    } else {
+      // SAFETY CHECK 2: Confirmed unformatted / exFAT -> format to FAT32 & create folders
+      oledPostAlert("FORMATTING SD", "Creating FAT32...", "Wait 10-30 sec", "Do not power off", 0, true);
+      if (initSdCard(true)) {
+        loadPlayerSettingsFromSd();
+        sdFormatResult = SDFMT_DONE;
+        notifyStorage();
+        oledPostAlert("SD FORMATTED", "FAT32 Ready!", "", "", 3000, false);
+      } else {
+        sdFormatResult = SDFMT_FAILED;
+        oledPostAlert("FORMAT FAILED", "Check SD card", "or format on PC", "", 4000, true);
+      }
+    }
+    sdFormatInProgress = false;
+  }
+
+  // B. Safe Folder Wipe for Already-Mounted Card (from config.html /api/sd/format)
+  if (pendingSdFormat && activeStreamCount == 0 && !sdUploadSession.active) {
     pendingSdFormat = false;
     oledPostAlert("FORMATTING SD", "Wiping songs & DB", "Do not power off", "", 0, true);
+
     if (xSemaphoreTake(sdMutex, pdMS_TO_TICKS(5000)) == pdTRUE) {
+      sdReady = false;  // Temporarily block all other SD routes while wiping
       removeSdDirRecursiveLocked(SD_DIR_SONGS);
       removeSdDirRecursiveLocked(SD_DIR_DB);
       ensureSdDirLocked(SD_DIR_DB);
@@ -4760,22 +5221,23 @@ void loop() {
         inf.print("{\n  \"schema\": 2,\n  \"nextId\": 1,\n  \"updated\": 0,\n  \"folders\": [],\n  \"playlists\": []\n}\n");
         inf.close();
       }
-      sdTotalBytesCached = SD_MMC.totalBytes();
-      sdUsedBytesCached = SD_MMC.usedBytes();
+      readSdSpaceLocked(sdTotalBytesCached, sdUsedBytesCached);
       lastSdStatsRefreshMs = millis();
+      sdReady = true;
       xSemaphoreGive(sdMutex);
     }
+    sdFormatInProgress = false;
     notifyStorage();
     oledPostAlert("SD FORMATTED", "Card ready", "", "", 3000, false);
   }
 
-  // 7. Launch WiFiManager AP Portal safely after HTTP response flushes
+  // 6. Launch WiFiManager AP Portal safely after HTTP response flushes
   if (portalPending && (int32_t)(now - portalStartAt) >= 0) {
     portalPending = false;
     runWifiConfigPortal(portalForgetWifi, true);
   }
 
-  // 8. Sustained Critical Low-Heap Self-Recovery
+  // 7. Sustained Critical Low-Heap Self-Recovery
   if (ESP.getFreeHeap() < CRITICAL_LOW_HEAP_BYTES) {
     if (lowHeapSinceMs == 0) lowHeapSinceMs = now;
     if (!restartPending && (now - lowHeapSinceMs >= 5000UL)) {
@@ -4790,11 +5252,12 @@ void loop() {
     lowHeapSinceMs = 0;
   }
 
-  // 9. Deferred Clean Reboot
+  // 8. Deferred Clean Reboot
   if (restartPending && (int32_t)(now - restartAt) >= 0) {
     restartPending = false;
     ws.closeAll();
     if (webServerRunning) server.end();
+    stopTurboServer();
     if (mdnsRunning) MDNS.end();
     if (factoryWifiWipePending) {
       factoryWifiWipePending = false;
@@ -4805,5 +5268,5 @@ void loop() {
     ESP.restart();
   }
 
-  delay(2);
+  delay(1);
 }

@@ -3,6 +3,9 @@
 #include <esp_http_server.h>
 #include <esp_heap_caps.h>
 #include <esp_timer.h>
+#include <esp_vfs_fat.h>
+#include <esp_idf_version.h>
+#include <ff.h>
 #include <sys/socket.h>
 #include <netinet/tcp.h>
 #include <sys/stat.h>
@@ -640,45 +643,85 @@ static esp_err_t handleTurboDownload(httpd_req_t *req) {
 // ============================================================================
 // GET /api/bench — RAW 2 MB SD CARD SPEED TEST (Shows physical SD limit)
 // ============================================================================
+static double benchWriteFile(const char *path, uint8_t *buf, size_t chunkSz,
+                             size_t totalBytes, bool prealloc) {
+  ::unlink(path);
+#if defined(ESP_IDF_VERSION) && (ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 3, 0))
+  if (prealloc) {
+    // Pre-allocate contiguous FAT32 clusters before writing
+    esp_vfs_fat_create_contiguous_file("/sdcard", path, totalBytes, true);
+  }
+#else
+  (void)prealloc;
+#endif
+  int64_t t0 = esp_timer_get_time();
+  int fd = ::open(path, O_WRONLY | O_CREAT | (prealloc ? 0 : O_TRUNC), 0666);
+  if (fd < 0) return 0.0;
+  for (size_t off = 0; off < totalBytes; off += chunkSz) {
+    size_t n = (totalBytes - off < chunkSz) ? (totalBytes - off) : chunkSz;
+    if (!writeAllPosix(fd, buf, n)) break;
+  }
+  ::close(fd);
+  double sec = (esp_timer_get_time() - t0) / 1000000.0;
+  return (sec > 0.001) ? (totalBytes / 1024.0 / sec) : 0.0;
+}
+
 static esp_err_t handleTurboBench(httpd_req_t *req) {
   if (!*gHooks.sdReady || !gWriteDmaBuf) {
     return sendJsonStatus(req, "503 Service Unavailable", "{\"ok\":false,\"error\":\"SD not ready\"}");
   }
 
   const char *testPath = "/sdcard/db/_bench.tmp";
-  const size_t totalBytes = 2UL * 1024UL * 1024UL;  // 2 MB test
+  const size_t totalBytes = 4UL * 1024UL * 1024UL;  // 4 MB sustained test
+
+  uint32_t clusterBytes = 0;
+  double w32 = 0, w64 = 0, w128 = 0, wPre32 = 0, r32 = 0;
+
+  // Allocate temporary 128 KB internal DMA buffer for chunk comparison
+  uint8_t *bigBuf = static_cast<uint8_t *>(
+    heap_caps_aligned_alloc(32, 131072, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
+  if (bigBuf) memset(bigBuf, 0xA5, 131072);
   memset(gWriteDmaBuf, 0xA5, TURBO_DMA_CHUNK);
 
-  double writeKbps = 0, readKbps = 0;
   if (xSemaphoreTake(*gHooks.sdMutex, pdMS_TO_TICKS(5000)) == pdTRUE) {
-    int64_t t0 = esp_timer_get_time();
-    int fd = ::open(testPath, O_WRONLY | O_CREAT | O_TRUNC, 0666);
-    if (fd >= 0) {
-      for (size_t off = 0; off < totalBytes; off += TURBO_DMA_CHUNK) {
-        if (!writeAllPosix(fd, gWriteDmaBuf, TURBO_DMA_CHUNK)) break;
-      }
-      ::close(fd);
-      double wSec = (esp_timer_get_time() - t0) / 1000000.0;
-      writeKbps = (wSec > 0.001) ? (totalBytes / 1024.0 / wSec) : 0;
+    // 1. Check FAT32 cluster size (drive "1:" because FFat uses "0:")
+    FATFS *fs = nullptr;
+    DWORD freClust = 0;
+    if (f_getfree("1:", &freClust, &fs) == FR_OK && fs) {
+      clusterBytes = (uint32_t)fs->csize * 512UL;
     }
 
+    // 2. Write tests: 32 KB, 64 KB, 128 KB, and pre-allocated 32 KB
+    w32 = benchWriteFile(testPath, gWriteDmaBuf, 32768, totalBytes, false);
+    if (bigBuf) {
+      w64 = benchWriteFile(testPath, bigBuf, 65536, totalBytes, false);
+      w128 = benchWriteFile(testPath, bigBuf, 131072, totalBytes, false);
+    }
+    wPre32 = benchWriteFile(testPath, gWriteDmaBuf, 32768, totalBytes, true);
+
+    // 3. Read test (32 KB chunks)
     int64_t t1 = esp_timer_get_time();
-    fd = ::open(testPath, O_RDONLY);
+    int fd = ::open(testPath, O_RDONLY);
     if (fd >= 0) {
       for (size_t off = 0; off < totalBytes; off += TURBO_DMA_CHUNK) {
         if (::read(fd, gWriteDmaBuf, TURBO_DMA_CHUNK) <= 0) break;
       }
       ::close(fd);
       double rSec = (esp_timer_get_time() - t1) / 1000000.0;
-      readKbps = (rSec > 0.001) ? (totalBytes / 1024.0 / rSec) : 0;
+      r32 = (rSec > 0.001) ? (totalBytes / 1024.0 / rSec) : 0.0;
     }
+
     ::unlink(testPath);
     xSemaphoreGive(*gHooks.sdMutex);
   }
 
-  char resp[160];
-  snprintf(resp, sizeof(resp), "{\"ok\":true,\"sdWriteKbps\":%.1f,\"sdReadKbps\":%.1f}",
-           writeKbps, readKbps);
+  if (bigBuf) heap_caps_free(bigBuf);
+
+  char resp[280];
+  snprintf(resp, sizeof(resp),
+           "{\"ok\":true,\"clusterBytes\":%u,\"write32K\":%.1f,\"write64K\":%.1f,"
+           "\"write128K\":%.1f,\"writePrealloc32K\":%.1f,\"read32K\":%.1f}",
+           (unsigned)clusterBytes, w32, w64, w128, wPre32, r32);
   return sendJsonStatus(req, "200 OK", resp);
 }
 

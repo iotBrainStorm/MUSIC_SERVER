@@ -2513,7 +2513,7 @@ bool connectToSavedWiFi() {
   for (int i = 0; i < WIFI_BOOT_MAX_ATTEMPTS; i++) {
     if (WiFi.status() == WL_CONNECTED) {
       esp_wifi_set_ps(WIFI_PS_NONE);
-      WiFi.setTxPower(WIFI_POWER_19_5dBm);
+      // WiFi.setTxPower(WIFI_POWER_19_5dBm);
       Serial.printf("[WIFI] Connected! IP: %s  GW: %s\n",
                     WiFi.localIP().toString().c_str(),
                     WiFi.gatewayIP().toString().c_str());
@@ -5098,7 +5098,7 @@ void loop() {
     wifiGotIpFlag = false;
     WiFi.setSleep(false);
     esp_wifi_set_ps(WIFI_PS_NONE);
-    WiFi.setTxPower(WIFI_POWER_19_5dBm);
+    // WiFi.setTxPower(WIFI_POWER_19_5dBm);
     Serial.printf("[WIFI] IP Ready: %s\n", WiFi.localIP().toString().c_str());
     oledPostAlert("WIFI CONNECTED", WiFi.SSID().c_str(), WiFi.localIP().toString().c_str(), "Server & mDNS OK", 3000, false);
     setupWebServer();

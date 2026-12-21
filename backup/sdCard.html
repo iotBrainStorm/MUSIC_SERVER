@@ -2636,115 +2636,181 @@
         return m ? m[1] : "";
       }
 
+      function parseId3v2Header(b) {
+        if (b.length < 10 || b[0] !== 0x49 || b[1] !== 0x44 || b[2] !== 0x33) {
+          return null;
+        }
+        const ver = b[3];
+        const flags = b[5];
+        const tagSize =
+          ((b[6] & 0x7f) << 21) |
+          ((b[7] & 0x7f) << 14) |
+          ((b[8] & 0x7f) << 7) |
+          (b[9] & 0x7f);
+        return { ver, flags, tagSize, totalNeed: tagSize + 10 };
+      }
+
+      function parseId3v2Year(b) {
+        const hdr = parseId3v2Header(b);
+        if (!hdr) return "";
+        const { ver, flags, totalNeed } = hdr;
+        let pos = 10;
+        const limit = Math.min(b.length, totalNeed);
+
+        if (ver === 3 && flags & 0x40 && pos + 4 <= limit) {
+          pos +=
+            4 +
+            (((b[pos] << 24) |
+              (b[pos + 1] << 16) |
+              (b[pos + 2] << 8) |
+              b[pos + 3]) >>>
+              0);
+        } else if (ver === 4 && flags & 0x40 && pos + 4 <= limit) {
+          pos +=
+            ((b[pos] & 0x7f) << 21) |
+            ((b[pos + 1] & 0x7f) << 14) |
+            ((b[pos + 2] & 0x7f) << 7) |
+            (b[pos + 3] & 0x7f);
+        }
+
+        const hdrLen = ver === 2 ? 6 : 10;
+        while (pos + hdrLen <= limit) {
+          if (b[pos] === 0) break;
+          let fid, fSize;
+          if (ver === 2) {
+            fid = String.fromCharCode(b[pos], b[pos + 1], b[pos + 2]);
+            fSize = (b[pos + 3] << 16) | (b[pos + 4] << 8) | b[pos + 5];
+          } else {
+            fid = String.fromCharCode(
+              b[pos],
+              b[pos + 1],
+              b[pos + 2],
+              b[pos + 3],
+            );
+            fSize =
+              ver === 4
+                ? ((b[pos + 4] & 0x7f) << 21) |
+                  ((b[pos + 5] & 0x7f) << 14) |
+                  ((b[pos + 6] & 0x7f) << 7) |
+                  (b[pos + 7] & 0x7f)
+                : ((b[pos + 4] << 24) |
+                    (b[pos + 5] << 16) |
+                    (b[pos + 6] << 8) |
+                    b[pos + 7]) >>>
+                  0;
+          }
+          if (fSize <= 0 || pos + hdrLen + fSize > limit) break;
+
+          if (fid === "TDRC" || fid === "TYER" || fid === "TYE") {
+            const start = pos + hdrLen;
+            const encByte = b[start];
+            const raw = b.subarray(start + 1, start + fSize);
+            const encName =
+              encByte === 1 ? "utf-16" : encByte === 2 ? "utf-16be" : "utf-8";
+            let txt = "";
+            try {
+              txt = new TextDecoder(encName).decode(raw);
+            } catch {
+              txt = String.fromCharCode(...raw).replace(/\0/g, "");
+            }
+            const yr = extractYearFromText(txt);
+            if (yr) return yr;
+          }
+          pos += hdrLen + fSize;
+        }
+        return "";
+      }
+
+      function parseId3v1Year(tail) {
+        if (
+          tail.length >= 128 &&
+          tail[0] === 0x54 &&
+          tail[1] === 0x41 &&
+          tail[2] === 0x47
+        ) {
+          const txt = String.fromCharCode(
+            tail[93],
+            tail[94],
+            tail[95],
+            tail[96],
+          );
+          return extractYearFromText(txt);
+        }
+        return "";
+      }
+
       async function extractMp3Year(file) {
         try {
-          // 1. Read ID3v2 tag (TYER / TDRC / TYE) from start of file
           let buf = await file
             .slice(0, Math.min(file.size, 65536))
             .arrayBuffer();
           let b = new Uint8Array(buf);
-          if (
-            b.length >= 10 &&
-            b[0] === 0x49 &&
-            b[1] === 0x44 &&
-            b[2] === 0x33
-          ) {
-            const ver = b[3];
-            const flags = b[5];
-            const tagSize =
-              ((b[6] & 0x7f) << 21) |
-              ((b[7] & 0x7f) << 14) |
-              ((b[8] & 0x7f) << 7) |
-              (b[9] & 0x7f);
-            const totalNeed = Math.min(file.size, tagSize + 10);
+          const hdr = parseId3v2Header(b);
+          if (hdr) {
+            const totalNeed = Math.min(file.size, hdr.totalNeed);
             if (totalNeed > b.length && totalNeed <= 524288) {
               buf = await file.slice(0, totalNeed).arrayBuffer();
               b = new Uint8Array(buf);
             }
-
-            let pos = 10;
-            const limit = Math.min(b.length, tagSize + 10);
-            if (ver === 3 && flags & 0x40 && pos + 4 <= limit) {
-              pos +=
-                4 +
-                (((b[pos] << 24) |
-                  (b[pos + 1] << 16) |
-                  (b[pos + 2] << 8) |
-                  b[pos + 3]) >>>
-                  0);
-            } else if (ver === 4 && flags & 0x40 && pos + 4 <= limit) {
-              pos +=
-                ((b[pos] & 0x7f) << 21) |
-                ((b[pos + 1] & 0x7f) << 14) |
-                ((b[pos + 2] & 0x7f) << 7) |
-                (b[pos + 3] & 0x7f);
-            }
-
-            const hdrLen = ver === 2 ? 6 : 10;
-            while (pos + hdrLen <= limit) {
-              if (b[pos] === 0) break;
-              let fid, fSize;
-              if (ver === 2) {
-                fid = String.fromCharCode(b[pos], b[pos + 1], b[pos + 2]);
-                fSize = (b[pos + 3] << 16) | (b[pos + 4] << 8) | b[pos + 5];
-              } else {
-                fid = String.fromCharCode(
-                  b[pos],
-                  b[pos + 1],
-                  b[pos + 2],
-                  b[pos + 3],
-                );
-                fSize =
-                  ver === 4
-                    ? ((b[pos + 4] & 0x7f) << 21) |
-                      ((b[pos + 5] & 0x7f) << 14) |
-                      ((b[pos + 6] & 0x7f) << 7) |
-                      (b[pos + 7] & 0x7f)
-                    : ((b[pos + 4] << 24) |
-                        (b[pos + 5] << 16) |
-                        (b[pos + 6] << 8) |
-                        b[pos + 7]) >>>
-                      0;
-              }
-              if (fSize <= 0 || pos + hdrLen + fSize > limit) break;
-
-              if (fid === "TDRC" || fid === "TYER" || fid === "TYE") {
-                const start = pos + hdrLen;
-                const encByte = b[start];
-                const raw = b.subarray(start + 1, start + fSize);
-                const encName =
-                  encByte === 1
-                    ? "utf-16"
-                    : encByte === 2
-                      ? "utf-16be"
-                      : "utf-8";
-                let txt = "";
-                try {
-                  txt = new TextDecoder(encName).decode(raw);
-                } catch {
-                  txt = String.fromCharCode(...raw).replace(/\0/g, "");
-                }
-                const yr = extractYearFromText(txt);
-                if (yr) return yr;
-              }
-              pos += hdrLen + fSize;
-            }
+            const yr = parseId3v2Year(b);
+            if (yr) return yr;
           }
-
-          // 2. Fallback: ID3v1 tag (last 128 bytes)
           if (file.size >= 128) {
             const tail = new Uint8Array(
               await file.slice(file.size - 128).arrayBuffer(),
             );
-            if (tail[0] === 0x54 && tail[1] === 0x41 && tail[2] === 0x47) {
-              const txt = String.fromCharCode(
-                tail[93],
-                tail[94],
-                tail[95],
-                tail[96],
-              );
-              const yr = extractYearFromText(txt);
-              if (yr) return yr;
+            return parseId3v1Year(tail);
+          }
+        } catch {}
+        return "";
+      }
+
+      async function extractMp3YearHttp(relPath) {
+        try {
+          const url = enc(relPath);
+          // 1. Fetch first 64 KB for ID3v2 tags
+          const res1 = await fetch(url, {
+            headers: { Range: "bytes=0-65535" },
+            cache: "no-store",
+          });
+          if (!res1.ok && res1.status !== 206) return "";
+
+          let b = new Uint8Array(await res1.arrayBuffer());
+          const hdr = parseId3v2Header(b);
+          if (hdr) {
+            if (
+              res1.status === 206 &&
+              hdr.totalNeed > b.length &&
+              hdr.totalNeed <= 524288
+            ) {
+              const res2 = await fetch(url, {
+                headers: { Range: `bytes=${b.length}-${hdr.totalNeed - 1}` },
+                cache: "no-store",
+              });
+              if (res2.ok || res2.status === 206) {
+                const extra = new Uint8Array(await res2.arrayBuffer());
+                const merged = new Uint8Array(b.length + extra.length);
+                merged.set(b, 0);
+                merged.set(extra, b.length);
+                b = merged;
+              }
+            }
+            const yr = parseId3v2Year(b);
+            if (yr) return yr;
+          }
+
+          // 2. Fallback: Fetch last 128 bytes for ID3v1 tag
+          if (res1.status === 200 && b.length >= 128) {
+            return parseId3v1Year(b.subarray(b.length - 128));
+          }
+          const resTail = await fetch(url, {
+            headers: { Range: "bytes=-128" },
+            cache: "no-store",
+          });
+          if (resTail.ok || resTail.status === 206) {
+            const tail = new Uint8Array(await resTail.arrayBuffer());
+            if (tail.length >= 128) {
+              return parseId3v1Year(tail.subarray(tail.length - 128));
             }
           }
         } catch {}
@@ -3934,18 +4000,24 @@
                 )
               : null;
 
-            for (const fileName of mp3s) {
+            for (let i = 0; i < mp3s.length; i++) {
+              const fileName = mp3s[i];
               const relPath = `songs/${fid}/${fileName}`;
               const prev = existingByPath[relPath.toLowerCase()];
               let year = prev && prev.entry[5] ? String(prev.entry[5]) : "";
 
-              if (!year && fDir) {
-                try {
-                  const fh = await fDir.getFileHandle(fileName, {
-                    create: false,
-                  });
-                  year = await extractMp3Year(await fh.getFile());
-                } catch {}
+              if (!year) {
+                if (fDir) {
+                  try {
+                    const fh = await fDir.getFileHandle(fileName, {
+                      create: false,
+                    });
+                    year = await extractMp3Year(await fh.getFile());
+                  } catch {}
+                } else {
+                  log(`Reading year (${fid}): ${i + 1}/${mp3s.length}...`);
+                  year = await extractMp3YearHttp(relPath);
+                }
               }
               if (!year) year = extractYearFromText(fileName);
 

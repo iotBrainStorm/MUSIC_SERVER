@@ -26,8 +26,7 @@ static constexpr size_t TURBO_RX_CHUNK = 16384;         // 16 KB TCP receive chu
 
 static uint8_t *gRingBuf = nullptr;
 static uint8_t *gRxBuf = nullptr;
-static uint8_t *gWriteDmaBuf = nullptr;
-static uint8_t *gReadDmaBuf = nullptr;
+static uint8_t *gWriteDmaBuf = nullptr;  // Shared 32 KB DMA buffer (upload, download & bench)
 
 struct TurboWriteJob {
   portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
@@ -46,25 +45,38 @@ struct TurboWriteJob {
 };
 static TurboWriteJob gJob;
 
-static void initTurboBuffers() {
+static void allocTurboBuffers(bool forUpload) {
   if (!gJob.wakeSem) gJob.wakeSem = xSemaphoreCreateBinary();
   if (!gJob.doneSem) gJob.doneSem = xSemaphoreCreateBinary();
 
-  if (!gRingBuf && gHooks.hasPsram && *gHooks.hasPsram) {
-    gRingBuf = static_cast<uint8_t *>(
-      heap_caps_malloc(TURBO_RING_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-  }
-  if (!gRxBuf) {
-    gRxBuf = static_cast<uint8_t *>(
-      heap_caps_malloc(TURBO_RX_CHUNK, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
-  }
   if (!gWriteDmaBuf) {
     gWriteDmaBuf = static_cast<uint8_t *>(
       heap_caps_aligned_alloc(32, TURBO_DMA_CHUNK, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
   }
-  if (!gReadDmaBuf) {
-    gReadDmaBuf = static_cast<uint8_t *>(
-      heap_caps_aligned_alloc(32, TURBO_DMA_CHUNK, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
+  if (forUpload) {
+    if (!gRingBuf && gHooks.hasPsram && *gHooks.hasPsram) {
+      gRingBuf = static_cast<uint8_t *>(
+        heap_caps_malloc(TURBO_RING_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    }
+    if (!gRxBuf) {
+      gRxBuf = static_cast<uint8_t *>(
+        heap_caps_malloc(TURBO_RX_CHUNK, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+    }
+  }
+}
+
+static void freeTurboBuffers() {
+  if (gRingBuf) {
+    heap_caps_free(gRingBuf);
+    gRingBuf = nullptr;
+  }
+  if (gRxBuf) {
+    heap_caps_free(gRxBuf);
+    gRxBuf = nullptr;
+  }
+  if (gWriteDmaBuf) {
+    heap_caps_free(gWriteDmaBuf);
+    gWriteDmaBuf = nullptr;
   }
 }
 
@@ -279,8 +291,9 @@ static esp_err_t handleTurboUpload(httpd_req_t *req) {
   snprintf(vfsFinalPath, sizeof(vfsFinalPath), "/sdcard%s", cleanPath);
   snprintf(vfsTmpPath, sizeof(vfsTmpPath), "/sdcard%s.part", cleanPath);
 
-  initTurboBuffers();
+  allocTurboBuffers(true);
   if (!gRxBuf || !gWriteDmaBuf) {
+    freeTurboBuffers();
     return sendJsonStatus(req, "503 Service Unavailable", "{\"ok\":false,\"error\":\"Upload buffers unavailable\"}");
   }
 
@@ -478,6 +491,7 @@ static esp_err_t handleTurboUpload(httpd_req_t *req) {
   }
 
   turboUploadActive = false;
+  freeTurboBuffers();
 
   if (ok) {
     double secs = (esp_timer_get_time() - tStartUs) / 1000000.0;
@@ -606,22 +620,33 @@ static esp_err_t handleTurboDownload(httpd_req_t *req) {
                       isSong ? "public, max-age=3600" : "no-store");
   }
 
+  allocTurboBuffers(false);
+  if (!gWriteDmaBuf) {
+    if (xSemaphoreTake(*gHooks.sdMutex, pdMS_TO_TICKS(500)) == pdTRUE) {
+      ::close(fd);
+      xSemaphoreGive(*gHooks.sdMutex);
+    } else {
+      ::close(fd);
+    }
+    if (slotIdx >= 0 && gHooks.releaseSlot) gHooks.releaseSlot(slotIdx);
+    return sendJsonStatus(req, "503 Service Unavailable", "{\"ok\":false,\"error\":\"Low memory\"}");
+  }
+
   bool ok = sendAllHttpd(req, hdr, (size_t)hdrLen);
   size_t rem = sendLen;
-  initTurboBuffers();
 
   while (ok && rem > 0) {
     size_t want = (rem < TURBO_DMA_CHUNK) ? rem : TURBO_DMA_CHUNK;
     ssize_t n = -1;
     if (xSemaphoreTake(*gHooks.sdMutex, pdMS_TO_TICKS(1500)) == pdTRUE) {
-      n = ::read(fd, gReadDmaBuf, want);
+      n = ::read(fd, gWriteDmaBuf, want);
       xSemaphoreGive(*gHooks.sdMutex);
     }
     if (n <= 0) {
       ok = false;
       break;
     }
-    if (!sendAllHttpd(req, (const char *)gReadDmaBuf, (size_t)n)) {
+    if (!sendAllHttpd(req, (const char *)gWriteDmaBuf, (size_t)n)) {
       ok = false;
       break;
     }
@@ -636,6 +661,7 @@ static esp_err_t handleTurboDownload(httpd_req_t *req) {
     ::close(fd);
   }
   if (slotIdx >= 0 && gHooks.releaseSlot) gHooks.releaseSlot(slotIdx);
+  freeTurboBuffers();
 
   return ok ? ESP_OK : ESP_FAIL;
 }
@@ -667,8 +693,12 @@ static double benchWriteFile(const char *path, uint8_t *buf, size_t chunkSz,
 }
 
 static esp_err_t handleTurboBench(httpd_req_t *req) {
-  if (!*gHooks.sdReady || !gWriteDmaBuf) {
+  if (!*gHooks.sdReady) {
     return sendJsonStatus(req, "503 Service Unavailable", "{\"ok\":false,\"error\":\"SD not ready\"}");
+  }
+  allocTurboBuffers(false);
+  if (!gWriteDmaBuf) {
+    return sendJsonStatus(req, "503 Service Unavailable", "{\"ok\":false,\"error\":\"Low memory\"}");
   }
 
   const char *testPath = "/sdcard/db/_bench.tmp";
@@ -716,6 +746,7 @@ static esp_err_t handleTurboBench(httpd_req_t *req) {
   }
 
   if (bigBuf) heap_caps_free(bigBuf);
+  freeTurboBuffers();
 
   char resp[280];
   snprintf(resp, sizeof(resp),
@@ -730,7 +761,6 @@ static esp_err_t handleTurboBench(httpd_req_t *req) {
 // ============================================================================
 bool startTurboServer(const TurboHooks &hooks, uint16_t port) {
   gHooks = hooks;
-  initTurboBuffers();
   if (gTurboServer) return true;
 
   httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
@@ -773,4 +803,5 @@ void stopTurboServer() {
     httpd_stop(gTurboServer);
     gTurboServer = nullptr;
   }
+  freeTurboBuffers();
 }

@@ -77,9 +77,9 @@ static constexpr uint8_t I2C_SCL_PIN = 47;
 static constexpr uint32_t I2C_CLOCK_HZ = 400000UL;
 
 // Flash & SD Limits
-static constexpr uint8_t FS_MAX_OPEN_FILES = 16;
-static constexpr uint8_t SD_MAX_OPEN_FILES = 12;
-static constexpr uint8_t MAX_CONCURRENT_SD_STREAMS = 8;
+static constexpr uint8_t FS_MAX_OPEN_FILES = 5;
+static constexpr uint8_t SD_MAX_OPEN_FILES = 6;
+static constexpr uint8_t MAX_CONCURRENT_SD_STREAMS = 4;
 static constexpr size_t SD_STREAM_CHUNK_BYTES = 8192;       // Fallback chunk size if PSRAM is off
 static constexpr size_t SD_STREAM_READAHEAD_BYTES = 65536;  // 64 KB PSRAM read-ahead per stream
 static constexpr size_t SD_UPLOAD_BUF_BYTES = 32768;        // 32 KB aligned SD write buffer
@@ -1013,7 +1013,8 @@ void serviceTrafficAndLeds() {
   if (notifyStorageOffAt != 0 || ufState == UF_HOLDING) return;
 
   bool uploading = (upPeriod > 0);
-  bool downloading = (dnPeriod > 0);
+  // bool downloading = (dnPeriod > 0);
+  bool downloading = flase;
 
   if (!uploading && !downloading) {
     if (rgbTrafficActive) {
@@ -1203,8 +1204,9 @@ void serviceOledDisplay() {
     oledForceRedraw = true;
   }
 
+  bool transferBusy = (sdUploadSession.active || turboUploadActive || activeStreamCount > 0);
   unsigned long refreshPeriod = (ufState == UF_WAIT_PRESS || ufState == UF_HOLDING) ? 200UL
-                                                                                    : ((sdUploadSession.active || turboUploadActive) ? 2500UL : 1000UL);
+                                                                                    : (transferBusy ? 2500UL : 1000UL);
   if (!oledForceRedraw && (now - lastOledDrawMs < refreshPeriod)) return;
   oledForceRedraw = false;
   lastOledDrawMs = now;
@@ -1926,14 +1928,21 @@ public:
       xSemaphoreGive(sdMutex);
     }
 
-    // 16 KB 32-byte-aligned internal DMA buffer (direct SDMMC DMA, zero PSRAM bounce)
+    // Try 32 KB -> 16 KB -> 8 KB -> 4 KB aligned internal DMA buffer
     if (_valid && length > 0) {
-      size_t wantCap = (ESP.getFreeHeap() > 90000) ? 16384 : 8192;
-      if (length < wantCap) wantCap = (length + 511) & ~(size_t)511;
-      if (wantCap < 512) wantCap = 512;
-      _buf = static_cast<uint8_t *>(
-        heap_caps_aligned_alloc(32, wantCap, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
-      if (_buf) _bufCap = wantCap;
+      static const size_t trySizes[] = { 32768, 16384, 8192, 4096 };
+      for (size_t sz : trySizes) {
+        if (sz == 32768 && ESP.getFreeHeap() < 110000) continue;
+        size_t wantCap = sz;
+        if (length < wantCap) wantCap = (length + 511) & ~(size_t)511;
+        if (wantCap < 512) wantCap = 512;
+        _buf = static_cast<uint8_t *>(
+          heap_caps_aligned_alloc(32, wantCap, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
+        if (_buf) {
+          _bufCap = wantCap;
+          break;
+        }
+      }
     }
 
     if (!_valid && _slotIdx >= 0) {
@@ -1956,7 +1965,9 @@ public:
       return 0;
     }
 
-    // Fast path: serve from internal DMA read-ahead buffer without touching SD
+    size_t totalCopied = 0;
+
+    // 1. Serve bytes already sitting in the DMA read-ahead buffer
     if (_buf && _bufPos < _bufLen) {
       size_t avail = _bufLen - _bufPos;
       size_t toCopy = (avail < maxLen) ? avail : maxLen;
@@ -1964,28 +1975,41 @@ public:
       memcpy(buf, _buf + _bufPos, toCopy);
       _bufPos += toCopy;
       _remaining -= toCopy;
+      totalCopied += toCopy;
       recordDownloadBytes(toCopy);
-      if (_remaining == 0) closeHandleAndUnlock();
-      return toCopy;
+      if (_remaining == 0) {
+        closeHandleAndUnlock();
+        return totalCopied;
+      }
+      if (totalCopied >= maxLen) {
+        return totalCopied;
+      }
     }
 
+    // 2. Buffer empty and caller still has room -> refill in one sector-aligned SD read
     if (_fd < 0) {
-      closeHandleAndUnlock();
-      return 0;
+      if (totalCopied == 0) closeHandleAndUnlock();
+      return totalCopied;
     }
 
-    if (!sdMutex || xSemaphoreTake(sdMutex, pdMS_TO_TICKS(25)) != pdTRUE) {
-      return RESPONSE_TRY_AGAIN;
+    if (!sdMutex || xSemaphoreTake(sdMutex, pdMS_TO_TICKS(totalCopied > 0 ? 0 : 25)) != pdTRUE) {
+      return (totalCopied > 0) ? totalCopied : RESPONSE_TRY_AGAIN;
     }
 
+    size_t spaceLeft = maxLen - totalCopied;
     size_t want = (_remaining < _bufCap) ? _remaining : _bufCap;
-    ssize_t bytesRead = _buf ? ::read(_fd, _buf, want)
-                             : ::read(_fd, buf, (_remaining < maxLen) ? _remaining : maxLen);
+    if (_buf && want > 512 && want < _remaining) {
+      want &= ~(size_t)511;  // Keep SD reads 512-byte sector-aligned
+    }
+
+    ssize_t bytesRead = _buf
+                          ? ::read(_fd, _buf, want)
+                          : ::read(_fd, buf + totalCopied, (_remaining < spaceLeft) ? _remaining : spaceLeft);
     xSemaphoreGive(sdMutex);
 
     if (bytesRead <= 0) {
       closeHandleAndUnlock();
-      return 0;
+      return totalCopied;
     }
 
     if (_slotIdx >= 0 && streamSlotMutex && xSemaphoreTake(streamSlotMutex, 0) == pdTRUE) {
@@ -1996,20 +2020,21 @@ public:
     if (_buf) {
       _bufLen = (size_t)bytesRead;
       _bufPos = 0;
-      size_t toCopy = (_bufLen < maxLen) ? _bufLen : maxLen;
+      size_t toCopy = (_bufLen < spaceLeft) ? _bufLen : spaceLeft;
       if (toCopy > _remaining) toCopy = _remaining;
-      memcpy(buf, _buf, toCopy);
+      memcpy(buf + totalCopied, _buf, toCopy);
       _bufPos = toCopy;
       _remaining -= toCopy;
+      totalCopied += toCopy;
       recordDownloadBytes(toCopy);
-      if (_remaining == 0) closeHandleAndUnlock();
-      return toCopy;
+    } else {
+      _remaining -= (size_t)bytesRead;
+      totalCopied += (size_t)bytesRead;
+      recordDownloadBytes((size_t)bytesRead);
     }
 
-    _remaining -= (size_t)bytesRead;
-    recordDownloadBytes((size_t)bytesRead);
     if (_remaining == 0) closeHandleAndUnlock();
-    return (size_t)bytesRead;
+    return totalCopied;
   }
 };
 
@@ -2849,6 +2874,17 @@ void initFastSdUploadBuffers() {
   }
 }
 
+void freeFastSdUploadBuffers() {
+  if (sdUploadSession.ringBuf) {
+    heap_caps_free(sdUploadSession.ringBuf);
+    sdUploadSession.ringBuf = nullptr;
+  }
+  if (sdUploadSession.dmaBuf) {
+    heap_caps_free(sdUploadSession.dmaBuf);
+    sdUploadSession.dmaBuf = nullptr;
+  }
+}
+
 void sdUploadWriterTask(void *param) {
   (void)param;
   int fd = -1;
@@ -2949,6 +2985,7 @@ void abortSdUploadIfOwner(AsyncWebServerRequest *req) {
   }
   sdUploadSession.active = false;
   sdUploadSession.owner = nullptr;
+  freeFastSdUploadBuffers();
   Serial.printf("[SD-UP] Aborted & cleaned: %s\n", sdUploadSession.tmpPath);
 }
 
@@ -3176,6 +3213,7 @@ void finalizeSdRawUpload(AsyncWebServerRequest *req) {
 
   sdUploadSession.active = false;
   sdUploadSession.owner = nullptr;
+  freeFastSdUploadBuffers();
 
   JsonDocument out(&psramAllocator);
   out["ok"] = ok;
@@ -3745,7 +3783,7 @@ void buildTelemetryJson(JsonDocument &d) {
 }
 
 void serviceWebSocketTelemetry() {
-  if (sdUploadSession.active || turboUploadActive) return;
+  if (sdUploadSession.active || turboUploadActive || activeStreamCount > 0) return;
   unsigned long now = millis();
   if (now - lastWsBroadcastMs < 1000UL) return;
   lastWsBroadcastMs = now;
@@ -4989,7 +5027,6 @@ void setup() {
 #endif
 
   hasPsram = psramFound() && (ESP.getPsramSize() > 0);
-  initFastSdUploadBuffers();
 
   Serial.println("\n==========================================");
   Serial.printf("  ESP MusicStation Starting (%s)\n", HUB_BOARD_NAME);

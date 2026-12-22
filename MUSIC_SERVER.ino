@@ -1014,7 +1014,7 @@ void serviceTrafficAndLeds() {
 
   bool uploading = (upPeriod > 0);
   // bool downloading = (dnPeriod > 0);
-  bool downloading = flase;
+  bool downloading = false;  // Only GPIO 2 small blue LED blinks during streaming
 
   if (!uploading && !downloading) {
     if (rgbTrafficActive) {
@@ -1928,11 +1928,10 @@ public:
       xSemaphoreGive(sdMutex);
     }
 
-    // Try 32 KB -> 16 KB -> 8 KB -> 4 KB aligned internal DMA buffer
+    // Keep Port 80 buffer compact (8 KB -> 4 KB); AsyncTCP only pulls ~5.7 KB per ACK anyway
     if (_valid && length > 0) {
-      static const size_t trySizes[] = { 32768, 16384, 8192, 4096 };
+      static const size_t trySizes[] = { 8192, 4096 };
       for (size_t sz : trySizes) {
-        if (sz == 32768 && ESP.getFreeHeap() < 110000) continue;
         size_t wantCap = sz;
         if (length < wantCap) wantCap = (length + 511) & ~(size_t)511;
         if (wantCap < 512) wantCap = 512;

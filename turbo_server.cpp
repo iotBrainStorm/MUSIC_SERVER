@@ -108,10 +108,15 @@ static bool writeAllPosix(int fd, const uint8_t *buf, size_t len) {
 
 static bool sendAllHttpd(httpd_req_t *req, const char *buf, size_t len) {
   size_t off = 0;
+  int timeouts = 0;
   while (off < len) {
     int sent = httpd_send(req, buf + off, len - off);
-    if (sent == HTTPD_SOCK_ERR_TIMEOUT) continue;
+    if (sent == HTTPD_SOCK_ERR_TIMEOUT) {
+      if (++timeouts > 2) return false;
+      continue;
+    }
     if (sent <= 0) return false;
+    timeouts = 0;
     off += (size_t)sent;
   }
   return true;
@@ -588,6 +593,24 @@ static esp_err_t handleTurboDownload(httpd_req_t *req) {
     }
   }
 
+  // Cap ONLY open-ended streaming ranges ("bytes=start-") so explicit bounded
+  // ranges (like ID3 cover art fetches "bytes=65536-450000") are NEVER truncated.
+  if (httpCode == 206 && isSong) {
+    const char *dash = strchr(rangeHdr, '-');
+    bool isOpenEnded = (dash != nullptr);
+    if (dash) {
+      const char *p = dash + 1;
+      while (*p == ' ' || *p == '\t') p++;
+      if (*p >= '0' && *p <= '9') isOpenEnded = false;
+    }
+    if (isOpenEnded) {
+      // 1 MB on track start (covers embedded art + initial audio in 1 request), 512 KB after
+      const size_t maxChunk = (startOff == 0) ? 1048576UL : 524288UL;
+      if (endOff >= startOff && (endOff - startOff + 1) > maxChunk) {
+        endOff = startOff + maxChunk - 1;
+      }
+    }
+  }
   size_t sendLen = (totalSize == 0) ? 0 : (endOff - startOff + 1);
   const char *mime = getMimeForPath(cleanPath);
 
@@ -773,7 +796,7 @@ bool startTurboServer(const TurboHooks &hooks, uint16_t port) {
   cfg.core_id = 0;  // Pin TCP RX/TX next to Wi-Fi/LwIP on Core 0
   cfg.lru_purge_enable = true;
   cfg.recv_wait_timeout = 15;
-  cfg.send_wait_timeout = 15;
+  cfg.send_wait_timeout = 5;
   cfg.uri_match_fn = httpd_uri_match_wildcard;
 
   if (httpd_start(&gTurboServer, &cfg) != ESP_OK) {

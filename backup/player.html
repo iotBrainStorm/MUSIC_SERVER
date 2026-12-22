@@ -2054,7 +2054,7 @@
           </div>
 
           <!-- Native Audio Engine -->
-          <audio id="audio" preload="metadata" crossorigin="anonymous"></audio>
+          <audio id="audio" preload="auto" crossorigin="anonymous"></audio>
 
           <!-- Scrubber -->
           <div class="scrubber-wrap">
@@ -2544,14 +2544,25 @@
         /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 
       const enc = (p) => p.split("/").map(encodeURIComponent).join("/");
+      const streamUrl = (p) => {
+        const rel = enc(p);
+        if (
+          location.protocol === "http:" &&
+          location.hostname &&
+          (!location.port || location.port === "80")
+        ) {
+          return `http://${location.hostname}:81/${rel.replace(/^\/+/, "")}`;
+        }
+        return rel;
+      };
       const $ = (id) => document.getElementById(id);
 
       const appRoot = $("appRoot");
       const audio = $("audio");
-      const FADE_IN_MS = 1000;
-      const FADE_OUT_MS = 60;
-      const NEXT_FADE_OUT_MS = 400;
-      const SWAP_SETTLE_MS = 40;
+      const FADE_IN_MS = 300;
+      const FADE_OUT_MS = 50;
+      const NEXT_FADE_OUT_MS = 120;
+      const SWAP_SETTLE_MS = 20;
       const PAUSE_FADE_MS = 300;
       let isSwitchingTrack = false;
       let isPausing = false;
@@ -3498,7 +3509,7 @@
       }
 
       async function readId3(url) {
-        const r1 = await fetch(url, { headers: { Range: "bytes=0-9" } });
+        const r1 = await fetch(url, { headers: { Range: "bytes=0-65535" } });
         if (!r1.ok) return null;
         const h = new Uint8Array(await r1.arrayBuffer());
         if (h.length < 10 || h[0] !== 0x49 || h[1] !== 0x44 || h[2] !== 0x33)
@@ -3514,16 +3525,33 @@
           ((h[8] & 0x7f) << 7) |
           (h[9] & 0x7f);
 
+        if (tagSize > 4194304) return null; // Allow cover art up to 4 MB
+
         let body;
         if (h.length >= 10 + tagSize) {
           body = h.subarray(10, 10 + tagSize);
         } else {
-          const r2 = await fetch(url, {
-            headers: { Range: `bytes=10-${9 + tagSize}` },
-          });
-          if (!r2.ok) return null;
-          const raw = new Uint8Array(await r2.arrayBuffer());
-          body = r2.status === 206 ? raw : raw.subarray(10, 10 + tagSize);
+          body = new Uint8Array(tagSize);
+          let filled = Math.min(tagSize, h.length - 10);
+          body.set(h.subarray(10, 10 + filled), 0);
+          while (filled < tagSize) {
+            const start = 10 + filled;
+            const end = 9 + tagSize;
+            const r2 = await fetch(url, {
+              headers: { Range: `bytes=${start}-${end}` },
+            });
+            if (!r2.ok) return null;
+            const chunk = new Uint8Array(await r2.arrayBuffer());
+            if (!chunk.length) return null;
+            if (r2.status === 200) {
+              if (chunk.length < 10 + tagSize) return null;
+              body = chunk.subarray(10, 10 + tagSize);
+              break;
+            }
+            const take = Math.min(chunk.length, tagSize - filled);
+            body.set(chunk.subarray(0, take), filled);
+            filled += take;
+          }
         }
 
         let pos = 0;
@@ -3599,7 +3627,7 @@
       let thumbActive = 0;
       let isListScrolling = false;
       let listScrollIdleTimer = 0;
-      const THUMB_CONCURRENCY = 2;
+      const THUMB_CONCURRENCY = 1;
 
       trackListEl.addEventListener(
         "scroll",
@@ -3631,6 +3659,12 @@
       }
 
       function pumpThumbQueue() {
+        if (
+          isListScrolling ||
+          isSwitchingTrack ||
+          (!audio.paused && audio.readyState < 3)
+        )
+          return;
         if (isListScrolling) return;
         while (thumbActive < THUMB_CONCURRENCY && thumbQueue.length) {
           const item = thumbQueue.shift();
@@ -5014,10 +5048,14 @@
           loadMeta(currentSongId, path, title, artist, seq, false);
         } else {
           renderMeta(null, title, artist, true, path);
-          setTimeout(() => {
-            if (seq === reqSeq)
-              loadMeta(currentSongId, path, title, artist, seq, false);
-          }, 350);
+          let metaStarted = false;
+          const triggerMeta = () => {
+            if (metaStarted || seq !== reqSeq) return;
+            metaStarted = true;
+            loadMeta(currentSongId, path, title, artist, seq, false);
+          };
+          audio.addEventListener("playing", triggerMeta, { once: true });
+          setTimeout(triggerMeta, 1500);
         }
         scheduleSaveState(250);
 
@@ -5030,7 +5068,7 @@
           fadePending = true;
 
           // Use prefetched RAM blob if ready (instant switch over Tailscale)
-          let nextSrc = enc(path);
+          let nextSrc = streamUrl(path);
           let newBlobUrl = null;
           if (prefetchPath === path && prefetchBlobUrl) {
             nextSrc = prefetchBlobUrl;
@@ -5280,6 +5318,7 @@
         }
         updateMediaPlaybackState();
         updateMediaPosition();
+        pumpThumbQueue();
       });
 
       audio.addEventListener("canplay", () => {
@@ -5391,13 +5430,13 @@
         updateSliderFill(seekBar);
         if (!saveStateTimer) scheduleSaveState(2500);
 
-        if (
-          Number.isFinite(audio.duration) &&
-          audio.duration - cur <= 15 &&
-          audio.duration > 20
-        ) {
-          prefetchNextTrack();
-        }
+        // if (
+        //   Number.isFinite(audio.duration) &&
+        //   audio.duration - cur <= 15 &&
+        //   audio.duration > 20
+        // ) {
+        //   prefetchNextTrack();
+        // }
       });
 
       audio.addEventListener("ended", () => {

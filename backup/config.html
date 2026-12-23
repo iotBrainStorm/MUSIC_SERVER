@@ -5911,10 +5911,12 @@
 
       // === Render Configuration Form Fields ===
       function updateMdnsActiveLink() {
-        const activeMdnsEnabled = Boolean(savedConfig.network.mdnsEnabled);
+        const activeMdnsEnabled = espOnline
+          ? Boolean(telemetry.mdnsEnabled ?? savedConfig.network.mdnsEnabled)
+          : Boolean(savedConfig.network.mdnsEnabled);
         const rawHost =
+          (espOnline && telemetry.mdns && telemetry.mdns.trim()) ||
           (savedConfig.network.mdns && savedConfig.network.mdns.trim()) ||
-          telemetry.mdns ||
           "mplayer.local";
         const activeHost = normalizeMdns(rawHost);
         const linkEl = $("mdnsActiveLink");
@@ -6578,7 +6580,14 @@
         const defaultHost = "mplayer.local";
         $("mdnsHost").value = defaultHost;
         draftConfig.network.mdns = defaultHost;
-        if (savedConfig.network.mdns !== defaultHost) {
+        const liveHost =
+          espOnline && telemetry.mdns
+            ? normalizeMdns(telemetry.mdns)
+            : savedConfig.network.mdns;
+        if (
+          savedConfig.network.mdns !== defaultHost ||
+          liveHost !== defaultHost
+        ) {
           markDirty("network.mdns");
           log(
             "mDNS hostname reset to mplayer.local. Click Save All to apply.",

@@ -2294,7 +2294,24 @@ void loadNetworkAndTimeFromNvs() {
   netCfg.apTimeout = p.getInt("apTo", 180);
   netCfg.mdnsEnabled = p.getBool("mdnsEn", true);
   netCfg.mdnsHost = sanitizeMdnsHost(p.getString("mdns", "mplayer"));
+  uint8_t cfgVer = p.getUChar("cfgVer", 0);
   p.end();
+
+  // One-time migration from older firmware defaults
+  if (cfgVer < 2) {
+    Preferences pw;
+    pw.begin("hubnet", false);
+    if (netCfg.mdnsHost == "musicstation" || netCfg.mdnsHost == "mp3server") {
+      netCfg.mdnsHost = "mplayer";
+      pw.putString("mdns", netCfg.mdnsHost);
+    }
+    if (netCfg.apName == "ESP MUSIC STATION" || netCfg.apName == "MPlayer-Setup") {
+      netCfg.apName = "Mplayer";
+      pw.putString("apName", netCfg.apName);
+    }
+    pw.putUChar("cfgVer", 2);
+    pw.end();
+  }
 
   if (netCfg.apName.isEmpty()) netCfg.apName = "Mplayer";
   if (netCfg.apTimeout < 30 || netCfg.apTimeout > 600) netCfg.apTimeout = 180;
@@ -4585,7 +4602,28 @@ void setupWebServer() {
   });
 
   server.on("/api/config", ASYNC_GET, [](AsyncWebServerRequest *req) {
-    sendStoredFlashJson(req, CONFIG_PATH, "{}");
+    if (hubFS && hubFS->exists(CONFIG_PATH)) {
+      sendStoredFlashJson(req, CONFIG_PATH, "{}");
+      return;
+    }
+    JsonDocument d(&psramAllocator);
+    d["deviceName"] = playerCfg.deviceName;
+    d["mdns"] = netCfg.mdnsHost + ".local";
+    JsonObject net = d["network"].to<JsonObject>();
+    net["apSsid"] = netCfg.apName;
+    net["apPassword"] = netCfg.apPass;
+    net["ipMode"] = netCfg.dhcp ? "dhcp" : "static";
+    net["staticIp"] = netCfg.staticIp;
+    net["subnet"] = netCfg.subnet;
+    net["gateway"] = netCfg.gateway;
+    net["dns1"] = netCfg.dns;
+    net["dns2"] = netCfg.dns2;
+    net["mdnsEnabled"] = netCfg.mdnsEnabled;
+    net["mdns"] = netCfg.mdnsHost + ".local";
+    AsyncResponseStream *res = req->beginResponseStream("application/json");
+    res->addHeader("Cache-Control", "no-store");
+    serializeJson(d, *res);
+    req->send(res);
   });
 
   server.on(

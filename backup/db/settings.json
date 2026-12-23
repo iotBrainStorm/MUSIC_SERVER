@@ -18,7 +18,7 @@
     "dns1": "8.8.8.8",
     "dns2": "1.1.1.1",
     "mdnsEnabled": true,
-    "mdns": "mp3server.local",
+    "mdns": "mplayer.local",
     "savedNetworks": []
   },
   "admin": {

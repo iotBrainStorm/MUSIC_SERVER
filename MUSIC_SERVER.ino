@@ -309,7 +309,6 @@ static const char UPLOAD_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
         <span>MusicStation Flash Uploader</span>
         <span style="display:flex;gap:8px;flex-wrap:wrap">
           <a class="btn sec" href="/">Open Player</a>
-          <button id="fmtSdBtn" class="warn hidden" onclick="formatNewSd()">Format New SD</button>
           <button class="sec" onclick="rebootHub()">Reboot</button>
           <button class="del" onclick="doLogout()">Logout</button>
         </span>
@@ -410,7 +409,6 @@ var loadList=async()=>{
     document.getElementById('stUsed').textContent=fmtBytes(d.usedBytes)+' / '+fmtBytes(d.totalBytes);
     document.getElementById('stFree').textContent=fmtBytes(d.freeBytes);
     document.getElementById('stPsram').textContent=(d.psramOk?fmtBytes(d.psramTotalBytes):'Off')+' / '+(d.sdOk?'SD OK':'No SD');
-    document.getElementById('fmtSdBtn').classList.toggle('hidden',!!d.sdOk);
     const pct=d.totalBytes?Math.min(100,(d.usedBytes/d.totalBytes)*100):0;document.getElementById('stBar').style.width=pct.toFixed(1)+'%';
     document.getElementById('fCount').textContent=d.files.length;
     const tb=document.getElementById('fBody');
@@ -469,32 +467,6 @@ var uploadQueued=async()=>{
 };
 var delFile=async(path)=>{if(!confirm('Delete '+path+'?'))return;const r=await fetch('/api/fs/delete?path='+encodeURIComponent(path),{method:'POST',headers:authHeaders()});if(r.status===401){lockUiToAuth('Session expired.');return}if(r.ok)await loadList()};
 var rebootHub=async()=>{if(!confirm('Reboot device now?'))return;const r=await fetch('/api/fs/reboot',{method:'POST',headers:authHeaders()});if(r.status===401){lockUiToAuth('Session expired.');return}upStatus.textContent='Rebooting...'};
-var formatNewSd=async()=>{
-  if(!authToken)return;
-  if(!confirm('Format this unmounted/new SD card as FAT32?\n\nSafety check: If the card already has a valid FAT32 filesystem, formatting will be cancelled automatically.'))return;
-  const btn=document.getElementById('fmtSdBtn');
-  btn.disabled=true;upStatus.textContent='Checking & formatting SD card (10-30s)...';
-  try{
-    const r=await fetch('/api/fs/sd-format-new',{method:'POST',headers:authHeaders()});
-    if(r.status===401){lockUiToAuth('Session expired.');return}
-    const d=await r.json();
-    if(!r.ok||!d.ok){alert(d.error||'Format blocked');btn.disabled=false;upStatus.textContent='';return}
-    const poll=setInterval(async()=>{
-      try{
-        const sr=await fetch('/api/fs/sd-format-status',{cache:'no-store',headers:authHeaders()});
-        if(sr.status===401){clearInterval(poll);lockUiToAuth('Session expired.');return}
-        const sd=await sr.json();
-        if(!sd.inProgress){
-          clearInterval(poll);btn.disabled=false;
-          if(sd.status==='done'){upStatus.textContent='SD formatted (FAT32) & ready!';addLog('[OK] SD card formatted to FAT32 and mounted.')}
-          else if(sd.status==='already_fat32'){upStatus.textContent='Existing FAT32 card detected — mounted safely without wiping!';addLog('[SAFE] Existing FAT32 card found. Format skipped.')}
-          else{upStatus.textContent='SD format failed. Check card seating or format on PC.';addLog('[ERR] SD format failed.')}
-          await loadList();
-        }
-      }catch(e){}
-    },1000);
-  }catch(e){btn.disabled=false;upStatus.textContent='Error: '+e.message}
-};
 
 checkAuthStatus();
 </script>
@@ -579,7 +551,7 @@ struct HubNetworkConfig {
   String gateway = "192.168.0.1";
   String dns = "8.8.8.8";
   String dns2 = "1.1.1.1";
-  String apName = "ESP MUSIC STATION";
+  String apName = "Mplayer";
   String apPass = "";
   int apTimeout = 180;
   bool mdnsEnabled = true;
@@ -650,13 +622,20 @@ enum SdFormatResult : uint8_t {
   SDFMT_IDLE = 0,
   SDFMT_RUNNING,
   SDFMT_DONE,
-  SDFMT_ALREADY_FAT32,
   SDFMT_FAILED
 };
+struct SdFormatProgress {
+  uint8_t state = SDFMT_IDLE;
+  char phase[48] = "";
+  char currentFile[128] = "";
+  uint32_t deleted = 0;
+  uint32_t total = 0;
+  uint8_t percent = 0;
+  char error[80] = "";
+};
+SdFormatProgress sdFmtProg;
 volatile bool sdFormatInProgress = false;
-volatile uint8_t sdFormatResult = SDFMT_IDLE;
-bool pendingSdFormat = false;     // Folder wipe for an already-mounted card
-bool pendingSdRawFormat = false;  // Brand-new / exFAT -> FAT32 format (Admin /upload only)
+bool pendingSdFormat = false;
 
 // Dynamic LED blink timers (External GPIO 1/2 + Onboard RGB GPIO 48)
 bool uploadLedState = false;
@@ -1376,7 +1355,7 @@ String sanitizeMdnsHost(String raw) {
   }
   while (clean.startsWith("-")) clean.remove(0, 1);
   while (clean.endsWith("-")) clean.remove(clean.length() - 1);
-  return clean.isEmpty() ? String("musicstation") : clean;
+  return clean.isEmpty() ? String("mplayer") : clean;
 }
 
 String sanitizeFlashUploadPath(String raw) {
@@ -1730,6 +1709,153 @@ bool removeSdDirRecursiveLocked(const String &dirPath) {
   return SD_MMC.rmdir(dirPath.c_str());
 }
 
+void setSdFmtProgress(uint8_t state, const char *phase, const char *curFile,
+                      uint32_t deleted, uint32_t total, uint8_t pct, const char *err = "") {
+  if (!asyncReqMutex || xSemaphoreTake(asyncReqMutex, pdMS_TO_TICKS(100)) != pdTRUE) return;
+  sdFmtProg.state = state;
+  strncpy(sdFmtProg.phase, phase ? phase : "", sizeof(sdFmtProg.phase) - 1);
+  sdFmtProg.phase[sizeof(sdFmtProg.phase) - 1] = '\0';
+  strncpy(sdFmtProg.currentFile, curFile ? curFile : "", sizeof(sdFmtProg.currentFile) - 1);
+  sdFmtProg.currentFile[sizeof(sdFmtProg.currentFile) - 1] = '\0';
+  sdFmtProg.deleted = deleted;
+  sdFmtProg.total = total;
+  sdFmtProg.percent = pct;
+  strncpy(sdFmtProg.error, err ? err : "", sizeof(sdFmtProg.error) - 1);
+  sdFmtProg.error[sizeof(sdFmtProg.error) - 1] = '\0';
+  xSemaphoreGive(asyncReqMutex);
+}
+
+uint32_t countSdEntriesInDir(const String &dirPath) {
+  std::vector<String> subDirs;
+  uint32_t count = 0;
+  if (xSemaphoreTake(sdMutex, pdMS_TO_TICKS(2000)) == pdTRUE) {
+    File dir = SD_MMC.open(dirPath.c_str());
+    if (dir && dir.isDirectory()) {
+      for (File e = dir.openNextFile(); e; e = dir.openNextFile()) {
+        String nm = String(e.name());
+        String full = nm.startsWith("/") ? nm : (dirPath + "/" + nm);
+        if (e.isDirectory()) subDirs.push_back(full);
+        else count++;
+        e.close();
+      }
+      dir.close();
+    } else if (dir) {
+      dir.close();
+    }
+    xSemaphoreGive(sdMutex);
+  }
+  vTaskDelay(1);
+  for (const String &sub : subDirs) {
+    count += countSdEntriesInDir(sub);
+  }
+  return count;
+}
+
+bool wipeSdDirContentsRealtime(const String &dirPath, const char *phaseLabel,
+                               uint32_t &deletedCount, uint32_t totalCount) {
+  std::vector<String> subDirs;
+  std::vector<String> files;
+
+  if (xSemaphoreTake(sdMutex, pdMS_TO_TICKS(2000)) == pdTRUE) {
+    File dir = SD_MMC.open(dirPath.c_str());
+    if (dir && dir.isDirectory()) {
+      for (File e = dir.openNextFile(); e; e = dir.openNextFile()) {
+        String nm = String(e.name());
+        String full = nm.startsWith("/") ? nm : (dirPath + "/" + nm);
+        if (e.isDirectory()) subDirs.push_back(full);
+        else files.push_back(full);
+        e.close();
+      }
+      dir.close();
+    } else if (dir) {
+      dir.close();
+    }
+    xSemaphoreGive(sdMutex);
+  } else {
+    return false;
+  }
+
+  for (const String &f : files) {
+    uint8_t pct = (totalCount > 0) ? (uint8_t)min(95UL, (unsigned long)((deletedCount * 95ULL) / totalCount)) : 50;
+    setSdFmtProgress(SDFMT_RUNNING, phaseLabel, f.c_str(), deletedCount, totalCount, pct);
+    if (xSemaphoreTake(sdMutex, pdMS_TO_TICKS(2000)) == pdTRUE) {
+      SD_MMC.remove(f.c_str());
+      xSemaphoreGive(sdMutex);
+    }
+    deletedCount++;
+    vTaskDelay(pdMS_TO_TICKS(2));
+  }
+
+  for (const String &d : subDirs) {
+    if (!wipeSdDirContentsRealtime(d, phaseLabel, deletedCount, totalCount)) return false;
+    if (xSemaphoreTake(sdMutex, pdMS_TO_TICKS(2000)) == pdTRUE) {
+      SD_MMC.rmdir(d.c_str());
+      xSemaphoreGive(sdMutex);
+    }
+    vTaskDelay(pdMS_TO_TICKS(2));
+  }
+  return true;
+}
+
+void sdFormatWorkerTask(void *param) {
+  (void)param;
+  oledPostAlert("CLEANING SD", "Scanning /songs & /db", "FAT32 kept intact", "", 0, true);
+  setSdFmtProgress(SDFMT_RUNNING, "Scanning /songs and /db...", "", 0, 0, 2);
+
+  uint32_t totalFiles = countSdEntriesInDir(SD_DIR_SONGS) + countSdEntriesInDir(SD_DIR_DB);
+  uint32_t deletedFiles = 0;
+
+  setSdFmtProgress(SDFMT_RUNNING, "Deleting files in /songs...", "", 0, totalFiles, 5);
+  bool ok = wipeSdDirContentsRealtime(SD_DIR_SONGS, "Deleting /songs...", deletedFiles, totalFiles);
+
+  if (ok) {
+    ok = wipeSdDirContentsRealtime(SD_DIR_DB, "Deleting /db...", deletedFiles, totalFiles);
+  }
+
+  if (ok) {
+    setSdFmtProgress(SDFMT_RUNNING, "Rebuilding empty /db & /songs...", "", deletedFiles, totalFiles, 97);
+    if (xSemaphoreTake(sdMutex, pdMS_TO_TICKS(3000)) == pdTRUE) {
+      ensureSdDirLocked(SD_DIR_DB);
+      ensureSdDirLocked(SD_DIR_DB_SONGS);
+      ensureSdDirLocked(SD_DIR_DB_PL);
+      ensureSdDirLocked(SD_DIR_SONGS);
+
+      File inf = SD_MMC.open(SD_INDEX_PATH, FILE_WRITE);
+      if (inf) {
+        inf.print("{\n  \"schema\": 2,\n  \"nextId\": 1,\n  \"updated\": 0,\n  \"folders\": [],\n  \"playlists\": []\n}\n");
+        inf.close();
+      }
+      File sf = SD_MMC.open(SD_SETTINGS_PATH, FILE_WRITE);
+      if (sf) {
+        sf.print(
+          "{\n"
+          "  \"deviceName\": \"MPlayer\",\n"
+          "  \"mdns\": \"mplayer.local\",\n"
+          "  \"wifiMode\": \"STA_AP_FALLBACK\",\n"
+          "  \"requirePin\": false,\n"
+          "  \"defaultRepeat\": \"all\",\n"
+          "  \"spectrumEnabled\": true,\n"
+          "  \"spectrumFftSize\": 256,\n"
+          "  \"shardSizeLimit\": 500\n"
+          "}\n");
+        sf.close();
+      }
+      readSdSpaceLocked(sdTotalBytesCached, sdUsedBytesCached);
+      lastSdStatsRefreshMs = millis();
+      xSemaphoreGive(sdMutex);
+    }
+    setSdFmtProgress(SDFMT_DONE, "Clean complete (FAT32 preserved)", "", deletedFiles, totalFiles, 100);
+    notifyStorage();
+    oledPostAlert("SD CLEANED", "Files erased", "FAT32 intact", "", 3000, false);
+  } else {
+    setSdFmtProgress(SDFMT_FAILED, "Clean failed", "", deletedFiles, totalFiles, 0, "SD access timeout");
+    oledPostAlert("SD CLEAN FAIL", "Check SD card", "", "", 4000, true);
+  }
+
+  sdFormatInProgress = false;
+  vTaskDelete(nullptr);
+}
+
 // Cleans orphaned .part files left by power loss during an upload (MUST hold sdMutex)
 void cleanupStalePartFilesLocked(const String &dirPath, uint8_t depth = 0) {
   if (depth > 3) return;
@@ -1761,17 +1887,14 @@ void cleanupStalePartFilesLocked(const String &dirPath, uint8_t depth = 0) {
   }
 }
 
-bool initSdCard(bool allowFormat = false) {
+bool initSdCard() {
+  const bool allowFormat = false;
   if (!sdMutex) return false;
   if (xSemaphoreTake(sdMutex, pdMS_TO_TICKS(5000)) != pdTRUE) return false;
 
   SD_MMC.end();
   delay(50);
   SD_MMC.setPins(SD_MMC_CLK_PIN, SD_MMC_CMD_PIN, SD_MMC_D0_PIN);
-
-  if (allowFormat) {
-    Serial.println("[SD] Formatting unformatted/exFAT card to FAT32 (please wait)...");
-  }
 
   // Try 40 MHz High-Speed first (2x faster), fall back to 20 MHz if card prefers default speed
   bool mounted = SD_MMC.begin("/sdcard", true, allowFormat, SDMMC_FREQ_HIGHSPEED, SD_MAX_OPEN_FILES);
@@ -1819,7 +1942,7 @@ bool initSdCard(bool allowFormat = false) {
       sf.print(
         "{\n"
         "  \"deviceName\": \"ESP MusicStation\",\n"
-        "  \"mdns\": \"musicstation.local\",\n"
+        "  \"mdns\": \"mplayer.local\",\n"
         "  \"wifiMode\": \"STA_AP_FALLBACK\",\n"
         "  \"requirePin\": false,\n"
         "  \"defaultRepeat\": \"all\",\n"
@@ -2166,14 +2289,14 @@ void loadNetworkAndTimeFromNvs() {
   netCfg.gateway = p.getString("gw", "192.168.0.1");
   netCfg.dns = p.getString("dns", "8.8.8.8");
   netCfg.dns2 = p.getString("dns2", "1.1.1.1");
-  netCfg.apName = p.getString("apName", "MPlayer");
+  netCfg.apName = p.getString("apName", "Mplayer");
   netCfg.apPass = p.getString("apPass", "");
   netCfg.apTimeout = p.getInt("apTo", 180);
   netCfg.mdnsEnabled = p.getBool("mdnsEn", true);
   netCfg.mdnsHost = sanitizeMdnsHost(p.getString("mdns", "mplayer"));
   p.end();
 
-  if (netCfg.apName.isEmpty()) netCfg.apName = "MPlayer";
+  if (netCfg.apName.isEmpty()) netCfg.apName = "Mplayer";
   if (netCfg.apTimeout < 30 || netCfg.apTimeout > 600) netCfg.apTimeout = 180;
 
   p.begin("hubtime", true);
@@ -2275,14 +2398,6 @@ void loadPlayerSettingsFromSd() {
           String pn = doc["pin"].as<const char *>();
           if (!pn.isEmpty()) playerCfg.pin = pn;
         }
-        if (doc["mdns"].is<const char *>()) {
-          String newMdns = sanitizeMdnsHost(String(doc["mdns"].as<const char *>()));
-          if (newMdns != netCfg.mdnsHost) {
-            netCfg.mdnsHost = newMdns;
-            saveNetworkToNvs();
-            pendingMdnsRefresh = true;
-          }
-        }
       }
       f.close();
     }
@@ -2329,7 +2444,7 @@ bool syncRuntimeFromConfigFile(const char *path) {
     String newGw = String(net["gateway"] | "192.168.0.1");
     String newDns1 = String(net["dns1"] | "8.8.8.8");
     String newDns2 = String(net["dns2"] | "1.1.1.1");
-    String newApName = String(net["apSsid"] | "MPlayer");
+    String newApName = String(net["apSsid"] | "Mplayer");
     String newApPass = String(net["apPassword"] | "");
     int newApTo = net["apTimeout"] | netCfg.apTimeout;
     bool newMdnsEn = net["mdnsEnabled"].is<bool>() ? net["mdnsEnabled"].as<bool>() : true;
@@ -2341,7 +2456,7 @@ bool syncRuntimeFromConfigFile(const char *path) {
     newDns1.trim();
     newDns2.trim();
     newApName.trim();
-    if (newApName.isEmpty()) newApName = "MPlayer";
+    if (newApName.isEmpty()) newApName = "Mplayer";
     if (newApTo < 30 || newApTo > 600) newApTo = 180;
 
     if (newDhcp != netCfg.dhcp || (!newDhcp && (newSip != netCfg.staticIp || newMask != netCfg.subnet || newGw != netCfg.gateway || newDns1 != netCfg.dns || newDns2 != netCfg.dns2))) {
@@ -2429,6 +2544,7 @@ void startOrRefreshMdns() {
   }
   if (netCfg.mdnsEnabled && WiFi.status() == WL_CONNECTED) {
     if (MDNS.begin(netCfg.mdnsHost.c_str())) {
+      MDNS.setInstanceName(playerCfg.deviceName);
       MDNS.addService("http", "tcp", 80);
       mdnsRunning = true;
       Serial.printf("[MDNS] Active: http://%s.local\n", netCfg.mdnsHost.c_str());
@@ -3726,6 +3842,8 @@ void buildTelemetryJson(JsonDocument &d) {
   d["rssi"] = rssi;
   d["signalPct"] = sigPct;
   d["mdns"] = netCfg.mdnsHost + ".local";
+  d["mdnsEnabled"] = netCfg.mdnsEnabled;
+  d["apSsid"] = netCfg.apName;
   d["wifiMode"] = "STA_AP_FALLBACK";
   d["ipMode"] = netCfg.dhcp ? "dhcp" : "static";
 
@@ -4020,52 +4138,6 @@ void setupWebServer() {
     restartPending = true;
     oledPostAlert("REBOOTING", "Restart requested", "Please wait...", "", 0, true);
     restartAt = millis() + 600;
-  });
-
-  server.on("/api/fs/sd-format-new", ASYNC_POST, [](AsyncWebServerRequest *req) {
-    if (!isUploadRequestAuthorized(req)) {
-      req->send(401, "application/json", "{\"ok\":false,\"error\":\"Unauthorized\"}");
-      return;
-    }
-    if (sdFormatInProgress || pendingSdFormat || pendingSdRawFormat) {
-      req->send(409, "application/json", "{\"ok\":false,\"error\":\"SD format already in progress\"}");
-      return;
-    }
-    if (sdReady) {
-      req->send(409, "application/json", "{\"ok\":false,\"error\":\"SD card is already mounted and healthy. Format blocked for safety.\"}");
-      return;
-    }
-    if (activeStreamCount > 0 || sdUploadSession.active) {
-      req->send(409, "application/json", "{\"ok\":false,\"error\":\"SD card busy\"}");
-      return;
-    }
-    sdFormatInProgress = true;
-    sdFormatResult = SDFMT_RUNNING;
-    pendingSdRawFormat = true;
-    req->send(200, "application/json", "{\"ok\":true}");
-  });
-
-  server.on("/api/fs/sd-format-status", ASYNC_GET, [](AsyncWebServerRequest *req) {
-    if (!isUploadRequestAuthorized(req)) {
-      req->send(401, "application/json", "{\"ok\":false,\"error\":\"Unauthorized\"}");
-      return;
-    }
-    const char *st = "idle";
-    switch (sdFormatResult) {
-      case SDFMT_RUNNING: st = "running"; break;
-      case SDFMT_DONE: st = "done"; break;
-      case SDFMT_ALREADY_FAT32: st = "already_fat32"; break;
-      case SDFMT_FAILED: st = "failed"; break;
-      default: st = "idle"; break;
-    }
-    JsonDocument d(&psramAllocator);
-    d["inProgress"] = (bool)sdFormatInProgress;
-    d["sdOk"] = sdReady;
-    d["status"] = st;
-    AsyncResponseStream *res = req->beginResponseStream("application/json");
-    res->addHeader("Cache-Control", "no-store");
-    serializeJson(d, *res);
-    req->send(res);
   });
 
   server.on("/api/fs/list", ASYNC_GET, [](AsyncWebServerRequest *req) {
@@ -4830,21 +4902,45 @@ void setupWebServer() {
       req->send(401, "application/json", "{\"ok\":false,\"error\":\"Invalid PIN\"}");
       return;
     }
-    if (sdFormatInProgress || pendingSdFormat || pendingSdRawFormat) {
-      req->send(409, "application/json", "{\"ok\":false,\"error\":\"SD format already in progress\"}");
+    if (sdFormatInProgress || pendingSdFormat) {
+      req->send(409, "application/json", "{\"ok\":false,\"error\":\"SD cleanup already in progress\"}");
       return;
     }
     if (!sdReady) {
-      req->send(503, "application/json", "{\"ok\":false,\"error\":\"SD not mounted. Open /upload as Admin to safely format a new card.\"}");
+      req->send(503, "application/json", "{\"ok\":false,\"error\":\"SD card not mounted\"}");
       return;
     }
-    if (activeStreamCount > 0 || sdUploadSession.active) {
-      req->send(409, "application/json", "{\"ok\":false,\"error\":\"Stop playback and uploads before formatting\"}");
+    if (activeStreamCount > 0 || sdUploadSession.active || turboUploadActive) {
+      req->send(409, "application/json", "{\"ok\":false,\"error\":\"Stop playback and uploads first\"}");
       return;
     }
     sdFormatInProgress = true;
+    setSdFmtProgress(SDFMT_RUNNING, "Starting cleanup...", "", 0, 0, 1);
     pendingSdFormat = true;
     req->send(200, "application/json", "{\"ok\":true}");
+  });
+
+  server.on("/api/sd/format-status", ASYNC_GET, [](AsyncWebServerRequest *req) {
+    JsonDocument d(&psramAllocator);
+    d["inProgress"] = (bool)sdFormatInProgress;
+    if (asyncReqMutex && xSemaphoreTake(asyncReqMutex, pdMS_TO_TICKS(200)) == pdTRUE) {
+      const char *st = (sdFmtProg.state == SDFMT_RUNNING)  ? "running"
+                       : (sdFmtProg.state == SDFMT_DONE)   ? "done"
+                       : (sdFmtProg.state == SDFMT_FAILED) ? "failed"
+                                                           : "idle";
+      d["state"] = st;
+      d["phase"] = (const char *)sdFmtProg.phase;
+      d["currentFile"] = (const char *)sdFmtProg.currentFile;
+      d["deleted"] = sdFmtProg.deleted;
+      d["total"] = sdFmtProg.total;
+      d["percent"] = sdFmtProg.percent;
+      d["error"] = (const char *)sdFmtProg.error;
+      xSemaphoreGive(asyncReqMutex);
+    }
+    AsyncResponseStream *res = req->beginResponseStream("application/json");
+    res->addHeader("Cache-Control", "no-store");
+    serializeJson(d, *res);
+    req->send(res);
   });
 
   // Restart Device (config.html calls /api/system/restart)
@@ -5211,60 +5307,13 @@ void loop() {
     runWifiConfigPortal(true, true);
   }
 
-  // A. Safe Brand-New / exFAT -> FAT32 Format (from Admin /upload only)
-  if (pendingSdRawFormat && activeStreamCount == 0 && !sdUploadSession.active) {
-    pendingSdRawFormat = false;
-    oledPostAlert("CHECKING SD", "Safety probe...", "Do not power off", "", 0, true);
-
-    // SAFETY CHECK 1: Try read-safe mount FIRST — never wipe a valid FAT32 card!
-    if (initSdCard(false)) {
-      Serial.println("[SD] SAFETY ABORT: Card is already valid FAT32. Mounted without wiping!");
-      loadPlayerSettingsFromSd();
-      sdFormatResult = SDFMT_ALREADY_FAT32;
-      notifyStorage();
-      oledPostAlert("SD ALREADY OK", "FAT32 card found", "Format skipped!", "", 4000, false);
-    } else {
-      // SAFETY CHECK 2: Confirmed unformatted / exFAT -> format to FAT32 & create folders
-      oledPostAlert("FORMATTING SD", "Creating FAT32...", "Wait 10-30 sec", "Do not power off", 0, true);
-      if (initSdCard(true)) {
-        loadPlayerSettingsFromSd();
-        sdFormatResult = SDFMT_DONE;
-        notifyStorage();
-        oledPostAlert("SD FORMATTED", "FAT32 Ready!", "", "", 3000, false);
-      } else {
-        sdFormatResult = SDFMT_FAILED;
-        oledPostAlert("FORMAT FAILED", "Check SD card", "or format on PC", "", 4000, true);
-      }
-    }
-    sdFormatInProgress = false;
-  }
-
-  // B. Safe Folder Wipe for Already-Mounted Card (from config.html /api/sd/format)
-  if (pendingSdFormat && activeStreamCount == 0 && !sdUploadSession.active) {
+  // Safe Folder Wipe for Already-Mounted Card (from config.html /api/sd/format)
+  if (pendingSdFormat && activeStreamCount == 0 && !sdUploadSession.active && !turboUploadActive) {
     pendingSdFormat = false;
-    oledPostAlert("FORMATTING SD", "Wiping songs & DB", "Do not power off", "", 0, true);
-
-    if (xSemaphoreTake(sdMutex, pdMS_TO_TICKS(5000)) == pdTRUE) {
-      sdReady = false;  // Temporarily block all other SD routes while wiping
-      removeSdDirRecursiveLocked(SD_DIR_SONGS);
-      removeSdDirRecursiveLocked(SD_DIR_DB);
-      ensureSdDirLocked(SD_DIR_DB);
-      ensureSdDirLocked(SD_DIR_DB_SONGS);
-      ensureSdDirLocked(SD_DIR_DB_PL);
-      ensureSdDirLocked(SD_DIR_SONGS);
-      File inf = SD_MMC.open(SD_INDEX_PATH, FILE_WRITE);
-      if (inf) {
-        inf.print("{\n  \"schema\": 2,\n  \"nextId\": 1,\n  \"updated\": 0,\n  \"folders\": [],\n  \"playlists\": []\n}\n");
-        inf.close();
-      }
-      readSdSpaceLocked(sdTotalBytesCached, sdUsedBytesCached);
-      lastSdStatsRefreshMs = millis();
-      sdReady = true;
-      xSemaphoreGive(sdMutex);
+    if (xTaskCreatePinnedToCore(sdFormatWorkerTask, "sdFmtTask", 6144, nullptr, 1, nullptr, 1) != pdPASS) {
+      setSdFmtProgress(SDFMT_FAILED, "Failed to start task", "", 0, 0, 0, "Low memory");
+      sdFormatInProgress = false;
     }
-    sdFormatInProgress = false;
-    notifyStorage();
-    oledPostAlert("SD FORMATTED", "Card ready", "", "", 3000, false);
   }
 
   // 6. Launch WiFiManager AP Portal safely after HTTP response flushes

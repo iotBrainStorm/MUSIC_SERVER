@@ -114,7 +114,6 @@
         z-index: 0;
         overflow: hidden;
         pointer-events: none;
-        contain: strict;
         background:
           radial-gradient(
             circle at 18% 18%,
@@ -135,9 +134,7 @@
         background-position: center;
         background-size: cover;
         opacity: 0;
-        transform: translateZ(0);
         transition: opacity 1.35s cubic-bezier(0.22, 1, 0.36, 1);
-        will-change: opacity;
       }
 
       .bg-art-layer.active {
@@ -178,8 +175,11 @@
 
       .glass-panel {
         background: var(--glass-bg);
-        backdrop-filter: blur(18px) saturate(155%);
-        -webkit-backdrop-filter: blur(18px) saturate(155%);
+        backdrop-filter: blur(16px) saturate(145%);
+        -webkit-backdrop-filter: blur(16px) saturate(145%);
+        background-clip: padding-box;
+        backface-visibility: hidden;
+        -webkit-backface-visibility: hidden;
         border: 1px solid var(--glass-border);
         border-radius: var(--radius-xl);
         box-shadow: var(--shadow-glass);
@@ -211,7 +211,6 @@
         display: grid;
         place-items: center;
         color: #ffffff;
-        filter: drop-shadow(0 0 8px rgba(255, 255, 255, 0.32));
       }
 
       .brand-dot svg {
@@ -291,7 +290,6 @@
       .icon-btn:hover {
         color: #ffffff;
         transform: scale(1.08);
-        filter: drop-shadow(0 0 8px rgba(255, 255, 255, 0.45));
       }
 
       .icon-btn:active {
@@ -338,7 +336,6 @@
         flex-direction: column;
         padding: 14px 12px;
         min-height: 0;
-        contain: layout style;
       }
 
       .nav-section {
@@ -497,7 +494,6 @@
         flex-direction: column;
         min-height: 0;
         overflow: hidden;
-        contain: layout style;
       }
 
       .tracks-header {
@@ -534,9 +530,6 @@
         gap: 4px;
         flex: 1;
         overflow-x: hidden;
-        contain: strict;
-        transform: translateZ(0);
-        will-change: scroll-position;
       }
 
       #trackList.is-scrolling .track-row {
@@ -552,9 +545,6 @@
         border-radius: var(--radius-md);
         border: 1px solid transparent;
         cursor: pointer;
-        content-visibility: auto;
-        contain-intrinsic-block-size: 56px;
-        contain: layout style paint;
         transition: background-color 0.12s ease;
       }
 
@@ -585,7 +575,6 @@
         flex-shrink: 0;
         color: var(--text-muted);
         isolation: isolate;
-        contain: strict;
       }
 
       .track-thumb-fallback {
@@ -714,7 +703,6 @@
         min-height: 0;
         overflow-y: auto;
         gap: 13px;
-        contain: layout style;
       }
 
       /* === Premium Hero Album Artwork === */
@@ -735,15 +723,13 @@
         border-radius: 36px;
         background-position: center;
         background-size: cover;
-        filter: blur(18px);
         opacity: 0;
-        transform: scale(0.95) translateZ(0);
+        transform: scale(0.96);
         transition:
           opacity 1.15s cubic-bezier(0.22, 1, 0.36, 1),
           transform 0.5s cubic-bezier(0.22, 1, 0.36, 1);
         pointer-events: none;
         z-index: 0;
-        will-change: opacity;
       }
 
       .art-glow-layer.active {
@@ -752,7 +738,7 @@
 
       .art-showcase.is-playing .art-glow-layer.active {
         opacity: 0.84;
-        transform: scale(1.03) translateZ(0);
+        transform: scale(1.02);
       }
 
       .art-stage {
@@ -1002,7 +988,6 @@
         padding: 6px 10px 5px;
         margin-bottom: 8px;
         overflow: hidden;
-        contain: layout style paint;
         cursor: pointer;
         user-select: none;
         transition:
@@ -1141,7 +1126,6 @@
       .ctrl-btn:hover {
         color: #ffffff;
         transform: scale(1.1);
-        filter: drop-shadow(0 0 9px rgba(255, 255, 255, 0.48));
       }
 
       .ctrl-btn:active {
@@ -1150,7 +1134,6 @@
 
       .ctrl-btn.active {
         color: #ffffff;
-        filter: drop-shadow(0 0 10px rgba(255, 255, 255, 0.58));
       }
 
       .ctrl-btn.active::after {
@@ -1364,7 +1347,6 @@
       .icon-mini:hover {
         color: #ffffff;
         transform: scale(1.1);
-        filter: drop-shadow(0 0 8px rgba(255, 255, 255, 0.48));
       }
 
       .icon-mini:active {
@@ -1373,7 +1355,6 @@
 
       .icon-mini.active {
         color: #ffffff;
-        filter: drop-shadow(0 0 8px rgba(255, 255, 255, 0.5));
       }
 
       .icon-mini.active::after {
@@ -1534,19 +1515,9 @@
         }
 
         .app {
-          position: relative;
-          z-index: 1;
-          height: 100dvh;
-          max-width: 1540px;
-          margin: 0 auto;
-          padding: 16px;
-          display: grid;
-          grid-template-columns: minmax(0, 1fr);
-          grid-template-rows: auto 1fr;
-          gap: 14px;
-          opacity: 1;
-          visibility: visible;
-          transition: opacity 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+          padding: 10px 10px calc(10px + env(safe-area-inset-bottom));
+          grid-template-rows: auto 1fr auto;
+          gap: 10px;
         }
 
         .topbar {
@@ -1684,38 +1655,84 @@
           display: flex;
           flex-direction: column;
           gap: 8px;
+          flex-shrink: 0;
         }
 
         .mini-player {
+          position: relative;
           display: none;
           align-items: center;
-          gap: 10px;
-          padding: 7px 10px;
-          border-radius: 16px;
+          gap: 11px;
+          padding: 8px 10px 10px;
+          border-radius: 18px;
+          overflow: hidden;
+          background: linear-gradient(
+            135deg,
+            rgba(24, 30, 48, 0.78),
+            rgba(12, 16, 28, 0.72)
+          );
+          border: 1px solid rgba(255, 255, 255, 0.2);
+          box-shadow:
+            0 12px 30px rgba(0, 0, 0, 0.4),
+            inset 0 1px 0 rgba(255, 255, 255, 0.22);
           cursor: pointer;
+          transition:
+            transform 0.14s ease,
+            border-color 0.16s ease;
+        }
+
+        .mini-player:active {
+          transform: scale(0.985);
         }
 
         .app:not([data-tab="player"]) .mini-player.has-track {
           display: flex;
         }
 
-        .mini-art {
-          width: 40px;
-          height: 40px;
-          border-radius: 10px;
-          object-fit: cover;
-          background: rgba(255, 255, 255, 0.08);
+        .mini-art-wrap {
+          position: relative;
+          width: 42px;
+          height: 42px;
+          border-radius: 11px;
+          overflow: hidden;
           flex-shrink: 0;
+          background: rgba(255, 255, 255, 0.08);
+          border: 1px solid rgba(255, 255, 255, 0.16);
+          display: grid;
+          place-items: center;
+        }
+
+        .mini-art {
+          width: 100%;
+          height: 100%;
+          object-fit: cover;
+          display: block;
+        }
+
+        .mini-art[hidden],
+        .mini-art-fallback[hidden] {
+          display: none;
+        }
+
+        .mini-art-fallback svg {
+          width: 18px;
+          height: 18px;
+          color: var(--text-muted);
         }
 
         .mini-info {
           min-width: 0;
           flex: 1;
+          display: flex;
+          flex-direction: column;
+          gap: 2px;
         }
 
         .mini-title {
-          font-size: 0.85rem;
-          font-weight: 600;
+          font-size: 0.86rem;
+          font-weight: 700;
+          letter-spacing: -0.01em;
+          color: #ffffff;
           white-space: nowrap;
           overflow: hidden;
           text-overflow: ellipsis;
@@ -1729,6 +1746,13 @@
           text-overflow: ellipsis;
         }
 
+        .mini-actions {
+          display: flex;
+          align-items: center;
+          gap: 4px;
+          flex-shrink: 0;
+        }
+
         .mini-play-btn {
           width: 36px;
           height: 36px;
@@ -1738,12 +1762,53 @@
           color: #0b0f19;
           display: grid;
           place-items: center;
-          flex-shrink: 0;
           cursor: pointer;
+          box-shadow: 0 4px 14px rgba(255, 255, 255, 0.25);
+          transition: transform 0.12s ease;
         }
 
-        .mini-play-btn:active {
-          transform: scale(0.92);
+        .mini-next-btn {
+          width: 32px;
+          height: 32px;
+          border-radius: 50%;
+          border: none;
+          background: transparent;
+          color: rgba(255, 255, 255, 0.86);
+          display: grid;
+          place-items: center;
+          cursor: pointer;
+          transition:
+            transform 0.12s ease,
+            background 0.14s ease;
+        }
+
+        .mini-play-btn:active,
+        .mini-next-btn:active {
+          transform: scale(0.9);
+        }
+
+        .mini-progress {
+          position: absolute;
+          left: 12px;
+          right: 12px;
+          bottom: 0;
+          height: 2.5px;
+          border-radius: 99px;
+          background: rgba(255, 255, 255, 0.14);
+          overflow: hidden;
+          pointer-events: none;
+        }
+
+        .mini-progress-fill {
+          height: 100%;
+          width: 0%;
+          border-radius: 99px;
+          background: linear-gradient(
+            90deg,
+            rgba(255, 255, 255, 0.75),
+            #ffffff
+          );
+          transition: width 0.2s linear;
         }
 
         .tab-bar {
@@ -1751,22 +1816,32 @@
           grid-template-columns: repeat(3, 1fr);
           gap: 6px;
           padding: 5px;
-          border-radius: 17px;
+          border-radius: 20px;
+          background: rgba(12, 16, 28, 0.74);
+          border: 1px solid rgba(255, 255, 255, 0.16);
         }
 
         .tab-btn {
-          height: 42px;
-          display: grid;
-          place-items: center;
-          border-radius: 13px;
+          height: 48px;
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          justify-content: center;
+          gap: 3px;
+          border-radius: 15px;
           border: 1px solid transparent;
           background: transparent;
-          color: var(--text-secondary);
+          color: var(--text-muted);
           cursor: pointer;
           transition:
-            background 0.15s,
-            color 0.15s,
-            border-color 0.15s;
+            background 0.18s ease,
+            color 0.18s ease,
+            border-color 0.18s ease,
+            transform 0.12s ease;
+        }
+
+        .tab-btn:active {
+          transform: scale(0.95);
         }
 
         .tab-btn svg {
@@ -1774,10 +1849,24 @@
           height: 19px;
         }
 
+        .tab-label {
+          font-size: 0.65rem;
+          font-weight: 600;
+          letter-spacing: 0.02em;
+          line-height: 1;
+        }
+
         .tab-btn.active {
-          background: rgba(255, 255, 255, 0.18);
-          border-color: var(--glass-border-strong);
-          color: var(--text-primary);
+          background: linear-gradient(
+            180deg,
+            rgba(255, 255, 255, 0.2),
+            rgba(255, 255, 255, 0.11)
+          );
+          border-color: rgba(255, 255, 255, 0.26);
+          color: #ffffff;
+          box-shadow:
+            0 4px 14px rgba(0, 0, 0, 0.22),
+            inset 0 1px 0 rgba(255, 255, 255, 0.24);
         }
       }
     </style>
@@ -2325,36 +2414,78 @@
       <!-- Mobile Bottom Navigation + Mini Player -->
       <div class="mobile-dock">
         <div id="miniPlayer" class="mini-player glass-panel">
-          <img id="miniArt" class="mini-art" alt="" hidden />
+          <div class="mini-art-wrap">
+            <img id="miniArt" class="mini-art" alt="" hidden />
+            <div
+              id="miniArtFallback"
+              class="mini-art-fallback"
+              aria-hidden="true"
+            >
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.9"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M9 18V5l12-2v13"></path>
+                <circle cx="6" cy="18" r="3"></circle>
+                <circle cx="18" cy="16" r="3"></circle>
+              </svg>
+            </div>
+          </div>
+
           <div class="mini-info">
             <div id="miniTitle" class="mini-title"></div>
             <div id="miniArtist" class="mini-artist"></div>
           </div>
-          <button
-            id="miniPlayBtn"
-            class="mini-play-btn"
-            aria-label="Play / Pause"
-          >
-            <svg
-              id="miniIconPlay"
-              viewBox="0 0 24 24"
-              width="17"
-              height="17"
-              fill="currentColor"
+
+          <div class="mini-actions">
+            <button
+              id="miniPlayBtn"
+              class="mini-play-btn"
+              aria-label="Play / Pause"
             >
-              <path d="M8 5v14l11-7z"></path>
-            </svg>
-            <svg
-              id="miniIconPause"
-              viewBox="0 0 24 24"
-              width="17"
-              height="17"
-              fill="currentColor"
-              style="display: none"
+              <svg
+                id="miniIconPlay"
+                viewBox="0 0 24 24"
+                width="16"
+                height="16"
+                fill="currentColor"
+              >
+                <path d="M8 5v14l11-7z"></path>
+              </svg>
+              <svg
+                id="miniIconPause"
+                viewBox="0 0 24 24"
+                width="16"
+                height="16"
+                fill="currentColor"
+                style="display: none"
+              >
+                <path d="M6 5h4v14H6zm8 0h4v14h-4z"></path>
+              </svg>
+            </button>
+            <button
+              id="miniNextBtn"
+              class="mini-next-btn"
+              aria-label="Next Track"
             >
-              <path d="M6 5h4v14H6zm8 0h4v14h-4z"></path>
-            </svg>
-          </button>
+              <svg
+                viewBox="0 0 24 24"
+                width="18"
+                height="18"
+                fill="currentColor"
+              >
+                <path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"></path>
+              </svg>
+            </button>
+          </div>
+
+          <div class="mini-progress" aria-hidden="true">
+            <div id="miniProgressFill" class="mini-progress-fill"></div>
+          </div>
         </div>
 
         <nav class="tab-bar glass-panel" aria-label="Views">
@@ -2369,10 +2500,13 @@
               fill="none"
               stroke="currentColor"
               stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
             >
               <circle cx="12" cy="12" r="10"></circle>
               <polygon points="10 8 16 12 10 16 10 8"></polygon>
             </svg>
+            <span class="tab-label">Player</span>
           </button>
           <button
             class="tab-btn"
@@ -2385,11 +2519,14 @@
               fill="none"
               stroke="currentColor"
               stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
             >
               <path d="M9 18V5l12-2v13"></path>
               <circle cx="6" cy="18" r="3"></circle>
               <circle cx="18" cy="16" r="3"></circle>
             </svg>
+            <span class="tab-label">Tracks</span>
           </button>
           <button
             class="tab-btn"
@@ -2402,11 +2539,14 @@
               fill="none"
               stroke="currentColor"
               stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
             >
               <path
                 d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"
               ></path>
             </svg>
+            <span class="tab-label">Library</span>
           </button>
         </nav>
       </div>
@@ -2946,6 +3086,10 @@
         const val = parseFloat(el.value) || 0;
         const pct = max > min ? ((val - min) / (max - min)) * 100 : 0;
         el.style.setProperty("--pct", `${pct.toFixed(2)}%`);
+        if (el === seekBar) {
+          const mf = $("miniProgressFill");
+          if (mf) mf.style.width = `${pct.toFixed(2)}%`;
+        }
       }
 
       // === Non-Blocking Persistent State ===
@@ -3294,9 +3438,11 @@
             $("art").hidden = false;
             $("miniArt").src = cachedArt;
             $("miniArt").hidden = false;
+            $("miniArtFallback").hidden = true;
             $("artFallback").classList.remove("visible");
           } else {
             $("artFallback").classList.add("visible");
+            $("miniArtFallback").hidden = false;
           }
           if (cachedAmbient) {
             const cssUrl = `url("${cachedAmbient}")`;
@@ -3360,7 +3506,7 @@
       });
 
       $("miniPlayer").onclick = (e) => {
-        if (e.target.closest("#miniPlayBtn")) return;
+        if (e.target.closest("#miniPlayBtn, #miniNextBtn")) return;
         setMobileTab("player");
       };
 
@@ -3754,6 +3900,7 @@
           img.hidden = false;
           miniArt.src = artUrl;
           miniArt.hidden = false;
+          $("miniArtFallback").hidden = true;
           fallback.classList.remove("visible");
 
           const bSeq = ++backdropSeq;
@@ -3774,6 +3921,7 @@
           img.hidden = true;
           miniArt.removeAttribute("src");
           miniArt.hidden = true;
+          $("miniArtFallback").hidden = false;
           fallback.classList.add("visible");
           ++backdropSeq;
           crossfadeAmbient(null, [190, 215, 255], "");
@@ -5600,6 +5748,10 @@
 
       $("btnPlayPause").onclick = togglePlayPause;
       $("miniPlayBtn").onclick = togglePlayPause;
+      $("miniNextBtn").onclick = (e) => {
+        e.stopPropagation();
+        playNext();
+      };
       $("btnNext").onclick = playNext;
       $("btnPrev").onclick = playPrev;
       $("btnSync").onclick = () => loadDb(true);

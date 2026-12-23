@@ -741,7 +741,7 @@ char ufStatusMsg[96] = "";
 static constexpr uint8_t MAX_TRACKED_CLIENTS = 10;
 struct TrackedClient {
   bool active = false;
-  char ip[16] = "";
+  char ip[24] = "";
   char agent[24] = "";
   char activity[20] = "";
   unsigned long firstSeenMs = 0;
@@ -751,8 +751,38 @@ static TrackedClient trackedClients[MAX_TRACKED_CLIENTS];
 
 void touchClientActivity(AsyncWebServerRequest *req, const char *activity) {
   if (!req || !req->client() || !asyncReqMutex) return;
-  char ipBuf[16];
-  snprintf(ipBuf, sizeof(ipBuf), "%s", req->client()->remoteIP().toString().c_str());
+
+  IPAddress remIp = req->client()->remoteIP();
+  bool viaGateway = (remIp == WiFi.gatewayIP());
+  String resolvedIp = remIp.toString();
+
+  // If behind a reverse proxy on the gateway, read the forwarded real IP
+  if (viaGateway) {
+    if (req->hasHeader("X-Forwarded-For")) {
+      String xff = req->getHeader("X-Forwarded-For")->value();
+      int comma = xff.indexOf(',');
+      if (comma > 0) xff = xff.substring(0, comma);
+      xff.trim();
+      if (!xff.isEmpty()) {
+        resolvedIp = xff;
+        viaGateway = false;
+      }
+    } else if (req->hasHeader("X-Real-IP")) {
+      String xri = req->getHeader("X-Real-IP")->value();
+      xri.trim();
+      if (!xri.isEmpty()) {
+        resolvedIp = xri;
+        viaGateway = false;
+      }
+    }
+  }
+
+  char ipBuf[24];
+  if (viaGateway) {
+    snprintf(ipBuf, sizeof(ipBuf), "%s (NAT)", resolvedIp.c_str());
+  } else {
+    snprintf(ipBuf, sizeof(ipBuf), "%s", resolvedIp.c_str());
+  }
 
   const char *agentLabel = "Web Client";
   if (req->hasHeader("User-Agent")) {
@@ -770,7 +800,9 @@ void touchClientActivity(AsyncWebServerRequest *req, const char *activity) {
     int slot = -1;
     int oldest = 0;
     for (int i = 0; i < MAX_TRACKED_CLIENTS; i++) {
-      if (trackedClients[i].active && strcmp(trackedClients[i].ip, ipBuf) == 0) {
+      // Differentiate multiple NAT clients by IP + browser agent
+      bool sameClient = trackedClients[i].active && strcmp(trackedClients[i].ip, ipBuf) == 0 && (!viaGateway || strcmp(trackedClients[i].agent, agentLabel) == 0);
+      if (sameClient) {
         slot = i;
         break;
       }
@@ -778,13 +810,16 @@ void touchClientActivity(AsyncWebServerRequest *req, const char *activity) {
       if (trackedClients[i].lastSeenMs < trackedClients[oldest].lastSeenMs) oldest = i;
     }
     if (slot < 0) slot = oldest;
-    if (!trackedClients[slot].active || strcmp(trackedClients[slot].ip, ipBuf) != 0) {
+    if (!trackedClients[slot].active || strcmp(trackedClients[slot].ip, ipBuf) != 0 || (viaGateway && strcmp(trackedClients[slot].agent, agentLabel) != 0)) {
       trackedClients[slot].active = true;
       trackedClients[slot].firstSeenMs = now;
       strncpy(trackedClients[slot].ip, ipBuf, sizeof(trackedClients[slot].ip) - 1);
+      trackedClients[slot].ip[sizeof(trackedClients[slot].ip) - 1] = '\0';
     }
     strncpy(trackedClients[slot].agent, agentLabel, sizeof(trackedClients[slot].agent) - 1);
+    trackedClients[slot].agent[sizeof(trackedClients[slot].agent) - 1] = '\0';
     strncpy(trackedClients[slot].activity, activity, sizeof(trackedClients[slot].activity) - 1);
+    trackedClients[slot].activity[sizeof(trackedClients[slot].activity) - 1] = '\0';
     trackedClients[slot].lastSeenMs = now;
     xSemaphoreGive(asyncReqMutex);
   }
@@ -1733,6 +1768,10 @@ uint32_t countSdEntriesInDir(const String &dirPath) {
     if (dir && dir.isDirectory()) {
       for (File e = dir.openNextFile(); e; e = dir.openNextFile()) {
         String nm = String(e.name());
+        if (nm == "." || nm == "..") {
+          e.close();
+          continue;
+        }
         String full = nm.startsWith("/") ? nm : (dirPath + "/" + nm);
         if (e.isDirectory()) subDirs.push_back(full);
         else count++;
@@ -1761,6 +1800,10 @@ bool wipeSdDirContentsRealtime(const String &dirPath, const char *phaseLabel,
     if (dir && dir.isDirectory()) {
       for (File e = dir.openNextFile(); e; e = dir.openNextFile()) {
         String nm = String(e.name());
+        if (nm == "." || nm == "..") {
+          e.close();
+          continue;
+        }
         String full = nm.startsWith("/") ? nm : (dirPath + "/" + nm);
         if (e.isDirectory()) subDirs.push_back(full);
         else files.push_back(full);
@@ -2409,7 +2452,8 @@ void loadPlayerSettingsFromSd() {
           if (!dn.isEmpty()) playerCfg.deviceName = dn;
         }
         if (doc["requirePin"].is<bool>()) {
-          playerCfg.requirePin = doc["requirePin"].as<bool>();
+          // playerCfg.requirePin = doc["requirePin"].as<bool>();
+          playerCfg.requirePin = false;
         }
         if (doc["pin"].is<const char *>()) {
           String pn = doc["pin"].as<const char *>();
@@ -2450,7 +2494,8 @@ bool syncRuntimeFromConfigFile(const char *path) {
     if (!dn.isEmpty()) playerCfg.deviceName = dn;
   }
   if (doc["requirePin"].is<bool>()) {
-    playerCfg.requirePin = doc["requirePin"].as<bool>();
+    // playerCfg.requirePin = doc["requirePin"].as<bool>();
+    playerCfg.requirePin = false;
   }
 
   if (doc["network"].is<JsonObject>()) {
@@ -4473,6 +4518,7 @@ void setupWebServer() {
       notifyStorage();
       req->send(200, "application/json", "{\"ok\":true}");
     } else {
+      Serial.printf("[SD] mkdir failed: path=%s sdReady=%d\n", dirPath.c_str(), sdReady ? 1 : 0);
       req->send(500, "application/json", "{\"ok\":false,\"error\":\"Failed to create folder\"}");
     }
   });

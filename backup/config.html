@@ -64,6 +64,10 @@
         pointer-events: none;
       }
 
+      [hidden] {
+        display: none !important;
+      }
+
       html.booting .bg-art-layer {
         transition: none !important;
       }
@@ -272,62 +276,6 @@
         align-items: center;
         gap: 8px;
         flex-shrink: 0;
-      }
-
-      .link-pill {
-        display: inline-flex;
-        align-items: center;
-        gap: 8px;
-        height: 34px;
-        padding: 0 13px;
-        border-radius: var(--radius-pill);
-        border: 1px solid var(--glass-border);
-        background: rgba(255, 255, 255, 0.09);
-        color: var(--text-primary);
-        font-size: 0.8rem;
-        font-weight: 600;
-        cursor: pointer;
-        white-space: nowrap;
-        max-width: 220px;
-        transition:
-          background 0.16s,
-          border-color 0.16s,
-          transform 0.12s;
-      }
-
-      .link-pill:hover {
-        background: rgba(255, 255, 255, 0.16);
-        border-color: var(--glass-border-strong);
-      }
-
-      .link-pill:active {
-        transform: scale(0.96);
-      }
-
-      .link-pill.linked {
-        background: rgba(34, 197, 94, 0.16);
-        border-color: rgba(134, 239, 172, 0.4);
-      }
-
-      .link-dot {
-        width: 7px;
-        height: 7px;
-        border-radius: 50%;
-        background: rgba(255, 255, 255, 0.42);
-        flex-shrink: 0;
-      }
-
-      .link-pill.linked .link-dot {
-        background: #4ade80;
-        box-shadow: 0 0 8px rgba(74, 222, 128, 0.85);
-      }
-
-      #rootState {
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-        font-size: 0.78rem;
-        font-weight: 600;
       }
 
       .icon-btn {
@@ -1933,62 +1881,6 @@
         }
       }
 
-      @media (max-width: 959px) {
-        .workspace {
-          grid-template-columns: 1fr;
-          grid-template-rows: auto 1fr;
-        }
-        .sidebar {
-          padding: 10px 12px;
-          gap: 10px;
-          overflow: visible;
-        }
-        .sidebar .side-block + .side-block {
-          display: none;
-        }
-        .nav-list {
-          flex-direction: row;
-          overflow-x: auto;
-          scrollbar-width: none;
-        }
-        .nav-list::-webkit-scrollbar {
-          display: none;
-        }
-        .nav-item-btn {
-          width: auto;
-          white-space: nowrap;
-          padding: 8px 12px;
-        }
-        .nav-badge {
-          display: none;
-        }
-        .cfg-grid,
-        .cfg-grid.cols-3,
-        .cfg-grid.cols-4,
-        .field-grid,
-        .field-grid.cols-3 {
-          grid-template-columns: 1fr;
-        }
-        .cfg-card.span-2,
-        .field.span-2 {
-          grid-column: span 1;
-        }
-        .search-wrap {
-          display: none;
-        }
-        .link-pill {
-          display: none;
-        }
-        .panel-subtitle {
-          display: none;
-        }
-        .sd-layout {
-          grid-template-columns: 1fr;
-        }
-        .sd-actions-row .spacer {
-          display: none;
-        }
-      }
       #adminLiveClock {
         height: 30px;
         padding: 0 11px;
@@ -2338,6 +2230,54 @@
         }
       }
 
+      /* === Strictly Desktop-Only Gate === */
+      .desktop-only-gate {
+        display: none;
+        position: fixed;
+        inset: 0;
+        z-index: 100;
+        padding: 24px;
+        align-items: center;
+        justify-content: center;
+      }
+
+      .desktop-only-card {
+        width: min(400px, 100%);
+        padding: 26px 22px;
+        text-align: center;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 12px;
+      }
+
+      .desktop-only-card svg {
+        width: 40px;
+        height: 40px;
+        color: var(--accent-info);
+      }
+
+      .desktop-only-card h2 {
+        font-size: 1.08rem;
+        font-weight: 700;
+      }
+
+      .desktop-only-card p {
+        font-size: 0.84rem;
+        line-height: 1.5;
+        color: var(--text-secondary);
+      }
+
+      @media (max-width: 1023px), (hover: none) and (pointer: coarse) {
+        .app,
+        .modal-backdrop {
+          display: none !important;
+        }
+        .desktop-only-gate {
+          display: flex !important;
+        }
+      }
+
       @media (max-width: 959px) {
         .viz-grid {
           grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -2361,6 +2301,32 @@
     <div class="bg-stage" aria-hidden="true">
       <div id="bgLayerA" class="bg-art-layer"></div>
       <div class="bg-scrim"></div>
+    </div>
+
+    <!-- Desktop-Only Gate -->
+    <div id="desktopOnlyGate" class="desktop-only-gate">
+      <div class="desktop-only-card glass-panel">
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.8"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <rect x="2" y="3" width="20" height="14" rx="2"></rect>
+          <line x1="8" y1="21" x2="16" y2="21"></line>
+          <line x1="12" y1="17" x2="12" y2="21"></line>
+        </svg>
+        <h2>Desktop Browser Required</h2>
+        <p>
+          MPlayer Configuration is available strictly on desktop screens (1024px
+          or wider). Please open this page on a PC or laptop.
+        </p>
+        <a href="player.html" class="glass-btn primary" style="margin-top: 4px">
+          Back to Music Player
+        </a>
+      </div>
     </div>
 
     <div class="app" id="appRoot">
@@ -2406,16 +2372,6 @@
         </div>
 
         <nav class="top-actions">
-          <button
-            id="btnLinkRoot"
-            class="link-pill"
-            type="button"
-            title="Link Local SD Folder (Offline Mode)"
-          >
-            <span class="link-dot" aria-hidden="true"></span>
-            <span id="rootState">Link SD Folder</span>
-          </button>
-
           <button
             id="btnRefresh"
             class="icon-btn"
@@ -2757,8 +2713,8 @@
                   style="width: auto; height: 30px; font-size: 0.75rem"
                   aria-label="Telemetry refresh interval"
                 >
-                  <option value="2000">Live: 2s</option>
-                  <option value="5000" selected>Live: 5s</option>
+                  <option value="2000" selected>Live: 2s</option>
+                  <option value="5000">Live: 5s</option>
                   <option value="10000">Live: 10s</option>
                   <option value="0">Manual</option>
                 </select>
@@ -5166,7 +5122,6 @@
       const elBtnSaveAll = $("btnSaveAll");
       const elBtnDiscard = $("btnDiscard");
       const elBtnRefresh = $("btnRefresh");
-      const elBtnLinkRoot = $("btnLinkRoot");
       const elPanelTitle = $("panelTitle");
       const elPanelSubtitle = $("panelSubtitle");
       const elPerfControls = $("perfControls");
@@ -5182,7 +5137,6 @@
       // === Runtime State ===
       let appRevealed = false;
       let activePane = "network";
-      let rootDirHandle = null;
       let busyDepth = 0;
       let espOnline = false;
 
@@ -5260,7 +5214,6 @@
         const busy = busyDepth > 0;
         elBtnSaveAll.disabled = busy;
         elBtnRefresh.disabled = busy;
-        elBtnLinkRoot.disabled = busy;
         elBtnDiscard.disabled = busy || dirtyKeys.size === 0;
       }
 
@@ -5554,10 +5507,7 @@
         cfg.mdns = normalizeMdns(cfg.network.mdns);
         cfg.network.apSsid = (cfg.network.apSsid || "").trim() || "Mplayer";
         cfg.network.mdns = cfg.mdns;
-        cfg.requirePin = Boolean(
-          cfg.admin.policy.requireLoginPlayer ||
-          cfg.admin.policy.requireLoginConfig,
-        );
+        cfg.requirePin = false;
         cfg.rememberLastVolume = Boolean(cfg.player.rememberLastVolume ?? true);
         cfg.spectrumEnabled = Boolean(cfg.player.spectrumEnabled);
         cfg.player.spectrumStyle =
@@ -5587,51 +5537,6 @@
         }
       }
 
-      // === Local File System Access API Helpers (Matches sdCard.html) ===
-      async function getLocalDir(root, relPath, create = false) {
-        let dir = root;
-        for (const part of relPath.split("/").filter(Boolean)) {
-          dir = await dir.getDirectoryHandle(part, { create });
-        }
-        return dir;
-      }
-
-      async function readLocalText(root, relPath) {
-        const parts = relPath.split("/").filter(Boolean);
-        const name = parts.pop();
-        const dir = await getLocalDir(root, parts.join("/"), false);
-        const fh = await dir.getFileHandle(name, { create: false });
-        return await (await fh.getFile()).text();
-      }
-
-      async function writeLocalFile(root, relPath, content) {
-        const parts = relPath.split("/").filter(Boolean);
-        const name = parts.pop();
-        const dir = await getLocalDir(root, parts.join("/"), true);
-        const fh = await dir.getFileHandle(name, { create: true });
-        const w = await fh.createWritable();
-        await w.write(content);
-        await w.close();
-      }
-
-      elBtnLinkRoot.onclick = async () => {
-        if (isBusy()) return;
-        if (!window.showDirectoryPicker) {
-          return log("Use Chrome or Edge to link a local/SD folder.", "err");
-        }
-        try {
-          rootDirHandle = await window.showDirectoryPicker({
-            mode: "readwrite",
-          });
-          $("rootState").textContent = `${rootDirHandle.name}/`;
-          elBtnLinkRoot.classList.add("linked");
-          await loadConfigAndTelemetry();
-          log(`Linked "${rootDirHandle.name}/" for live settings sync.`, "ok");
-        } catch {
-          log("Folder link canceled.");
-        }
-      };
-
       // === ESP32 REST API Helpers ===
       async function apiJson(method, url, bodyObj = null, timeoutMs = 3500) {
         const headers = pinHdr();
@@ -5650,9 +5555,15 @@
             cache: "no-store",
             signal: ctrl.signal,
           });
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
           const text = await res.text();
-          return text ? JSON.parse(text) : { ok: true };
+          let data = null;
+          try {
+            data = text ? JSON.parse(text) : { ok: true };
+          } catch {}
+          if (!res.ok) {
+            throw new Error(data?.error || `HTTP ${res.status}`);
+          }
+          return data || { ok: true };
         } finally {
           clearTimeout(timer);
         }
@@ -5660,24 +5571,17 @@
 
       async function loadConfigFromSource() {
         let cfg = DEFAULT_CONFIG();
-        if (rootDirHandle) {
+        try {
+          const data = await apiJson("GET", `/api/config?t=${Date.now()}`);
+          espOnline = true;
+          cfg = normalizeConfig(data);
+        } catch {
           try {
-            const txt = await readLocalText(rootDirHandle, "db/settings.json");
-            cfg = normalizeConfig(JSON.parse(txt));
+            const res = await fetch(`db/settings.json?t=${Date.now()}`, {
+              cache: "no-store",
+            });
+            if (res.ok) cfg = normalizeConfig(await res.json());
           } catch {}
-        } else {
-          try {
-            const data = await apiJson("GET", `/api/config?t=${Date.now()}`);
-            espOnline = true;
-            cfg = normalizeConfig(data);
-          } catch {
-            try {
-              const res = await fetch(`db/settings.json?t=${Date.now()}`, {
-                cache: "no-store",
-              });
-              if (res.ok) cfg = normalizeConfig(await res.json());
-            } catch {}
-          }
         }
         const localStyle = normalizeVizStyle(safeStorageGet(VIZ_STYLE_KEY));
         if (localStyle && safeStorageGet(VIZ_STYLE_SRC_KEY) === "player") {
@@ -5692,14 +5596,6 @@
         safeStorageSet(SETTINGS_CACHE_KEY, JSON.stringify(payload));
         safeStorageSet(VIZ_STYLE_KEY, payload.player.spectrumStyle);
         safeStorageSet(VIZ_STYLE_SRC_KEY, "config");
-        if (rootDirHandle) {
-          await writeLocalFile(
-            rootDirHandle,
-            "db/settings.json",
-            JSON.stringify(payload, null, 2),
-          );
-          return true;
-        }
         try {
           await apiJson("POST", "/api/config", payload);
           return true;
@@ -6423,11 +6319,17 @@
 
       // === Network Actions ===
       $("btnScanWifi").onclick = async () => {
+        const ok = await uiConfirm(
+          "Start WiFi Setup Portal?",
+          `MPlayer will temporarily disconnect from WiFi and start the "${draftConfig.network.apSsid || "Mplayer"}" setup hotspot to scan networks.`,
+          true,
+        );
+        if (!ok) return;
+
         const btn = $("btnScanWifi");
         btn.disabled = true;
         log("Starting WiFiManager portal / network scan...");
         try {
-          // Point this to your ESP32 WiFiManager config portal or scan endpoint
           await apiJson("POST", "/api/wifi/portal", {
             start: true,
             apName: draftConfig.network.apSsid || "Mplayer",
@@ -6450,6 +6352,12 @@
         const ssid = $("wifiSsid").value.trim();
         const password = $("wifiPass").value;
         if (!ssid) return log("Enter or select a WiFi SSID first.", "err");
+
+        const ok = await uiConfirm(
+          "Connect to WiFi Network?",
+          `Switch MPlayer to "${ssid}"? Your current browser connection will drop while it reconnects.`,
+        );
+        if (!ok) return;
 
         enterBusy();
         log(`Connecting to "${ssid}"...`);
@@ -6479,8 +6387,9 @@
         if (!ssid) return;
         const ok = await uiConfirm(
           "Forget WiFi Network",
-          `Remove saved credentials for "${ssid}"? The device may switch to AP Fallback mode.`,
+          `Remove saved credentials for "${ssid}"?`,
           true,
+          "FORGET", // Remove this 4th argument if you only want a simple Confirm/Cancel dialog
         );
         if (!ok) return;
 
@@ -6502,6 +6411,13 @@
           exitBusy();
         }
       }
+
+      $("btnForgetCurrentWifi").onclick = () => {
+        if (!telemetry.connected || telemetry.ssid === "Not Connected") {
+          return log("No active WiFi network to forget.", "err");
+        }
+        forgetWifiSsid(telemetry.ssid);
+      };
 
       $("btnForgetCurrentWifi").onclick = () => {
         if (!telemetry.connected || telemetry.ssid === "Not Connected") {
@@ -6601,6 +6517,8 @@
       };
 
       // === Storage Actions ===
+      let sdFmtHideTimer = 0;
+
       $("btnFormatSd").onclick = async () => {
         const ok = await uiConfirm(
           "Clean SD Card (/songs & /db)",
@@ -6616,6 +6534,7 @@
         const barEl = $("sdFmtBar");
         const curEl = $("sdFmtCurrent");
 
+        clearTimeout(sdFmtHideTimer);
         enterBusy();
         $("btnFormatSd").disabled = true;
         box.hidden = false;
@@ -6623,13 +6542,12 @@
         countsEl.textContent = "0%";
         barEl.style.width = "2%";
         barEl.className = "meter-fill warn";
-        curEl.textContent = "FAT32 format will not be modified";
+        curEl.textContent = "Sending request to ESP32...";
         log("Cleaning /songs and /db on SD Card — do not power off...");
 
         try {
           await apiJson("POST", "/api/sd/format", { confirm: true }, 5000);
 
-          // Real-time progress polling
           let finished = false;
           let errCount = 0;
           while (!finished) {
@@ -6664,11 +6582,12 @@
                     "ok",
                   );
                   await fetchTelemetry();
-                  setTimeout(() => {
+                  sdFmtHideTimer = setTimeout(() => {
                     box.hidden = true;
                   }, 3000);
                 } else {
                   barEl.className = "meter-fill danger";
+                  curEl.textContent = st.error || "Unknown SD error";
                   log(
                     `SD cleanup failed: ${st.error || "Unknown error"}`,
                     "err",
@@ -6682,6 +6601,8 @@
         } catch (err) {
           barEl.className = "meter-fill danger";
           phaseEl.textContent = "Cleanup failed";
+          countsEl.textContent = "Error";
+          curEl.textContent = err.message || "Request failed";
           log(
             espOnline
               ? `Format failed: ${err.message}`
@@ -7227,17 +7148,9 @@
             telemetry.mdns = savedConfig.network.mdns;
             dirtyKeys.clear();
             renderConfigUI();
-            log(
-              rootDirHandle
-                ? `Saved db/settings.json to "${rootDirHandle.name}/".`
-                : "Configuration saved to MPlayer.",
-              "ok",
-            );
+            log("Configuration saved to MPlayer.", "ok");
           } else {
-            log(
-              'ESP32 unreachable — click "Link SD Folder" or Export JSON to save locally.',
-              "err",
-            );
+            log("ESP32 unreachable — use Export JSON to save locally.", "err");
           }
         } catch (err) {
           log(`Save error: ${err.message}`, "err");
@@ -7314,10 +7227,25 @@
         }
       });
 
-      // Boot
-      clockTimer = setInterval(tickClock, 1000);
-      resetPerfPolling();
-      loadConfigAndTelemetry();
+      // Boot (Desktop only; auto-boots if a desktop window is widened)
+      let appBooted = false;
+      const desktopMq = window.matchMedia(
+        "(min-width: 1024px) and (hover: hover) and (pointer: fine)",
+      );
+
+      function bootIfDesktop() {
+        if (appBooted || !desktopMq.matches) {
+          revealApp();
+          return;
+        }
+        appBooted = true;
+        clockTimer = setInterval(tickClock, 1000);
+        resetPerfPolling();
+        loadConfigAndTelemetry();
+      }
+
+      desktopMq.addEventListener("change", bootIfDesktop);
+      bootIfDesktop();
     </script>
   </body>
 </html>

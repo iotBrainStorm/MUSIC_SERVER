@@ -446,6 +446,17 @@
         border-color: rgba(253, 230, 138, 0.65);
       }
 
+      .glass-btn.info {
+        background: rgba(56, 189, 248, 0.18);
+        border-color: rgba(125, 211, 252, 0.42);
+        color: var(--accent-info);
+      }
+
+      .glass-btn.info:hover:not(:disabled) {
+        background: rgba(56, 189, 248, 0.28);
+        border-color: rgba(125, 211, 252, 0.65);
+      }
+
       .glass-btn.sm {
         height: 30px;
         padding: 0 10px;
@@ -2683,6 +2694,15 @@
               </a>
               <a href="songUpload.html" class="glass-btn" style="width: 100%">
                 Upload Songs
+              </a>
+              <a
+                href="/upload"
+                class="glass-btn info"
+                style="width: 100%"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Upload Data
               </a>
               <button
                 id="btnSideRestart"

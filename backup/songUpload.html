@@ -1001,7 +1001,7 @@
         align-items: center;
         gap: 14px;
         margin: 12px 14px 4px;
-        padding: 11px 16px;
+        padding: 9px 16px;
         border-radius: 16px;
         background: linear-gradient(
           135deg,
@@ -1013,6 +1013,10 @@
           0 10px 26px rgba(0, 0, 0, 0.22),
           inset 0 1px 0 rgba(255, 255, 255, 0.16);
         flex-shrink: 0;
+        contain: layout paint;
+        isolation: isolate;
+        transform: translateZ(0);
+        backface-visibility: hidden;
         transition:
           border-color 0.2s ease,
           background 0.2s ease,
@@ -1043,6 +1047,8 @@
         cursor: pointer;
         flex-shrink: 0;
         box-shadow: 0 6px 18px rgba(255, 255, 255, 0.24);
+        transform: translateZ(0);
+        backface-visibility: hidden;
         transition:
           transform 0.14s ease,
           box-shadow 0.16s ease,
@@ -1074,7 +1080,7 @@
         min-width: 0;
         display: flex;
         flex-direction: column;
-        gap: 10px;
+        gap: 1px;
       }
 
       .preview-top {
@@ -1123,6 +1129,16 @@
         --pct: 0%;
         -webkit-appearance: none;
         appearance: none;
+        display: block;
+        width: 100%;
+        height: 23px;
+        border-radius: 99px;
+        background: transparent;
+        cursor: pointer;
+        touch-action: none;
+      }
+
+      .range-slider::-webkit-slider-runnable-track {
         width: 100%;
         height: 5px;
         border-radius: 99px;
@@ -1131,39 +1147,49 @@
           rgba(255, 255, 255, 0.94) var(--pct),
           rgba(255, 255, 255, 0.18) var(--pct)
         );
-        cursor: pointer;
-        touch-action: none;
       }
 
       .range-slider::-webkit-slider-thumb {
         -webkit-appearance: none;
         appearance: none;
-        width: 12px;
-        height: 12px;
+        width: 13px;
+        height: 13px;
+        margin-top: -4px;
         border-radius: 50%;
         background: #ffffff;
-        box-shadow: 0 0 8px rgba(255, 255, 255, 0.65);
+        box-shadow: 0 0 4px rgba(255, 255, 255, 0.55);
         cursor: pointer;
         transition: transform 0.12s ease;
       }
 
       .range-slider:hover::-webkit-slider-thumb {
-        transform: scale(1.2);
+        transform: scale(1.15);
+      }
+
+      .range-slider::-moz-range-track {
+        width: 100%;
+        height: 5px;
+        border-radius: 99px;
+        background: linear-gradient(
+          to right,
+          rgba(255, 255, 255, 0.94) var(--pct),
+          rgba(255, 255, 255, 0.18) var(--pct)
+        );
       }
 
       .range-slider::-moz-range-thumb {
-        width: 12px;
-        height: 12px;
+        width: 13px;
+        height: 13px;
         border: none;
         border-radius: 50%;
         background: #ffffff;
-        box-shadow: 0 0 8px rgba(255, 255, 255, 0.65);
+        box-shadow: 0 0 4px rgba(255, 255, 255, 0.55);
         cursor: pointer;
         transition: transform 0.12s ease;
       }
 
       .range-slider:hover::-moz-range-thumb {
-        transform: scale(1.2);
+        transform: scale(1.15);
       }
 
       /* === Selected Song Metadata Inspector === */
@@ -3125,17 +3151,20 @@
       }
 
       function applyBar(fillEl, pctEl, pct, snap = false, done = false) {
-        const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+        const exact = done
+          ? 100
+          : Math.max(0, Math.min(99, Number.isFinite(pct) ? pct : 0));
+        const labelPct = done ? 100 : Math.round(exact);
         fillEl.classList.toggle("is-done", done);
         if (snap) {
           fillEl.classList.add("no-anim");
-          fillEl.style.width = `${clamped}%`;
-          void fillEl.offsetWidth; // Force immediate layout commit (prevents 96% stall)
+          fillEl.style.width = `${exact.toFixed(2)}%`;
+          void fillEl.offsetWidth; // Force immediate layout commit
           fillEl.classList.remove("no-anim");
         } else {
-          fillEl.style.width = `${clamped}%`;
+          fillEl.style.width = `${exact.toFixed(2)}%`;
         }
-        pctEl.textContent = `${clamped}%`;
+        pctEl.textContent = `${labelPct}%`;
       }
 
       function setProgress(pct, visible = true, snap = false, done = false) {
@@ -3169,13 +3198,22 @@
         else if (tone === "dirty") elStatusDot.classList.add("dirty");
       }
 
-      // === Synchronous Pre-Hydration (Zero FOUC) ===
-      const cachedAmbient = safeStorageGet(ART_AMBIENT_KEY);
+      // === Synchronous Pre-Hydration (Zero FOUC) + Live Cross-Tab Sync ===
       const bgLayer = $("bgLayerA");
-      if (cachedAmbient && bgLayer) {
-        bgLayer.style.backgroundImage = `url("${cachedAmbient}")`;
-        bgLayer.classList.add("active");
+      function applyAmbientArt(url) {
+        if (!bgLayer) return;
+        if (url) {
+          bgLayer.style.backgroundImage = `url("${url}")`;
+          bgLayer.classList.add("active");
+        } else {
+          bgLayer.style.backgroundImage = "";
+          bgLayer.classList.remove("active");
+        }
       }
+      applyAmbientArt(safeStorageGet(ART_AMBIENT_KEY));
+      window.addEventListener("storage", (e) => {
+        if (e.key === ART_AMBIENT_KEY) applyAmbientArt(e.newValue);
+      });
 
       const savedVol = parseFloat(safeStorageGet("sd_vol"));
       elPreviewAudio.volume = Number.isFinite(savedVol)
@@ -5301,6 +5339,12 @@
         }
         jsonJobs.push(["db/index.json", idxObj]);
 
+        const encoder = new TextEncoder();
+        const serializedJsonJobs = jsonJobs.map(([path, obj]) => {
+          const text = JSON.stringify(obj, null, 2);
+          return { path, text, bytes: encoder.encode(text).length };
+        });
+
         stopPreview();
         clearTimeout(progressHideTimer);
         uploadAborted = false;
@@ -5318,14 +5362,29 @@
           false,
         );
 
-        const totalMp3Bytes = Math.max(
-          1,
-          songQueue.reduce((sum, it) => sum + (it.file?.size || 0), 0),
+        const totalMp3Bytes = songQueue.reduce(
+          (sum, it) => sum + (it.file?.size || 0),
+          0,
         );
-        const MP3_PROGRESS_SHARE = 95; // 0% -> 95% for MP3 bytes, 95% -> 100% for JSON commits
+        const totalJsonBytes = serializedJsonJobs.reduce(
+          (sum, j) => sum + j.bytes,
+          0,
+        );
+        const totalBatchBytes = Math.max(1, totalMp3Bytes + totalJsonBytes);
+
         const uploadedPaths = [];
         let uploadedMp3Bytes = 0;
+        let uploadedBytes = 0;
+        let maxTotalPct = 0;
         let completedOk = false;
+
+        const pushTotalProgress = (rawPct, snap = false, done = false) => {
+          const nextPct = done ? 100 : Math.min(99, rawPct);
+          if (nextPct >= maxTotalPct || done) {
+            maxTotalPct = nextPct;
+            setProgress(maxTotalPct, true, snap, done);
+          }
+        };
 
         try {
           const batchStart = performance.now();
@@ -5360,11 +5419,9 @@
                 if (multiMode) {
                   setItemProgress(pClamped * 100, true, `${i + 1}/${total}`);
                 }
-                const currentBytes = uploadedMp3Bytes + fileSize * pClamped;
-                setProgress(
-                  (currentBytes / totalMp3Bytes) * MP3_PROGRESS_SHARE,
-                  true,
-                );
+                const currentBytes = uploadedBytes + fileSize * pClamped;
+                pushTotalProgress((currentBytes / totalBatchBytes) * 100);
+
                 const nowMs = performance.now();
                 if (nowMs - lastUiMs < 200 && p < 1) return;
                 lastUiMs = nowMs;
@@ -5395,14 +5452,12 @@
 
             uploadedPaths.push(songPath);
             uploadedMp3Bytes += fileSize;
+            uploadedBytes += fileSize;
 
             if (multiMode) {
               setItemProgress(100, true, `${i + 1}/${total}`, true, true);
             }
-            setProgress(
-              (uploadedMp3Bytes / totalMp3Bytes) * MP3_PROGRESS_SHARE,
-              true,
-            );
+            pushTotalProgress((uploadedBytes / totalBatchBytes) * 100);
 
             // Brief pause so the 100% green tick on the item bar is clearly visible
             if (multiMode && i < total - 1) {
@@ -5429,26 +5484,36 @@
             elapsedSec > 0.05 ? fmtSpeed(uploadedMp3Bytes / elapsedSec) : "";
           const usedPort = useTurboPort ? "Port 81 Turbo" : "Port 80";
 
-          // Commit JSON files: 95% -> 100%
+          // Commit JSON files (finishes remaining bytes -> 100%)
           log("Updating database JSON files...");
           let allJsonOk = true;
-          for (let j = 0; j < jsonJobs.length; j++) {
+          for (let j = 0; j < serializedJsonJobs.length; j++) {
             if (uploadAborted) break;
-            const [jPath, jObj] = jsonJobs[j];
+            const {
+              path: jPath,
+              text: jText,
+              bytes: jBytes,
+            } = serializedJsonJobs[j];
             const resJson = await xhrUpload(
               jPath,
-              JSON.stringify(jObj, null, 2),
+              jText,
               "application/json",
+              (p) => {
+                if (uploadAborted) return;
+                const currentBytes = uploadedBytes + jBytes * Math.min(0.99, p);
+                pushTotalProgress((currentBytes / totalBatchBytes) * 100);
+              },
             );
             if (resJson.aborted || uploadAborted) {
               allJsonOk = false;
               break;
             }
             if (!resJson.ok) allJsonOk = false;
-            const pct =
-              MP3_PROGRESS_SHARE +
-              ((j + 1) / jsonJobs.length) * (100 - MP3_PROGRESS_SHARE);
-            setProgress(pct, true, j === jsonJobs.length - 1, false);
+            uploadedBytes += jBytes;
+            const isLast = j === serializedJsonJobs.length - 1;
+            if (!isLast) {
+              pushTotalProgress((uploadedBytes / totalBatchBytes) * 100);
+            }
           }
 
           if (uploadAborted) {
@@ -5459,8 +5524,7 @@
 
           if (allJsonOk) {
             completedOk = true;
-            // Snap cleanly to 100% (no CSS transition lag) and let the browser paint it
-            setProgress(100, true, true, true);
+            pushTotalProgress(100, true, true);
             await new Promise((r) => setTimeout(r, 200));
 
             resetPendingModal(); // Close Discard modal if it was left open

@@ -121,8 +121,6 @@
         z-index: 0;
         overflow: hidden;
         pointer-events: none;
-        contain: strict;
-        transform: translateZ(0);
         background:
           radial-gradient(
             circle at 18% 18%,
@@ -184,21 +182,14 @@
       }
 
       .glass-panel {
-        background: rgba(14, 18, 30, 0.72);
+        background: var(--glass-bg);
+        backdrop-filter: blur(18px) saturate(155%);
+        -webkit-backdrop-filter: blur(18px) saturate(155%);
         border: 1px solid var(--glass-border);
         border-radius: var(--radius-xl);
-        box-shadow:
-          0 14px 32px rgba(0, 0, 0, 0.34),
-          inset 0 1px 0 rgba(255, 255, 255, 0.16);
+        box-shadow: var(--shadow-glass);
+        isolation: isolate;
         background-clip: padding-box;
-      }
-
-      /* Keep light blur only on small, non-scrolling bars */
-      .topbar.glass-panel,
-      .commit-bar.glass-panel {
-        background: var(--glass-bg);
-        backdrop-filter: blur(10px);
-        -webkit-backdrop-filter: blur(10px);
       }
 
       /* === Top Navigation Bar === */
@@ -945,7 +936,7 @@
         align-items: center;
         gap: 14px;
         margin: 12px 14px 4px;
-        padding: 11px 16px;
+        padding: 9px 16px;
         border-radius: 16px;
         background: linear-gradient(
           135deg,
@@ -958,6 +949,9 @@
           inset 0 1px 0 rgba(255, 255, 255, 0.16);
         flex-shrink: 0;
         contain: layout paint;
+        isolation: isolate;
+        transform: translateZ(0);
+        backface-visibility: hidden;
         transition:
           border-color 0.2s ease,
           background 0.2s ease,
@@ -988,6 +982,8 @@
         cursor: pointer;
         flex-shrink: 0;
         box-shadow: 0 6px 18px rgba(255, 255, 255, 0.24);
+        transform: translateZ(0);
+        backface-visibility: hidden;
         transition:
           transform 0.14s ease,
           box-shadow 0.16s ease,
@@ -1019,7 +1015,7 @@
         min-width: 0;
         display: flex;
         flex-direction: column;
-        gap: 10px;
+        gap: 1px;
       }
 
       .preview-top {
@@ -1068,6 +1064,16 @@
         --pct: 0%;
         -webkit-appearance: none;
         appearance: none;
+        display: block;
+        width: 100%;
+        height: 23px;
+        border-radius: 99px;
+        background: transparent;
+        cursor: pointer;
+        touch-action: none;
+      }
+
+      .range-slider::-webkit-slider-runnable-track {
         width: 100%;
         height: 5px;
         border-radius: 99px;
@@ -1076,39 +1082,49 @@
           rgba(255, 255, 255, 0.94) var(--pct),
           rgba(255, 255, 255, 0.18) var(--pct)
         );
-        cursor: pointer;
-        touch-action: none;
       }
 
       .range-slider::-webkit-slider-thumb {
         -webkit-appearance: none;
         appearance: none;
-        width: 12px;
-        height: 12px;
+        width: 13px;
+        height: 13px;
+        margin-top: -4px;
         border-radius: 50%;
         background: #ffffff;
-        box-shadow: 0 0 8px rgba(255, 255, 255, 0.65);
+        box-shadow: 0 0 4px rgba(255, 255, 255, 0.55);
         cursor: pointer;
         transition: transform 0.12s ease;
       }
 
       .range-slider:hover::-webkit-slider-thumb {
-        transform: scale(1.2);
+        transform: scale(1.15);
+      }
+
+      .range-slider::-moz-range-track {
+        width: 100%;
+        height: 5px;
+        border-radius: 99px;
+        background: linear-gradient(
+          to right,
+          rgba(255, 255, 255, 0.94) var(--pct),
+          rgba(255, 255, 255, 0.18) var(--pct)
+        );
       }
 
       .range-slider::-moz-range-thumb {
-        width: 12px;
-        height: 12px;
+        width: 13px;
+        height: 13px;
         border: none;
         border-radius: 50%;
         background: #ffffff;
-        box-shadow: 0 0 8px rgba(255, 255, 255, 0.65);
+        box-shadow: 0 0 4px rgba(255, 255, 255, 0.55);
         cursor: pointer;
         transition: transform 0.12s ease;
       }
 
       .range-slider:hover::-moz-range-thumb {
-        transform: scale(1.2);
+        transform: scale(1.15);
       }
 
       /* === Songs Table (Split Glass Header + Clipped Scroll Body) === */
@@ -2978,13 +2994,22 @@
         else if (tone === "dirty") elStatusDot.classList.add("dirty");
       }
 
-      // === Synchronous Pre-Hydration (Zero FOUC) ===
-      const cachedAmbient = safeStorageGet(ART_AMBIENT_KEY);
+      // === Synchronous Pre-Hydration (Zero FOUC) + Live Cross-Tab Sync ===
       const bgLayer = $("bgLayerA");
-      if (cachedAmbient && bgLayer) {
-        bgLayer.style.backgroundImage = `url("${cachedAmbient}")`;
-        bgLayer.classList.add("active");
+      function applyAmbientArt(url) {
+        if (!bgLayer) return;
+        if (url) {
+          bgLayer.style.backgroundImage = `url("${url}")`;
+          bgLayer.classList.add("active");
+        } else {
+          bgLayer.style.backgroundImage = "";
+          bgLayer.classList.remove("active");
+        }
       }
+      applyAmbientArt(safeStorageGet(ART_AMBIENT_KEY));
+      window.addEventListener("storage", (e) => {
+        if (e.key === ART_AMBIENT_KEY) applyAmbientArt(e.newValue);
+      });
 
       const savedVol = parseFloat(safeStorageGet("sd_vol"));
       elPreviewAudio.volume = Number.isFinite(savedVol)

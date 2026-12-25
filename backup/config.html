@@ -5210,13 +5210,22 @@
       let lastSideClockStr = "";
       const vizOptionBtns = [...document.querySelectorAll("[data-viz-style]")];
 
-      // === Synchronous Ambient Backdrop Pre-Hydration (Zero FOUC) ===
-      const cachedAmbient = safeStorageGet(ART_AMBIENT_KEY);
+      // === Synchronous Pre-Hydration (Zero FOUC) + Live Cross-Tab Sync ===
       const bgLayer = $("bgLayerA");
-      if (cachedAmbient && bgLayer) {
-        bgLayer.style.backgroundImage = `url("${cachedAmbient}")`;
-        bgLayer.classList.add("active");
+      function applyAmbientArt(url) {
+        if (!bgLayer) return;
+        if (url) {
+          bgLayer.style.backgroundImage = `url("${url}")`;
+          bgLayer.classList.add("active");
+        } else {
+          bgLayer.style.backgroundImage = "";
+          bgLayer.classList.remove("active");
+        }
       }
+      applyAmbientArt(safeStorageGet(ART_AMBIENT_KEY));
+      window.addEventListener("storage", (e) => {
+        if (e.key === ART_AMBIENT_KEY) applyAmbientArt(e.newValue);
+      });
 
       const revealTimer = setTimeout(revealApp, 550);
       function revealApp() {

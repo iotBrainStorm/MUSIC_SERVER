@@ -373,6 +373,8 @@
         align-items: center;
         justify-content: space-between;
         padding: 0 4px 7px 10px;
+        cursor: pointer;
+        user-select: none;
       }
 
       .section-head-right {
@@ -1473,6 +1475,7 @@
         .section-head {
           padding: 0;
           gap: 6px;
+          cursor: default;
         }
         .collapse-btn {
           display: none;
@@ -6220,6 +6223,44 @@
           true,
         );
       }
+
+      // === Sidebar Section Collapse / Expand (with Saved State) ===
+      const COLLAPSE_STATE_KEY = "glass_player_collapsed_v1";
+      let collapsedSections = {};
+      try {
+        collapsedSections = JSON.parse(
+          localStorage.getItem(COLLAPSE_STATE_KEY) || "{}",
+        );
+      } catch {}
+
+      document
+        .querySelectorAll(".collapse-btn[data-collapse]")
+        .forEach((btn) => {
+          const targetId = btn.dataset.collapse;
+          const section = $(targetId);
+          if (!section) return;
+
+          // Restore saved collapsed state on load
+          if (collapsedSections[targetId]) {
+            section.classList.add("collapsed");
+            btn.setAttribute("aria-expanded", "false");
+          }
+
+          section
+            .querySelector(".section-head")
+            .addEventListener("click", () => {
+              if (getComputedStyle(btn).display === "none") return;
+              const isCollapsed = section.classList.toggle("collapsed");
+              btn.setAttribute("aria-expanded", String(!isCollapsed));
+              collapsedSections[targetId] = isCollapsed;
+              try {
+                localStorage.setItem(
+                  COLLAPSE_STATE_KEY,
+                  JSON.stringify(collapsedSections),
+                );
+              } catch {}
+            });
+        });
 
       syncPlayerSettingsFromServer();
 

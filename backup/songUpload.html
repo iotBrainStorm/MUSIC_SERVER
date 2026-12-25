@@ -122,7 +122,6 @@
         z-index: 0;
         overflow: hidden;
         pointer-events: none;
-        contain: strict;
         background:
           radial-gradient(
             circle at 18% 18%,
@@ -143,7 +142,6 @@
         background-position: center;
         background-size: cover;
         opacity: 0;
-        transform: translateZ(0);
         transition: opacity 1.1s cubic-bezier(0.22, 1, 0.36, 1);
       }
 
@@ -191,6 +189,8 @@
         border: 1px solid var(--glass-border);
         border-radius: var(--radius-xl);
         box-shadow: var(--shadow-glass);
+        isolation: isolate;
+        background-clip: padding-box;
       }
 
       /* === Top Navigation Bar === */
@@ -219,7 +219,6 @@
         display: grid;
         place-items: center;
         color: #ffffff;
-        filter: drop-shadow(0 0 8px rgba(255, 255, 255, 0.32));
       }
 
       .brand-dot svg {
@@ -277,63 +276,6 @@
         flex-shrink: 0;
       }
 
-      /* Link Root Pill */
-      .link-pill {
-        display: inline-flex;
-        align-items: center;
-        gap: 8px;
-        height: 34px;
-        padding: 0 13px;
-        border-radius: var(--radius-pill);
-        border: 1px solid var(--glass-border);
-        background: rgba(255, 255, 255, 0.09);
-        color: var(--text-primary);
-        font-size: 0.8rem;
-        font-weight: 600;
-        cursor: pointer;
-        white-space: nowrap;
-        max-width: 240px;
-        transition:
-          background 0.16s,
-          border-color 0.16s,
-          transform 0.12s;
-      }
-
-      .link-pill:hover {
-        background: rgba(255, 255, 255, 0.16);
-        border-color: var(--glass-border-strong);
-      }
-
-      .link-pill:active {
-        transform: scale(0.96);
-      }
-
-      .link-pill.linked {
-        background: rgba(34, 197, 94, 0.16);
-        border-color: rgba(134, 239, 172, 0.4);
-      }
-
-      .link-dot {
-        width: 7px;
-        height: 7px;
-        border-radius: 50%;
-        background: rgba(255, 255, 255, 0.42);
-        flex-shrink: 0;
-      }
-
-      .link-pill.linked .link-dot {
-        background: #4ade80;
-        box-shadow: 0 0 8px rgba(74, 222, 128, 0.85);
-      }
-
-      #rootState {
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-        font-size: 0.78rem;
-        font-weight: 600;
-      }
-
       /* Bare bright action buttons */
       .icon-btn {
         width: 34px;
@@ -350,13 +292,13 @@
         transition:
           transform 0.14s ease,
           color 0.16s ease,
-          filter 0.16s ease;
+          background 0.16s ease;
       }
 
       .icon-btn:hover {
         color: #ffffff;
-        transform: scale(1.08);
-        filter: drop-shadow(0 0 8px rgba(255, 255, 255, 0.45));
+        background: rgba(255, 255, 255, 0.12);
+        transform: scale(1.06);
       }
 
       .icon-btn:active {
@@ -500,7 +442,6 @@
         gap: 16px;
         padding: 15px 13px;
         min-height: 0;
-        contain: layout style;
       }
 
       .side-block {
@@ -897,7 +838,6 @@
         min-height: 0;
         overflow: hidden;
         position: relative;
-        contain: layout style;
       }
 
       .main-panel.dragover::after {
@@ -1381,8 +1321,6 @@
         overflow-y: auto;
         overflow-x: hidden;
         padding: 0 14px 12px;
-        contain: layout paint;
-        transform: translateZ(0);
       }
 
       .songs-table {
@@ -1466,6 +1404,7 @@
         vertical-align: middle;
         border-top: 1px solid transparent;
         border-bottom: 1px solid transparent;
+        background-clip: padding-box;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
@@ -1694,7 +1633,6 @@
         border: 1px solid var(--glass-border);
         background: rgba(6, 9, 18, 0.68);
         overflow: hidden;
-        contain: layout paint;
         transition:
           border-color 0.16s,
           background-color 0.16s;
@@ -1856,7 +1794,6 @@
         width: 0%;
         border-radius: 99px;
         background: linear-gradient(90deg, #bae6fd, #ffffff);
-        box-shadow: 0 0 10px rgba(255, 255, 255, 0.45);
         transition: width 0.12s linear;
       }
 
@@ -2076,6 +2013,24 @@
           display: grid;
         }
       }
+
+      /* === Full Page Lock During Active Upload === */
+      body.is-uploading .topbar,
+      body.is-uploading .workspace {
+        pointer-events: none !important;
+        user-select: none;
+        opacity: 0.62;
+        transition: opacity 0.2s ease;
+      }
+
+      body.is-uploading .topbar a,
+      body.is-uploading .topbar button {
+        cursor: not-allowed;
+      }
+
+      #btnDiscard[hidden] {
+        display: none;
+      }
     </style>
   </head>
   <body style="background: #070910; color: #f8fafc">
@@ -2152,16 +2107,6 @@
         </div>
 
         <nav class="top-actions">
-          <button
-            id="btnLinkRoot"
-            class="link-pill"
-            type="button"
-            title="Link Local Root or SD Card Folder"
-          >
-            <span class="link-dot" aria-hidden="true"></span>
-            <span id="rootState">Link SD Folder</span>
-          </button>
-
           <button
             id="btnRefresh"
             class="icon-btn"
@@ -2787,6 +2732,9 @@
 
         <div class="commit-actions">
           <span id="pendingInfo">Queue empty</span>
+          <button id="btnDiscard" class="glass-btn danger" type="button" hidden>
+            Discard
+          </button>
           <button id="btnClearQueue" class="glass-btn" type="button" disabled>
             Clear
           </button>
@@ -2949,7 +2897,7 @@
       const elBtnClearQueue = $("btnClearQueue");
       const elBtnBuild = $("btnBuild");
       const elBtnRefresh = $("btnRefresh");
-      const elBtnLinkRoot = $("btnLinkRoot");
+      const elBtnDiscard = $("btnDiscard");
       const elModalBackdrop = $("modalBackdrop");
       const elModalTitle = $("modalTitle");
       const elModalMsg = $("modalMsg");
@@ -2962,7 +2910,6 @@
       let activePane = "songs";
       let searchQuery = "";
       let indexData = null;
-      let rootDirHandle = null;
       let targetFolderId = "";
       let checkedPlaylists = new Set();
 
@@ -2996,6 +2943,10 @@
       let hlRafId = 0;
       let jsonValTimer = 0;
       let metaRebuildTimer = 0;
+      let isUploading = false;
+      let uploadAborted = false;
+      let activeUploadXhr = null;
+      let progressHideTimer = 0;
 
       function isBusy() {
         return busyDepth > 0;
@@ -3006,12 +2957,66 @@
         const hasSongs = songQueue.length > 0;
         const hasFolder = Boolean(targetFolderId && indexData?.folders?.length);
         elBtnRefresh.disabled = busy;
-        elBtnLinkRoot.disabled = busy;
         elBtnBuild.disabled = busy || !hasSongs || !hasFolder;
         elBtnClearQueue.disabled = busy || !hasSongs;
         elBtnUpload.disabled = busy || !hasSongs || !hasFolder;
         elBtnUpload.classList.toggle("primary", !busy && hasSongs && hasFolder);
+        elBtnDiscard.hidden = !isUploading;
+        elBtnDiscard.disabled = !isUploading || uploadAborted;
       }
+
+      function setUploadLock(active) {
+        isUploading = active;
+        document.body.classList.toggle("is-uploading", active);
+        if (active) {
+          history.pushState({ uploadGuard: true }, "");
+        }
+        syncBusyUI();
+      }
+
+      // Block tab close / refresh (browser prompt)
+      window.addEventListener("beforeunload", (e) => {
+        if (!isUploading) return;
+        e.preventDefault();
+        e.returnValue = "";
+      });
+
+      // Block keyboard refresh & browser history shortcuts
+      window.addEventListener("keydown", (e) => {
+        if (!isUploading) return;
+        const k = e.key.toLowerCase();
+        const isRefresh =
+          e.key === "F5" || ((e.ctrlKey || e.metaKey) && k === "r");
+        const isNav =
+          e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowRight");
+        if (isRefresh || isNav) {
+          e.preventDefault();
+          log("Upload in progress — click Discard to cancel.", "dirty");
+        }
+      });
+
+      // Block browser Back / Forward button during upload
+      window.addEventListener("popstate", () => {
+        if (!isUploading) return;
+        history.pushState({ uploadGuard: true }, "");
+        log(
+          "Navigation blocked while uploading — click Discard to cancel.",
+          "dirty",
+        );
+      });
+
+      // Block any link redirection click during upload
+      document.addEventListener(
+        "click",
+        (e) => {
+          if (!isUploading) return;
+          if (e.target.closest("a[href]")) {
+            e.preventDefault();
+            e.stopPropagation();
+          }
+        },
+        true,
+      );
 
       function enterBusy() {
         busyDepth++;
@@ -3105,7 +3110,7 @@
         if (modalResolve) closeModal(modalCancelVal);
       }
 
-      function uiConfirm(title, message, danger = false) {
+      function uiConfirm(title, message, danger = false, okText = null) {
         resetPendingModal();
         return new Promise((resolve) => {
           modalResolve = resolve;
@@ -3116,7 +3121,7 @@
           elModalMsg.hidden = false;
           elModalInput.hidden = true;
           elModalExtra.hidden = true;
-          elModalOk.textContent = danger ? "Remove" : "Confirm";
+          elModalOk.textContent = okText || (danger ? "Remove" : "Confirm");
           elModalOk.classList.toggle("danger", danger);
           elModalOk.classList.toggle("primary", !danger);
           elModalBackdrop.hidden = false;
@@ -3652,97 +3657,9 @@
         }
       });
 
-      // === Local Disk Helpers (Chrome/Edge File System Access API) ===
-      elBtnLinkRoot.onclick = async () => {
-        if (isBusy()) return;
-        if (!window.showDirectoryPicker) {
-          return log("Use Chrome or Edge to link a local/SD folder.", "err");
-        }
-        let handle;
-        try {
-          handle = await window.showDirectoryPicker({ mode: "readwrite" });
-        } catch {
-          return log("Folder link canceled.");
-        }
-
-        enterBusy();
-        try {
-          rootDirHandle = handle;
-          $("rootState").textContent = `${rootDirHandle.name}/`;
-          elBtnLinkRoot.classList.add("linked");
-          await loadIndex();
-          if (songQueue.length) await buildPlan(true);
-          log(
-            `Linked "${rootDirHandle.name}/" for direct MP3 + JSON saves.`,
-            "ok",
-          );
-        } catch (err) {
-          log(`Link/load error: ${err.message}`, "err");
-        } finally {
-          exitBusy();
-        }
-      };
-
-      async function getLocalDir(root, relPath, create = false) {
-        let dir = root;
-        for (const part of relPath.split("/").filter(Boolean)) {
-          dir = await dir.getDirectoryHandle(part, { create });
-        }
-        return dir;
-      }
-
-      async function readLocalText(root, relPath) {
-        const parts = relPath.split("/").filter(Boolean);
-        const name = parts.pop();
-        const dir = await getLocalDir(root, parts.join("/"), false);
-        const fh = await dir.getFileHandle(name, { create: false });
-        return await (await fh.getFile()).text();
-      }
-
-      async function writeLocalText(root, relPath, content) {
-        const parts = relPath.split("/").filter(Boolean);
-        const name = parts.pop();
-        const dir = await getLocalDir(root, parts.join("/"), true);
-        const fh = await dir.getFileHandle(name, { create: true });
-        const w = await fh.createWritable();
-        await w.write(content);
-        await w.close();
-      }
-
-      async function writeLocalBinary(root, relPath, file, onProgress) {
-        const parts = relPath.split("/").filter(Boolean);
-        const name = parts.pop();
-        const dir = await getLocalDir(root, parts.join("/"), true);
-        const fh = await dir.getFileHandle(name, { create: true });
-        const w = await fh.createWritable();
-        const chunkSize = 262144; // 256 KB chunks for smooth progress bar
-        for (let offset = 0; offset < file.size; offset += chunkSize) {
-          const slice = file.slice(offset, offset + chunkSize);
-          await w.write(await slice.arrayBuffer());
-          if (onProgress) {
-            onProgress(Math.min(1, (offset + slice.size) / file.size));
-          }
-        }
-        await w.close();
-      }
-
-      async function listLocalFolderFiles(root, folderId) {
-        const set = new Set();
-        try {
-          const dir = await getLocalDir(root, `songs/${folderId}`, false);
-          for await (const [name, h] of dir.entries()) {
-            if (h.kind === "file") set.add(name.toLowerCase());
-          }
-        } catch {}
-        return set;
-      }
-
       // === Unified Read (Disk when linked, else HTTP) & ESP32 Upload ===
       async function readJson(relPath, fallback = null) {
         try {
-          if (rootDirHandle) {
-            return JSON.parse(await readLocalText(rootDirHandle, relPath));
-          }
           const res = await fetch(`${relPath}?t=${Date.now()}`, {
             cache: "no-store",
             headers: pinHdr(),
@@ -3770,30 +3687,43 @@
 
       function sendXhrUpload(url, body, contentType, onProgress) {
         return new Promise((resolve) => {
+          if (uploadAborted) {
+            return resolve({ ok: false, aborted: true, status: 0, text: "" });
+          }
           const xhr = new XMLHttpRequest();
+          activeUploadXhr = xhr;
           xhr.open("POST", url);
           const pin = safeStorageGet("esp_pin");
           if (pin) xhr.setRequestHeader("X-Pin", pin);
           if (contentType) xhr.setRequestHeader("Content-Type", contentType);
           if (onProgress && xhr.upload) {
             xhr.upload.onprogress = (e) => {
-              if (e.lengthComputable) {
-                onProgress(e.loaded / e.total, e.loaded, e.total);
+              if (e.lengthComputable && e.total > 0) {
+                onProgress(Math.min(1, e.loaded / e.total), e.loaded, e.total);
               }
             };
           }
+          const finish = (res) => {
+            if (activeUploadXhr === xhr) activeUploadXhr = null;
+            resolve(res);
+          };
           xhr.onload = () =>
-            resolve({
+            finish({
               ok: xhr.status >= 200 && xhr.status < 300,
+              aborted: false,
               status: xhr.status,
               text: xhr.responseText || "",
             });
-          xhr.onerror = () => resolve({ ok: false, status: 0, text: "" });
+          xhr.onerror = () =>
+            finish({ ok: false, aborted: false, status: 0, text: "" });
+          xhr.onabort = () =>
+            finish({ ok: false, aborted: true, status: 0, text: "" });
           xhr.send(body);
         });
       }
 
       async function xhrUpload(relPath, body, contentType, onProgress = null) {
+        if (uploadAborted) return { ok: false, aborted: true };
         const qs = `/api/upload?path=${encodeURIComponent(relPath)}`;
 
         // 1. Try high-speed Port 81 first
@@ -3804,14 +3734,19 @@
             contentType,
             onProgress,
           );
-          if (res.status !== 0) return res.ok; // Port 81 responded
-          // Port 81 unreachable -> fall back to Port 80 for this session
+          if (res.aborted || uploadAborted) return { ok: false, aborted: true };
+          if (res.status !== 0) return { ok: res.ok, aborted: false };
           useTurboPort = false;
         }
 
+        if (uploadAborted) return { ok: false, aborted: true };
+
         // 2. Fallback to standard Port 80
         const fallback = await sendXhrUpload(qs, body, contentType, onProgress);
-        return fallback.ok;
+        return {
+          ok: fallback.ok,
+          aborted: fallback.aborted || uploadAborted,
+        };
       }
 
       // === SVG Icons ===
@@ -3858,7 +3793,7 @@
 
           if (!indexData.folders.length) {
             log(
-              "No folders in db/index.json — link SD folder or open SD Card Manager to create folders.",
+              "No folders in db/index.json — open SD Card Manager to create folders.",
               "err",
             );
           } else {
@@ -4803,10 +4738,6 @@
             .map((e) => (e && e[0] ? e[0].split("/").pop().toLowerCase() : ""))
             .filter(Boolean),
         );
-        if (rootDirHandle) {
-          const diskFiles = await listLocalFolderFiles(rootDirHandle, folder);
-          diskFiles.forEach((n) => taken.add(n));
-        }
 
         const updatedFolderJson = { ...folderJson };
         const addedIds = [];
@@ -5220,6 +5151,33 @@
       };
 
       // === Commit Upload: MP3(s) -> Folder Shard JSON -> Playlist JSONs -> index.json ===
+      async function cleanupUploadedFiles(paths) {
+        for (const p of paths) {
+          try {
+            await fetch(`/api/file?path=${encodeURIComponent(p)}`, {
+              method: "DELETE",
+              headers: pinHdr(),
+            });
+          } catch {}
+        }
+      }
+
+      elBtnDiscard.onclick = async () => {
+        if (!isUploading || uploadAborted) return;
+        const ok = await uiConfirm(
+          "Discard Upload?",
+          "Stop the current upload process? Any MP3 files already uploaded in this batch will be removed from the SD card.",
+          true,
+          "Discard",
+        );
+        if (!ok || !isUploading) return;
+        uploadAborted = true;
+        elBtnDiscard.disabled = true;
+        log("Discarding upload and cleaning up SD card...", "dirty");
+        if (activeUploadXhr) activeUploadXhr.abort();
+      };
+
+      // === Commit Upload: MP3(s) -> Folder Shard JSON -> Playlist JSONs -> index.json ===
       elBtnUpload.onclick = async () => {
         if (isBusy()) return;
         if (!songQueue.length) {
@@ -5242,171 +5200,175 @@
           return log("Upload plan is incomplete. Click Rebuild JSON.", "err");
         }
 
-        const plEntries = [];
+        const jsonJobs = [[shardPath, shardObj]];
         for (const p of plannedFiles.keys()) {
           if (p.startsWith("db/playlists/")) {
-            plEntries.push([p, getEffectiveJsonPayload(p)]);
+            jsonJobs.push([p, getEffectiveJsonPayload(p)]);
           }
         }
+        jsonJobs.push(["db/index.json", idxObj]);
 
         stopPreview();
+        clearTimeout(progressHideTimer);
+        uploadAborted = false;
         enterBusy();
+        setUploadLock(true);
         setProgress(0, true);
+
         const total = songQueue.length;
+        const totalMp3Bytes = Math.max(
+          1,
+          songQueue.reduce((sum, it) => sum + (it.file?.size || 0), 0),
+        );
+        const MP3_PROGRESS_SHARE = 95; // 0% -> 95% for MP3 bytes, 95% -> 100% for JSON commits
+        const uploadedPaths = [];
+        let uploadedMp3Bytes = 0;
+        let completedOk = false;
 
         try {
-          if (rootDirHandle) {
-            // Mode 1: Direct write to linked local / SD folder
-            for (let i = 0; i < total; i++) {
-              const item = songQueue[i];
-              const songPath =
-                (shardObj[String(item.id)] && shardObj[String(item.id)][0]) ||
-                item.path;
-              log(`Uploading (${i + 1}/${total}) ${songPath}...`);
-              await writeLocalBinary(
-                rootDirHandle,
-                songPath,
-                item.file,
-                (p) => {
-                  setProgress(((i + p) / total) * 85, true);
-                },
-              );
-            }
+          const batchStart = performance.now();
 
-            await writeLocalText(
-              rootDirHandle,
-              shardPath,
-              JSON.stringify(shardObj, null, 2),
-            );
-            setProgress(90, true);
+          for (let i = 0; i < total; i++) {
+            if (uploadAborted) break;
 
-            for (const [plPath, arr] of plEntries) {
-              await writeLocalText(
-                rootDirHandle,
-                plPath,
-                JSON.stringify(arr, null, 2),
-              );
-            }
-            setProgress(95, true);
+            const item = songQueue[i];
+            const songPath =
+              (shardObj[String(item.id)] && shardObj[String(item.id)][0]) ||
+              item.path;
+            const fileSize = item.file?.size || 0;
+            const fileStart = performance.now();
+            let lastUiMs = 0;
 
-            await writeLocalText(
-              rootDirHandle,
-              "db/index.json",
-              JSON.stringify(idxObj, null, 2),
-            );
-            setProgress(100, true);
-
-            resetAfterUpload();
-            await loadIndex();
             log(
-              `Uploaded ${total} song(s) to "${rootDirHandle.name}/songs/${folder}/" and updated DB.`,
-              "ok",
+              `Uploading (${i + 1}/${total}) ${useTurboPort ? "[Turbo :81] " : ""}${songPath}...`,
             );
-          } else {
-            // Mode 2: Live ESP32-S3 sequential commit (Port 81 Turbo -> Port 80 fallback)
-            const batchStart = performance.now();
-            let totalMp3Bytes = 0;
 
-            for (let i = 0; i < total; i++) {
-              const item = songQueue[i];
-              const songPath =
-                (shardObj[String(item.id)] && shardObj[String(item.id)][0]) ||
-                item.path;
-              const fileStart = performance.now();
-              let lastUiMs = 0;
-
-              log(
-                `Uploading (${i + 1}/${total}) ${useTurboPort ? "[Turbo :81] " : ""}${songPath}...`,
-              );
-
-              const okMp3 = await xhrUpload(
-                songPath,
-                item.file,
-                "audio/mpeg",
-                (p, loaded, totalB) => {
-                  setProgress(((i + p) / total) * 85, true);
-                  const nowMs = performance.now();
-                  if (nowMs - lastUiMs < 200 && p < 1) return;
-                  lastUiMs = nowMs;
-                  const modeTag = useTurboPort ? "[Turbo :81]" : "[Port 80]";
-                  if (loaded >= totalB) {
-                    log(
-                      `Saving (${i + 1}/${total}) ${modeTag} ${songPath} to SD...`,
-                    );
-                  } else {
-                    const sec = (nowMs - fileStart) / 1000;
-                    const spd = sec > 0.15 ? fmtSpeed(loaded / sec) : "";
-                    log(
-                      `Uploading (${i + 1}/${total}) ${modeTag} ${songPath}${spd ? ` • ${spd}` : ""}`,
-                    );
-                  }
-                },
-              );
-              if (!okMp3) {
-                setProgress(0, false);
-                return log(
-                  'Upload failed — check ESP32 connection/PIN or click "Link SD Folder".',
-                  "err",
+            const resMp3 = await xhrUpload(
+              songPath,
+              item.file,
+              "audio/mpeg",
+              (p, loaded, totalB) => {
+                if (uploadAborted) return;
+                const currentBytes = uploadedMp3Bytes + fileSize * p;
+                setProgress(
+                  (currentBytes / totalMp3Bytes) * MP3_PROGRESS_SHARE,
+                  true,
                 );
-              }
-              totalMp3Bytes += item.file.size;
-            }
-
-            const elapsedSec = (performance.now() - batchStart) / 1000;
-            const avgSpeed =
-              elapsedSec > 0.05 ? fmtSpeed(totalMp3Bytes / elapsedSec) : "";
-            const usedPort = useTurboPort ? "Port 81 Turbo" : "Port 80";
-
-            log("Updating database JSON files...");
-            let ok = await xhrUpload(
-              shardPath,
-              JSON.stringify(shardObj, null, 2),
-              "application/json",
+                const nowMs = performance.now();
+                if (nowMs - lastUiMs < 200 && p < 1) return;
+                lastUiMs = nowMs;
+                const modeTag = useTurboPort ? "[Turbo :81]" : "[Port 80]";
+                if (loaded >= totalB) {
+                  log(
+                    `Saving (${i + 1}/${total}) ${modeTag} ${songPath} to SD...`,
+                  );
+                } else {
+                  const sec = (nowMs - fileStart) / 1000;
+                  const spd = sec > 0.15 ? fmtSpeed(loaded / sec) : "";
+                  log(
+                    `Uploading (${i + 1}/${total}) ${modeTag} ${songPath}${spd ? ` • ${spd}` : ""}`,
+                  );
+                }
+              },
             );
-            setProgress(90, true);
 
-            for (const [plPath, arr] of plEntries) {
-              ok =
-                ok &&
-                (await xhrUpload(
-                  plPath,
-                  JSON.stringify(arr, null, 2),
-                  "application/json",
-                ));
-            }
-            setProgress(95, true);
+            if (resMp3.aborted || uploadAborted) break;
 
-            ok =
-              ok &&
-              (await xhrUpload(
-                "db/index.json",
-                JSON.stringify(idxObj, null, 2),
-                "application/json",
-              ));
-            setProgress(100, true);
-
-            if (ok) {
-              resetAfterUpload();
-              await loadIndex();
-              log(
-                `Uploaded ${total} song(s) via ${usedPort}${avgSpeed ? ` (avg ${avgSpeed})` : ""}.`,
-                "ok",
-              );
-            } else {
-              log(
-                "MP3(s) uploaded, but one or more JSON updates failed.",
+            if (!resMp3.ok) {
+              setProgress(0, false);
+              return log(
+                "Upload failed — check ESP32 connection or PIN.",
                 "err",
               );
             }
+
+            uploadedPaths.push(songPath);
+            uploadedMp3Bytes += fileSize;
+            // Explicitly commit this song's full bytes so progress never stalls
+            setProgress(
+              (uploadedMp3Bytes / totalMp3Bytes) * MP3_PROGRESS_SHARE,
+              true,
+            );
+          }
+
+          // Handle Discard cancellation cleanly
+          if (uploadAborted) {
+            if (uploadedPaths.length) {
+              log(
+                `Removing ${uploadedPaths.length} partial batch file(s)...`,
+                "dirty",
+              );
+              await cleanupUploadedFiles(uploadedPaths);
+            }
+            setProgress(0, false);
+            log("Upload discarded. Queue preserved.", "dirty");
+            return;
+          }
+
+          const elapsedSec = (performance.now() - batchStart) / 1000;
+          const avgSpeed =
+            elapsedSec > 0.05 ? fmtSpeed(uploadedMp3Bytes / elapsedSec) : "";
+          const usedPort = useTurboPort ? "Port 81 Turbo" : "Port 80";
+
+          // Commit JSON files: 95% -> 100%
+          log("Updating database JSON files...");
+          let allJsonOk = true;
+          for (let j = 0; j < jsonJobs.length; j++) {
+            if (uploadAborted) break;
+            const [jPath, jObj] = jsonJobs[j];
+            const resJson = await xhrUpload(
+              jPath,
+              JSON.stringify(jObj, null, 2),
+              "application/json",
+            );
+            if (resJson.aborted || uploadAborted) {
+              allJsonOk = false;
+              break;
+            }
+            if (!resJson.ok) allJsonOk = false;
+            const pct =
+              MP3_PROGRESS_SHARE +
+              ((j + 1) / jsonJobs.length) * (100 - MP3_PROGRESS_SHARE);
+            setProgress(pct, true);
+          }
+
+          if (uploadAborted) {
+            setProgress(0, false);
+            log("Upload discarded during DB update.", "dirty");
+            return;
+          }
+
+          // Force 100% paint before resetting queue & reloading index
+          setProgress(100, true);
+          await new Promise((r) => requestAnimationFrame(r));
+
+          if (allJsonOk) {
+            completedOk = true;
+            resetPendingModal(); // Close Discard modal if it was left open
+            resetAfterUpload();
+            await loadIndex();
+            log(
+              `Uploaded ${total} song(s) via ${usedPort}${avgSpeed ? ` (avg ${avgSpeed})` : ""}.`,
+              "ok",
+            );
+          } else {
+            log("MP3(s) uploaded, but one or more JSON updates failed.", "err");
           }
         } catch (err) {
           log(`Upload error: ${err.message}`, "err");
         } finally {
-          setTimeout(() => {
-            if (!isBusy()) setProgress(0, false);
-          }, 900);
+          setUploadLock(false);
           exitBusy();
           updatePendingUI();
+          if (completedOk) {
+            progressHideTimer = setTimeout(() => {
+              if (!isBusy()) setProgress(0, false);
+            }, 1500);
+          } else if (!uploadAborted) {
+            progressHideTimer = setTimeout(() => {
+              if (!isBusy()) setProgress(0, false);
+            }, 900);
+          }
         }
       };
 

@@ -950,8 +950,8 @@ void beepShort(uint8_t count = 1) {
 uint16_t speedToBlinkIntervalMs(uint32_t bps, bool fastMode = false) {
   if (bps == 0) return 0;
   const uint32_t maxBps = 524288UL;  // 512 KB/s ceiling for maximum blink speed
-  const uint16_t minMs = fastMode ? 15 : 20;
-  const uint16_t maxMs = fastMode ? 110 : 160;
+  const uint16_t minMs = fastMode ? 12 : 15;
+  const uint16_t maxMs = fastMode ? 70 : 95;
   if (bps >= maxBps) return minMs;
   float ratio = logf(1.0f + (float)bps / 2048.0f) / logf(1.0f + (float)maxBps / 2048.0f);
   if (ratio < 0.0f) ratio = 0.0f;
@@ -997,8 +997,11 @@ void serviceTrafficAndLeds() {
     }
   }
 
-  // 1. External Upload LED (GPIO 1)
-  uint16_t upPeriod = speedToBlinkIntervalMs(currentUploadBps, false);
+  // 1. External Upload LED (GPIO 1 — extra fast during uploads)
+  uint16_t upPeriod = speedToBlinkIntervalMs(currentUploadBps, true);
+  if (upPeriod == 0 && (turboUploadActive || sdUploadSession.active)) {
+    upPeriod = 60;  // Keep rapid blink alive during SD card flush pauses
+  }
   if (upPeriod == 0) {
     if (uploadLedState) {
       uploadLedState = false;
@@ -1043,7 +1046,7 @@ void serviceTrafficAndLeds() {
   uint16_t rgbPeriod = (uploading && downloading)
                          ? ((upPeriod < dnPeriod) ? upPeriod : dnPeriod)
                          : (uploading ? upPeriod : dnPeriod);
-  if (rgbPeriod < 200) rgbPeriod = 200;
+  if (rgbPeriod < 45) rgbPeriod = 45;
 
   if (now - lastRgbBlinkMs >= rgbPeriod) {
     lastRgbBlinkMs = now;

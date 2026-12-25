@@ -2961,7 +2961,8 @@
       function updateSliderFill(el, val = null, max = null) {
         const maxNum = max !== null ? max : parseFloat(el.max) || 100;
         const valNum = val !== null ? val : parseFloat(el.value) || 0;
-        const pct = maxNum > 0 ? (valNum / maxNum) * 100 : 0;
+        const pct =
+          maxNum > 0 ? Math.min(100, Math.max(0, (valNum / maxNum) * 100)) : 0;
         const pctStr = `${pct.toFixed(1)}%`;
         if (el._lastPct !== pctStr) {
           el._lastPct = pctStr;
@@ -3338,6 +3339,8 @@
       // === Preview Audio Deck ===
       let pvSeeking = false;
       let switchingTrack = false;
+      let pvMetaReady = false;
+      let pvPendingSeekRatio = null;
 
       function syncPreviewVolIcons() {
         const off = elPreviewAudio.muted || elPreviewAudio.volume === 0;
@@ -3359,7 +3362,21 @@
         elPvIconPlay.style.display = playing ? "none" : "block";
         elPvIconPause.style.display = playing ? "block" : "none";
         elPreviewPlayBtn.disabled = !canPlay;
+        elPvSeek.disabled = !playingId;
         elPreviewDeck.classList.toggle("is-active", Boolean(playingId));
+      }
+
+      function resetSeekBar() {
+        pvSeeking = false;
+        pvMetaReady = false;
+        pvPendingSeekRatio = null;
+        lastPvCurSec = -1;
+        pvDurSec = 100;
+        elPvSeek.max = 100;
+        elPvSeek.value = 0;
+        elPvCur.textContent = "0:00";
+        elPvDur.textContent = "0:00";
+        updateSliderFill(elPvSeek, 0, 100);
       }
 
       function stopPreview() {
@@ -3372,14 +3389,9 @@
         }
         if (playingId !== null || !elPreviewTitle.classList.contains("idle")) {
           playingId = null;
-          lastPvCurSec = -1;
-          pvDurSec = 100;
           elPreviewTitle.textContent = "Idle";
           elPreviewTitle.classList.add("idle");
-          elPvCur.textContent = "0:00";
-          elPvDur.textContent = "0:00";
-          elPvSeek.value = 0;
-          updateSliderFill(elPvSeek, 0, 100);
+          resetSeekBar();
           syncPreviewPlayBtn();
           syncSongPlayStates(false);
         }
@@ -3428,21 +3440,77 @@
         if (!playingId || switchingTrack) return;
         log("Cannot load MP3 — check ESP32 connection or file path.", "err");
         playingId = null;
+        resetSeekBar();
         syncPreviewPlayBtn();
         syncSongPlayStates(false);
       };
 
-      elPreviewAudio.addEventListener("loadedmetadata", () => {
-        pvDurSec = Number.isFinite(elPreviewAudio.duration)
-          ? elPreviewAudio.duration
-          : 100;
-        elPvSeek.max = pvDurSec;
-        elPvDur.textContent = fmtTime(pvDurSec);
-        updateSliderFill(elPvSeek, 0, pvDurSec);
-      });
+      function applyLoadedDuration() {
+        const dur = elPreviewAudio.duration;
+        if (!Number.isFinite(dur) || dur <= 0) return;
+
+        const prevMax = pvDurSec || 100;
+        const wasReady = pvMetaReady;
+        pvMetaReady = true;
+        pvDurSec = dur;
+        elPvDur.textContent = fmtTime(dur);
+
+        // If user is currently dragging when duration arrives, keep thumb at exact same %
+        if (pvSeeking) {
+          const ratio =
+            prevMax > 0
+              ? Math.min(1, Math.max(0, parseFloat(elPvSeek.value) / prevMax))
+              : 0;
+          const scaled = ratio * dur;
+          elPvSeek.max = dur;
+          elPvSeek.value = scaled;
+          lastPvCurSec = Math.floor(scaled);
+          elPvCur.textContent = fmtTime(scaled);
+          updateSliderFill(elPvSeek, scaled, dur);
+          return;
+        }
+
+        elPvSeek.max = dur;
+
+        // Apply any scrub the user made while the file was still loading
+        if (!wasReady && pvPendingSeekRatio !== null) {
+          const target = Math.min(dur, Math.max(0, pvPendingSeekRatio * dur));
+          pvPendingSeekRatio = null;
+          elPvSeek.value = target;
+          lastPvCurSec = Math.floor(target);
+          elPvCur.textContent = fmtTime(target);
+          updateSliderFill(elPvSeek, target, dur);
+          elPreviewAudio.currentTime = target;
+          return;
+        }
+
+        // If already seeking over HTTP, don't overwrite the slider with stale currentTime
+        if (elPreviewAudio.seeking) {
+          const clamped = Math.min(dur, parseFloat(elPvSeek.value) || 0);
+          elPvSeek.value = clamped;
+          updateSliderFill(elPvSeek, clamped, dur);
+          return;
+        }
+
+        const cur = Math.min(dur, elPreviewAudio.currentTime || 0);
+        elPvSeek.value = cur;
+        lastPvCurSec = Math.floor(cur);
+        elPvCur.textContent = fmtTime(cur);
+        updateSliderFill(elPvSeek, cur, dur);
+      }
+
+      elPreviewAudio.addEventListener("loadedmetadata", applyLoadedDuration);
+      elPreviewAudio.addEventListener("durationchange", applyLoadedDuration);
 
       elPreviewAudio.addEventListener("timeupdate", () => {
-        if (pvSeeking) return;
+        if (
+          pvSeeking ||
+          elPreviewAudio.seeking ||
+          pvPendingSeekRatio !== null ||
+          !pvMetaReady
+        ) {
+          return;
+        }
         const cur = elPreviewAudio.currentTime || 0;
         elPvSeek.value = cur;
         updateSliderFill(elPvSeek, cur, pvDurSec);
@@ -3453,23 +3521,48 @@
         }
       });
 
+      elPreviewAudio.addEventListener("seeked", () => {
+        if (pvSeeking || !pvMetaReady) return;
+        const cur = elPreviewAudio.currentTime || 0;
+        elPvSeek.value = cur;
+        lastPvCurSec = Math.floor(cur);
+        elPvCur.textContent = fmtTime(cur);
+        updateSliderFill(elPvSeek, cur, pvDurSec);
+      });
+
       elPvSeek.addEventListener("pointerdown", () => (pvSeeking = true), {
         passive: true,
       });
       elPvSeek.addEventListener("input", () => {
         pvSeeking = true;
         const val = parseFloat(elPvSeek.value);
-        lastPvCurSec = Math.floor(val);
-        elPvCur.textContent = fmtTime(val);
+        if (pvMetaReady) {
+          lastPvCurSec = Math.floor(val);
+          elPvCur.textContent = fmtTime(val);
+        }
         updateSliderFill(elPvSeek, val, pvDurSec);
       });
       const commitPvSeek = () => {
         if (!pvSeeking) return;
         pvSeeking = false;
         const target = parseFloat(elPvSeek.value);
-        if (Number.isFinite(target) && elPreviewAudio.src) {
-          elPreviewAudio.currentTime = target;
+        if (!Number.isFinite(target) || !elPreviewAudio.src) return;
+
+        // Metadata still loading: remember % position and seek automatically once ready
+        if (!pvMetaReady) {
+          pvPendingSeekRatio = Math.min(
+            1,
+            Math.max(0, target / (pvDurSec || 100)),
+          );
+          return;
         }
+
+        const clamped = Math.min(pvDurSec, Math.max(0, target));
+        elPvSeek.value = clamped;
+        lastPvCurSec = Math.floor(clamped);
+        elPvCur.textContent = fmtTime(clamped);
+        updateSliderFill(elPvSeek, clamped, pvDurSec);
+        elPreviewAudio.currentTime = clamped;
       };
       elPvSeek.addEventListener("pointerup", commitPvSeek, { passive: true });
       elPvSeek.addEventListener("pointercancel", commitPvSeek, {
@@ -3515,12 +3608,9 @@
       };
       elPreviewAudio.onended = () => {
         playingId = null;
-        lastPvCurSec = -1;
         elPreviewTitle.textContent = "Idle";
         elPreviewTitle.classList.add("idle");
-        elPvSeek.value = 0;
-        elPvCur.textContent = "0:00";
-        updateSliderFill(elPvSeek, 0, pvDurSec);
+        resetSeekBar();
         syncPreviewPlayBtn();
         syncSongPlayStates(false);
       };
@@ -3544,14 +3634,9 @@
         elPreviewAudio.pause();
         playingId = id;
         selectedTrackId = id;
-        lastPvCurSec = -1;
-        pvDurSec = 100;
         elPreviewTitle.textContent = title;
         elPreviewTitle.classList.remove("idle");
-        elPvCur.textContent = "0:00";
-        elPvDur.textContent = "0:00";
-        elPvSeek.value = 0;
-        updateSliderFill(elPvSeek, 0, 100);
+        resetSeekBar();
         syncPreviewPlayBtn();
         syncSongPlayStates(true);
         applyMarqueeSelection();

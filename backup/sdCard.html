@@ -122,6 +122,7 @@
         overflow: hidden;
         pointer-events: none;
         contain: strict;
+        transform: translateZ(0);
         background:
           radial-gradient(
             circle at 18% 18%,
@@ -142,7 +143,6 @@
         background-position: center;
         background-size: cover;
         opacity: 0;
-        transform: translateZ(0);
         transition: opacity 1.1s cubic-bezier(0.22, 1, 0.36, 1);
       }
 
@@ -184,12 +184,21 @@
       }
 
       .glass-panel {
-        background: var(--glass-bg);
-        backdrop-filter: blur(18px) saturate(155%);
-        -webkit-backdrop-filter: blur(18px) saturate(155%);
+        background: rgba(14, 18, 30, 0.72);
         border: 1px solid var(--glass-border);
         border-radius: var(--radius-xl);
-        box-shadow: var(--shadow-glass);
+        box-shadow:
+          0 14px 32px rgba(0, 0, 0, 0.34),
+          inset 0 1px 0 rgba(255, 255, 255, 0.16);
+        background-clip: padding-box;
+      }
+
+      /* Keep light blur only on small, non-scrolling bars */
+      .topbar.glass-panel,
+      .commit-bar.glass-panel {
+        background: var(--glass-bg);
+        backdrop-filter: blur(10px);
+        -webkit-backdrop-filter: blur(10px);
       }
 
       /* === Top Navigation Bar === */
@@ -218,7 +227,6 @@
         display: grid;
         place-items: center;
         color: #ffffff;
-        filter: drop-shadow(0 0 8px rgba(255, 255, 255, 0.32));
       }
 
       .brand-dot svg {
@@ -276,63 +284,6 @@
         flex-shrink: 0;
       }
 
-      /* Link Root Pill */
-      .link-pill {
-        display: inline-flex;
-        align-items: center;
-        gap: 8px;
-        height: 34px;
-        padding: 0 13px;
-        border-radius: var(--radius-pill);
-        border: 1px solid var(--glass-border);
-        background: rgba(255, 255, 255, 0.09);
-        color: var(--text-primary);
-        font-size: 0.8rem;
-        font-weight: 600;
-        cursor: pointer;
-        white-space: nowrap;
-        max-width: 240px;
-        transition:
-          background 0.16s,
-          border-color 0.16s,
-          transform 0.12s;
-      }
-
-      .link-pill:hover {
-        background: rgba(255, 255, 255, 0.16);
-        border-color: var(--glass-border-strong);
-      }
-
-      .link-pill:active {
-        transform: scale(0.96);
-      }
-
-      .link-pill.linked {
-        background: rgba(34, 197, 94, 0.16);
-        border-color: rgba(134, 239, 172, 0.4);
-      }
-
-      .link-dot {
-        width: 7px;
-        height: 7px;
-        border-radius: 50%;
-        background: rgba(255, 255, 255, 0.42);
-        flex-shrink: 0;
-      }
-
-      .link-pill.linked .link-dot {
-        background: #4ade80;
-        box-shadow: 0 0 8px rgba(74, 222, 128, 0.85);
-      }
-
-      #rootState {
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-        font-size: 0.78rem;
-        font-weight: 600;
-      }
-
       /* Bare bright action buttons */
       .icon-btn {
         width: 34px;
@@ -349,13 +300,13 @@
         transition:
           transform 0.14s ease,
           color 0.16s ease,
-          filter 0.16s ease;
+          background 0.16s ease;
       }
 
       .icon-btn:hover {
         color: #ffffff;
-        transform: scale(1.08);
-        filter: drop-shadow(0 0 8px rgba(255, 255, 255, 0.45));
+        background: rgba(255, 255, 255, 0.12);
+        transform: scale(1.06);
       }
 
       .icon-btn:active {
@@ -499,7 +450,6 @@
         gap: 16px;
         padding: 15px 13px;
         min-height: 0;
-        contain: layout style;
       }
 
       .side-block {
@@ -798,7 +748,6 @@
         flex-direction: column;
         min-height: 0;
         overflow: hidden;
-        contain: layout style;
       }
 
       .panel-header {
@@ -1008,6 +957,7 @@
           0 10px 26px rgba(0, 0, 0, 0.22),
           inset 0 1px 0 rgba(255, 255, 255, 0.16);
         flex-shrink: 0;
+        contain: layout paint;
         transition:
           border-color 0.2s ease,
           background 0.2s ease,
@@ -1236,7 +1186,6 @@
 
       .songs-table tbody tr {
         background: rgba(255, 255, 255, 0.035);
-        transition: background 0.12s ease;
       }
 
       .glass-btn[hidden] {
@@ -1266,6 +1215,7 @@
         vertical-align: middle;
         border-top: 1px solid transparent;
         border-bottom: 1px solid transparent;
+        background-clip: padding-box;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
@@ -1433,7 +1383,6 @@
         border: 1px solid var(--glass-border);
         background: rgba(6, 9, 18, 0.68);
         overflow: hidden;
-        contain: layout paint;
         transition:
           border-color 0.16s,
           background-color 0.16s;
@@ -1720,8 +1669,8 @@
 
       .pl-marquee.is-scrolling .pl-marquee-text {
         display: inline-block;
-        will-change: transform;
         animation: plScrollLR var(--scroll-dur, 6s) ease-in-out infinite;
+        will-change: transform;
       }
 
       @keyframes plScrollLR {
@@ -1871,6 +1820,56 @@
     </style>
   </head>
   <body style="background: #070910; color: #f8fafc">
+    <svg style="display: none" aria-hidden="true">
+      <symbol id="sym-play" viewBox="0 0 24 24" fill="currentColor">
+        <path d="M8 5v14l11-7z"></path>
+      </symbol>
+      <symbol id="sym-pause" viewBox="0 0 24 24" fill="currentColor">
+        <path d="M6 5h4v14H6zm8 0h4v14h-4z"></path>
+      </symbol>
+      <symbol
+        id="sym-dl"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+        <polyline points="7 10 12 15 17 10"></polyline>
+        <line x1="12" y1="15" x2="12" y2="3"></line>
+      </symbol>
+      <symbol
+        id="sym-edit"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <path d="M12 20h9"></path>
+        <path
+          d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"
+        ></path>
+      </symbol>
+      <symbol
+        id="sym-trash"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <polyline points="3 6 5 6 21 6"></polyline>
+        <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
+        <path d="M10 11v6"></path>
+        <path d="M14 11v6"></path>
+        <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path>
+      </symbol>
+    </svg>
     <!-- Ambient Backdrop (Inherits Player Cache) -->
     <div class="bg-stage" aria-hidden="true">
       <div id="bgLayerA" class="bg-art-layer"></div>
@@ -1948,16 +1947,6 @@
         </div>
 
         <nav class="top-actions">
-          <button
-            id="btnLinkRoot"
-            class="link-pill"
-            type="button"
-            title="Link Local Root or SD Card Folder"
-          >
-            <span class="link-dot" aria-hidden="true"></span>
-            <span id="rootState">Link SD Folder</span>
-          </button>
-
           <button
             id="btnRefresh"
             class="icon-btn"
@@ -2565,10 +2554,12 @@
       <footer class="commit-bar glass-panel">
         <div class="status-area">
           <span id="statusDot" class="status-dot" aria-hidden="true"></span>
-          <div id="status">Ready</div>
+          <div class="status-text">
+            <div id="status">Ready</div>
+            <span id="pendingInfo">All saved</span>
+          </div>
         </div>
         <div class="commit-actions">
-          <span id="pendingInfo">All saved</span>
           <button id="btnDiscard" class="glass-btn" type="button" disabled>
             Discard
           </button>
@@ -2606,7 +2597,7 @@
       "use strict";
 
       const ART_AMBIENT_KEY = "glass_player_art_ambient_v1";
-      const MAX_HIGHLIGHT_CHARS = 120000;
+      const MAX_HIGHLIGHT_CHARS = 40000;
       const LARGE_JSON_DEBOUNCE_CHARS = 15000;
 
       const $ = (id) => document.getElementById(id);
@@ -2739,32 +2730,6 @@
         return "";
       }
 
-      async function extractMp3Year(file) {
-        try {
-          let buf = await file
-            .slice(0, Math.min(file.size, 65536))
-            .arrayBuffer();
-          let b = new Uint8Array(buf);
-          const hdr = parseId3v2Header(b);
-          if (hdr) {
-            const totalNeed = Math.min(file.size, hdr.totalNeed);
-            if (totalNeed > b.length && totalNeed <= 524288) {
-              buf = await file.slice(0, totalNeed).arrayBuffer();
-              b = new Uint8Array(buf);
-            }
-            const yr = parseId3v2Year(b);
-            if (yr) return yr;
-          }
-          if (file.size >= 128) {
-            const tail = new Uint8Array(
-              await file.slice(file.size - 128).arrayBuffer(),
-            );
-            return parseId3v1Year(tail);
-          }
-        } catch {}
-        return "";
-      }
-
       async function extractMp3YearHttp(relPath) {
         try {
           const url = enc(relPath);
@@ -2885,7 +2850,6 @@
       const elBtnScanDb = $("btnScanDb");
       const elBtnFmtNames = $("btnFmtNames");
       const elBtnRefresh = $("btnRefresh");
-      const elBtnLinkRoot = $("btnLinkRoot");
       const elModalBackdrop = $("modalBackdrop");
       const elModalTitle = $("modalTitle");
       const elModalMsg = $("modalMsg");
@@ -2912,9 +2876,7 @@
       let loadedFolders = new Set();
       let selectedJsonTypes = new Set(["songs", "playlists"]);
       let playingId = null;
-      let playingBlobUrl = null;
       let playReqToken = 0;
-      let rootDirHandle = null;
       let fsOps = [];
       let dirtyJson = new Set();
       let deletedJson = new Set();
@@ -2953,7 +2915,6 @@
         elBtnFmtNames.disabled = busy;
         elBtnSaveAll.disabled = busy;
         elBtnRefresh.disabled = busy;
-        elBtnLinkRoot.disabled = busy;
         elBtnDiscard.disabled = busy || getPendingCount() === 0;
       }
 
@@ -3401,13 +3362,6 @@
         elPreviewDeck.classList.toggle("is-active", Boolean(playingId));
       }
 
-      function revokePlayingBlob() {
-        if (playingBlobUrl) {
-          URL.revokeObjectURL(playingBlobUrl);
-          playingBlobUrl = null;
-        }
-      }
-
       function stopPreview() {
         playReqToken++;
         switchingTrack = false;
@@ -3416,7 +3370,6 @@
           elPreviewAudio.removeAttribute("src");
           elPreviewAudio.load();
         }
-        revokePlayingBlob();
         if (playingId !== null || !elPreviewTitle.classList.contains("idle")) {
           playingId = null;
           lastPvCurSec = -1;
@@ -3473,10 +3426,7 @@
 
       elPreviewAudio.onerror = () => {
         if (!playingId || switchingTrack) return;
-        const msg = rootDirHandle
-          ? "Could not read MP3 file from linked folder."
-          : 'Cannot load MP3 over HTTP — click "Link SD Folder" or check file path.';
-        log(msg, "err");
+        log("Cannot load MP3 — check ESP32 connection or file path.", "err");
         playingId = null;
         syncPreviewPlayBtn();
         syncSongPlayStates(false);
@@ -3592,7 +3542,6 @@
         const token = ++playReqToken;
         switchingTrack = true;
         elPreviewAudio.pause();
-        revokePlayingBlob();
         playingId = id;
         selectedTrackId = id;
         lastPvCurSec = -1;
@@ -3611,34 +3560,6 @@
           .replace(/\\/g, "/")
           .replace(/^\/+/, "");
         let src = enc(cleanPath);
-
-        if (rootDirHandle) {
-          try {
-            const parts = cleanPath.split("/").filter(Boolean);
-            const name = parts.pop();
-            const dir = await getLocalDir(
-              rootDirHandle,
-              parts.join("/"),
-              false,
-            );
-            const fh = await dir.getFileHandle(name, { create: false });
-            const file = await fh.getFile();
-            if (token !== playReqToken) return;
-            const audioBlob = file.type
-              ? file
-              : new Blob([file], { type: "audio/mpeg" });
-            playingBlobUrl = URL.createObjectURL(audioBlob);
-            src = playingBlobUrl;
-          } catch (err) {
-            if (token !== playReqToken) return;
-            switchingTrack = false;
-            playingId = null;
-            syncPreviewPlayBtn();
-            syncSongPlayStates(false);
-            log(`Local MP3 read failed: ${err.message}`, "err");
-            return;
-          }
-        }
 
         if (token !== playReqToken) return;
         elPreviewAudio.src = src;
@@ -3707,149 +3628,6 @@
         updatePendingUI();
       }
 
-      // === Local Disk Helpers (File System Access API — Zero Scripts) ===
-      elBtnLinkRoot.onclick = async () => {
-        if (isBusy()) return;
-        if (!window.showDirectoryPicker) {
-          return log("Use Chrome or Edge to link a local/SD folder.", "err");
-        }
-        let handle;
-        try {
-          handle = await window.showDirectoryPicker({ mode: "readwrite" });
-        } catch {
-          return log("Folder link canceled.");
-        }
-
-        enterBusy();
-        try {
-          rootDirHandle = handle;
-          $("rootState").textContent = `${rootDirHandle.name}/`;
-          elBtnLinkRoot.classList.add("linked");
-          const hasDb = await localFileExists(rootDirHandle, "db/index.json");
-          if (!hasDb) {
-            log(
-              `Linked "${rootDirHandle.name}/" (no db/index.json yet) — building DB automatically...`,
-            );
-            await scanAndBuildDb();
-          } else {
-            await loadFromRoot(true);
-            log(`Linked "${rootDirHandle.name}/" and synced live.`, "ok");
-          }
-        } catch (err) {
-          log(`Link/load error: ${err.message}`, "err");
-        } finally {
-          exitBusy();
-        }
-      };
-
-      async function getLocalDir(root, relPath, create = false) {
-        let dir = root;
-        for (const part of relPath.split("/").filter(Boolean)) {
-          dir = await dir.getDirectoryHandle(part, { create });
-        }
-        return dir;
-      }
-
-      async function localFileExists(root, relPath) {
-        const parts = relPath.split("/").filter(Boolean);
-        const name = parts.pop();
-        try {
-          const dir = await getLocalDir(root, parts.join("/"), false);
-          await dir.getFileHandle(name, { create: false });
-          return true;
-        } catch {
-          return false;
-        }
-      }
-
-      async function readLocalText(root, relPath) {
-        const parts = relPath.split("/").filter(Boolean);
-        const name = parts.pop();
-        const dir = await getLocalDir(root, parts.join("/"), false);
-        const fh = await dir.getFileHandle(name, { create: false });
-        return await (await fh.getFile()).text();
-      }
-
-      async function writeLocalFile(root, relPath, content) {
-        const parts = relPath.split("/").filter(Boolean);
-        const name = parts.pop();
-        const dir = await getLocalDir(root, parts.join("/"), true);
-        const fh = await dir.getFileHandle(name, { create: true });
-        const w = await fh.createWritable();
-        await w.write(content);
-        await w.close();
-      }
-
-      async function removeLocalEntry(root, relPath, recursive = false) {
-        const parts = relPath.split("/").filter(Boolean);
-        const name = parts.pop();
-        try {
-          const dir = await getLocalDir(root, parts.join("/"), false);
-          await dir.removeEntry(name, { recursive });
-        } catch (err) {
-          if (err.name !== "NotFoundError") throw err;
-        }
-      }
-
-      async function moveFileInDir(dirHandle, oldName, newName) {
-        if (oldName === newName) return;
-        const fh = await dirHandle.getFileHandle(oldName, { create: false });
-        const isCaseOnly = oldName.toLowerCase() === newName.toLowerCase();
-
-        if (typeof fh.move === "function") {
-          if (isCaseOnly) {
-            const tmp = `__tmp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.mp3`;
-            await fh.move(dirHandle, tmp);
-            const tmpFh = await dirHandle.getFileHandle(tmp, { create: false });
-            await tmpFh.move(dirHandle, newName);
-          } else {
-            await fh.move(dirHandle, newName);
-          }
-        } else {
-          const buf = await (await fh.getFile()).arrayBuffer();
-          if (isCaseOnly) await dirHandle.removeEntry(oldName);
-          const dst = await dirHandle.getFileHandle(newName, { create: true });
-          const w = await dst.createWritable();
-          await w.write(buf);
-          await w.close();
-          if (!isCaseOnly) await dirHandle.removeEntry(oldName);
-        }
-      }
-
-      async function moveDirContents(srcDir, dstDir) {
-        const entries = [];
-        for await (const entry of srcDir.entries()) entries.push(entry);
-
-        for (const [name, handle] of entries) {
-          if (handle.kind === "file") {
-            if (typeof handle.move === "function") {
-              await handle.move(dstDir, name);
-            } else {
-              const file = await handle.getFile();
-              const dstFh = await dstDir.getFileHandle(name, { create: true });
-              const w = await dstFh.createWritable();
-              await w.write(await file.arrayBuffer());
-              await w.close();
-              await srcDir.removeEntry(name);
-            }
-          } else if (handle.kind === "directory") {
-            const subDst = await dstDir.getDirectoryHandle(name, {
-              create: true,
-            });
-            await moveDirContents(handle, subDst);
-            await srcDir.removeEntry(name, { recursive: true });
-          }
-        }
-      }
-
-      async function renameLocalDir(root, fromRel, toRel) {
-        if (fromRel === toRel) return;
-        const src = await getLocalDir(root, fromRel, false);
-        const dst = await getLocalDir(root, toRel, true);
-        await moveDirContents(src, dst);
-        await removeLocalEntry(root, fromRel, true);
-      }
-
       // === ESP32 REST API ===
       async function apiCall(method, url, body = null, contentType = null) {
         try {
@@ -3876,24 +3654,12 @@
         );
       }
 
-      async function writeJsonTarget(relPath, obj) {
-        if (rootDirHandle) {
-          await writeLocalFile(
-            rootDirHandle,
-            relPath,
-            JSON.stringify(obj, null, 2),
-          );
-          return true;
-        }
-        return await uploadJsonApi(relPath, obj);
+      function writeJsonTarget(relPath, obj) {
+        return uploadJsonApi(relPath, obj);
       }
 
-      async function deleteFileTarget(relPath) {
-        if (rootDirHandle) {
-          await removeLocalEntry(rootDirHandle, relPath, false);
-          return true;
-        }
-        return await apiCall(
+      function deleteFileTarget(relPath) {
+        return apiCall(
           "DELETE",
           `/api/file?path=${encodeURIComponent(relPath)}`,
         );
@@ -3901,41 +3667,6 @@
 
       // === AUTO TOOL 1: Scan & Build Entire DB Purely in JS ===
       async function scanRawFilesystem() {
-        if (rootDirHandle) {
-          const songsRoot = await getLocalDir(rootDirHandle, "songs", true);
-          const dbSongsDir = await getLocalDir(rootDirHandle, "db/songs", true);
-          const dbPlDir = await getLocalDir(
-            rootDirHandle,
-            "db/playlists",
-            true,
-          );
-
-          const folders = {};
-          for await (const [fName, fHandle] of songsRoot.entries()) {
-            if (fHandle.kind !== "directory") continue;
-            const mp3s = [];
-            for await (const [name, h] of fHandle.entries()) {
-              if (h.kind === "file" && /\.mp3$/i.test(name)) mp3s.push(name);
-            }
-            mp3s.sort((a, b) => a.localeCompare(b));
-            folders[fName] = mp3s;
-          }
-
-          const existingSongJsons = [];
-          for await (const [name, h] of dbSongsDir.entries()) {
-            if (h.kind === "file" && /\.json$/i.test(name))
-              existingSongJsons.push(name);
-          }
-
-          const existingPlaylists = [];
-          for await (const [name, h] of dbPlDir.entries()) {
-            if (h.kind === "file" && /^pl_.*\.json$/i.test(name))
-              existingPlaylists.push(name);
-          }
-
-          return { folders, existingSongJsons, existingPlaylists };
-        }
-
         try {
           const res = await fetch(`/api/ls?t=${Date.now()}`, {
             cache: "no-store",
@@ -3958,7 +3689,7 @@
           const scan = await scanRawFilesystem();
           if (!scan) {
             return log(
-              'Click "Link SD Folder" first (on ESP32 this uses GET /api/ls).',
+              "Failed to scan SD card (GET /api/ls). Check ESP32 connection or PIN.",
               "err",
             );
           }
@@ -3994,11 +3725,6 @@
           for (const fid of folderNames) {
             const mp3s = scan.folders[fid] || [];
             const folderMap = {};
-            const fDir = rootDirHandle
-              ? await getLocalDir(rootDirHandle, `songs/${fid}`, false).catch(
-                  () => null,
-                )
-              : null;
 
             for (let i = 0; i < mp3s.length; i++) {
               const fileName = mp3s[i];
@@ -4007,17 +3733,8 @@
               let year = prev && prev.entry[5] ? String(prev.entry[5]) : "";
 
               if (!year) {
-                if (fDir) {
-                  try {
-                    const fh = await fDir.getFileHandle(fileName, {
-                      create: false,
-                    });
-                    year = await extractMp3Year(await fh.getFile());
-                  } catch {}
-                } else {
-                  log(`Reading year (${fid}): ${i + 1}/${mp3s.length}...`);
-                  year = await extractMp3YearHttp(relPath);
-                }
+                log(`Reading year (${fid}): ${i + 1}/${mp3s.length}...`);
+                year = await extractMp3YearHttp(relPath);
               }
               if (!year) year = extractYearFromText(fileName);
 
@@ -4095,9 +3812,7 @@
             });
           }
 
-          const hasSettings = rootDirHandle
-            ? await localFileExists(rootDirHandle, "db/settings.json")
-            : await apiCall("GET", "db/settings.json");
+          const hasSettings = await apiCall("GET", "db/settings.json");
           if (!hasSettings) {
             await writeJsonTarget("db/settings.json", DEFAULT_SETTINGS);
           }
@@ -4170,7 +3885,7 @@
         const scan = await scanRawFilesystem();
         if (!scan) {
           return log(
-            'Click "Link SD Folder" first to rename real MP3 files.',
+            "Failed to scan SD card. Check ESP32 connection or PIN.",
             "err",
           );
         }
@@ -4229,26 +3944,14 @@
 
         try {
           await ensureFoldersLoaded(folderIds);
-          const dirCache = {};
 
           for (let i = 0; i < plan.length; i++) {
             const { fid, oldName, newName } = plan[i];
             log(`Formatting ${i + 1}/${plan.length}: ${newName}`);
 
             try {
-              if (rootDirHandle) {
-                if (!dirCache[fid]) {
-                  dirCache[fid] = await getLocalDir(
-                    rootDirHandle,
-                    `songs/${fid}`,
-                    false,
-                  );
-                }
-                await moveFileInDir(dirCache[fid], oldName, newName);
-              } else {
-                const ok = await renameApiFile(fid, oldName, newName);
-                if (!ok) throw new Error("ESP32 rename failed");
-              }
+              const ok = await renameApiFile(fid, oldName, newName);
+              if (!ok) throw new Error("ESP32 rename failed");
 
               const folderMap = savedFolderSongs[fid] || {};
               const oldPathLower = `songs/${fid}/${oldName}`.toLowerCase();
@@ -4305,9 +4008,6 @@
 
       // === Real-Time Fetch From Disk (when linked) OR HTTP ===
       async function readJsonFromSource(relPath) {
-        if (rootDirHandle) {
-          return JSON.parse(await readLocalText(rootDirHandle, relPath));
-        }
         const res = await fetch(`${relPath}?t=${Date.now()}`, {
           cache: "no-store",
         });
@@ -4340,7 +4040,7 @@
 
         if (fresh.length) {
           log(`Loading ${fresh.length} folder(s)...`);
-          const limit = rootDirHandle ? 4 : 2;
+          const limit = 2;
           await runPool(fresh, limit, async (fid) => {
             const p = (async () => {
               let data;
@@ -4399,7 +4099,7 @@
             clearPending();
             renderAll();
             log(
-              'No db/index.json found — link folder and click "Scan & Build DB".',
+              'No db/index.json found — click "Scan & Build DB" to create it.',
             );
             return;
           }
@@ -4429,7 +4129,7 @@
             ? savedIndex.folders.map((f) => f.id)
             : [...selectedFolders];
 
-          const limit = rootDirHandle ? 4 : 2;
+          const limit = 2;
           const tasks = [
             ...foldersToLoad.map((fid) => async () => {
               let data;
@@ -4551,10 +4251,10 @@
       // === SVG Icons & Pre-Parsed Song Row Template ===
       const SVG_FOLDER = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>`;
       const SVG_PLAYLIST = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"></line><line x1="8" y1="12" x2="21" y2="12"></line><line x1="8" y1="18" x2="21" y2="18"></line><line x1="3" y1="6" x2="3.01" y2="6"></line><line x1="3" y1="12" x2="3.01" y2="12"></line><line x1="3" y1="18" x2="3.01" y2="18"></line></svg>`;
-      const SVG_EDIT = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg>`;
-      const SVG_TRASH = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path></svg>`;
-      const SVG_DL = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>`;
-      const SVG_ROW_PLAY = `<svg class="ic-play" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"></path></svg><svg class="ic-pause" viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h4v14H6zm8 0h4v14h-4z"></path></svg>`;
+      const SVG_EDIT = `<svg><use href="#sym-edit"></use></svg>`;
+      const SVG_TRASH = `<svg><use href="#sym-trash"></use></svg>`;
+      const SVG_DL = `<svg><use href="#sym-dl"></use></svg>`;
+      const SVG_ROW_PLAY = `<svg class="ic-play"><use href="#sym-play"></use></svg><svg class="ic-pause"><use href="#sym-pause"></use></svg>`;
 
       const songRowTpl = document.createElement("template");
       songRowTpl.innerHTML = `<tr>
@@ -5044,29 +4744,14 @@
         syncPreviewPlayBtn();
       }
 
-      async function downloadSongFile(path) {
+      function downloadSongFile(path) {
         const fname = path.split("/").pop() || "track.mp3";
-        if (rootDirHandle) {
-          const parts = path.split("/").filter(Boolean);
-          const name = parts.pop();
-          const dir = await getLocalDir(rootDirHandle, parts.join("/"), false);
-          const fh = await dir.getFileHandle(name, { create: false });
-          const blobUrl = URL.createObjectURL(await fh.getFile());
-          const a = document.createElement("a");
-          a.href = blobUrl;
-          a.download = fname;
-          document.body.appendChild(a);
-          a.click();
-          a.remove();
-          setTimeout(() => URL.revokeObjectURL(blobUrl), 10000);
-        } else {
-          const a = document.createElement("a");
-          a.href = enc(path);
-          a.download = fname;
-          document.body.appendChild(a);
-          a.click();
-          a.remove();
-        }
+        const a = document.createElement("a");
+        a.href = enc(path);
+        a.download = fname;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
       }
 
       elChkAllSongs.onchange = (e) => {
@@ -5277,15 +4962,7 @@
         }
 
         const dlLink = e.target.closest(".row-dl-btn");
-        if (dlLink) {
-          if (rootDirHandle) {
-            e.preventDefault();
-            downloadSongFile(entry.path).catch((err) =>
-              log(`Download failed: ${err.message}`, "err"),
-            );
-          }
-          return;
-        }
+        if (dlLink) return;
 
         const editBtn = e.target.closest(".row-edit-btn");
         if (editBtn) {
@@ -5304,25 +4981,29 @@
         toggleSongSelection(entry.id, !selectedSongs.has(entry.id), tr);
       });
 
+      let songRenderToken = 0;
+      let songRenderRaf = 0;
+
       function renderSongs() {
+        cancelAnimationFrame(songRenderRaf);
+        const token = ++songRenderToken;
+
         visibleSongEntries = [];
         visibleSongMap.clear();
         rowBySongId.clear();
         activePlayingRow = null;
         activeMarqueeEl = null;
 
-        const frag = document.createDocumentFragment();
         const tokens = searchQuery ? searchQuery.split(/\s+/) : null;
         const plMap = getSongPlaylistMap();
-        const isPaused = elPreviewAudio.paused;
-        let count = 0;
-
         const playlistSongIds = selectedPlaylists.size
           ? getActivePlaylistSongIds()
           : null;
         const isPlaylistView = selectedPlaylists.size > 0;
         const hasActiveFilter =
           selectedFolders.size > 0 || selectedPlaylists.size > 0;
+
+        const matched = [];
 
         if (hasActiveFilter) {
           for (let fi = 0; fi < savedIndex.folders.length; fi++) {
@@ -5373,110 +5054,18 @@
                 if (!match) continue;
               }
 
-              count++;
               const entry = { fid: f.id, id, path, title };
               visibleSongEntries.push(entry);
               visibleSongMap.set(id, entry);
-
-              const isCurrent = playingId === id;
-              const isPlaying = isCurrent && !isPaused;
-              const isSelected = selectedSongs.has(id);
-              const pendingNote = pendingSongTags[id] || "";
-
-              const tr = songRowTpl.content.firstElementChild.cloneNode(true);
-              tr.dataset.songId = id;
-              if (isCurrent) {
-                tr.classList.add("is-playing");
-                activePlayingRow = tr;
-              }
-              if (isSelected) {
-                tr.classList.add("is-selected");
-              }
-              if (pendingNote === "Pending Delete") {
-                tr.classList.add("pending-del");
-              }
-              rowBySongId.set(id, tr);
-
-              const cells = tr.children;
-
-              // Col 1: Select Checkbox
-              const chk = cells[0].firstElementChild;
-              chk.checked = isSelected;
-              chk.setAttribute("aria-label", `Select ${title}`);
-              tr._chk = chk;
-
-              // Col 2: ID
-              cells[1].textContent = `#${id}`;
-
-              // Col 3: Title
-              const titleCell = cells[2].firstElementChild;
-              const titleSpan = titleCell.firstElementChild;
-              titleSpan.textContent = title;
-              titleSpan.title = title;
-
-              if (year) {
-                const yPill = document.createElement("span");
-                yPill.className = "count-pill";
-                yPill.textContent = year;
-                titleCell.appendChild(yPill);
-              }
-
-              if (pendingNote) {
-                const badge = document.createElement("span");
-                badge.className =
-                  pendingNote === "Pending Delete"
-                    ? "tag-pill danger"
-                    : "tag-pill info";
-                badge.textContent = pendingNote;
-                titleCell.appendChild(badge);
-              }
-
-              // Col 4: Folder
-              const fBadge = cells[3].firstElementChild;
-              fBadge.textContent = folder;
-              fBadge.title = folder;
-
-              // Col 5: Playlists
-              const tdPl = cells[4];
-              tdPl.title = plText;
-              const plWrap = tdPl.firstElementChild;
-              const plSpan = plWrap.firstElementChild;
-              plSpan.textContent = plText;
-              tr._plWrap = plWrap;
-              tr._plText = plSpan;
-
-              // Col 6: Actions
-              const actWrap = cells[5].firstElementChild;
-              const btnPlay = actWrap.children[0];
-              if (isPlaying) btnPlay.classList.add("playing");
-              btnPlay.title = isPlaying ? "Pause" : "Play";
-              btnPlay.setAttribute("aria-label", isPlaying ? "Pause" : "Play");
-              tr._playBtn = btnPlay;
-
-              const lnkDl = actWrap.children[1];
-              lnkDl.href = enc(path);
-              lnkDl.download = path.split("/").pop() || "";
-              lnkDl.setAttribute("aria-label", `Download ${title}`);
-
-              actWrap.children[2].setAttribute("aria-label", `Edit ${title}`);
-              if (isPlaylistView) {
-                actWrap.children[3].remove();
-              } else {
-                actWrap.children[3].setAttribute(
-                  "aria-label",
-                  `Delete ${title}`,
-                );
-              }
-
-              frag.appendChild(tr);
+              matched.push({ id, path, title, folder, year, plText });
             }
           }
         }
 
-        lastVisibleSongCount = count;
+        lastVisibleSongCount = matched.length;
         updatePanelMeta();
 
-        if (!count) {
+        if (!matched.length) {
           const tr = document.createElement("tr");
           const td = document.createElement("td");
           td.colSpan = 6;
@@ -5496,10 +5085,123 @@
           return;
         }
 
-        elSongTable.replaceChildren(frag);
+        function buildSongRow(m) {
+          const { id, path, title, folder, year, plText } = m;
+          const isCurrent = playingId === id;
+          const isPlaying = isCurrent && !elPreviewAudio.paused;
+          const isSelected = selectedSongs.has(id);
+          const pendingNote = pendingSongTags[id] || "";
+
+          const tr = songRowTpl.content.firstElementChild.cloneNode(true);
+          tr.dataset.songId = id;
+          if (isCurrent) {
+            tr.classList.add("is-playing");
+            activePlayingRow = tr;
+          }
+          if (isSelected) tr.classList.add("is-selected");
+          if (pendingNote === "Pending Delete") tr.classList.add("pending-del");
+          rowBySongId.set(id, tr);
+
+          const cells = tr.children;
+
+          const chk = cells[0].firstElementChild;
+          chk.checked = isSelected;
+          chk.setAttribute("aria-label", `Select ${title}`);
+          tr._chk = chk;
+
+          cells[1].textContent = `#${id}`;
+
+          const titleCell = cells[2].firstElementChild;
+          const titleSpan = titleCell.firstElementChild;
+          titleSpan.textContent = title;
+          titleSpan.title = title;
+
+          if (year) {
+            const yPill = document.createElement("span");
+            yPill.className = "count-pill";
+            yPill.textContent = year;
+            titleCell.appendChild(yPill);
+          }
+
+          if (pendingNote) {
+            const badge = document.createElement("span");
+            badge.className =
+              pendingNote === "Pending Delete"
+                ? "tag-pill danger"
+                : "tag-pill info";
+            badge.textContent = pendingNote;
+            titleCell.appendChild(badge);
+          }
+
+          const fBadge = cells[3].firstElementChild;
+          fBadge.textContent = folder;
+          fBadge.title = folder;
+
+          const tdPl = cells[4];
+          tdPl.title = plText;
+          const plWrap = tdPl.firstElementChild;
+          const plSpan = plWrap.firstElementChild;
+          plSpan.textContent = plText;
+          tr._plWrap = plWrap;
+          tr._plText = plSpan;
+
+          const actWrap = cells[5].firstElementChild;
+          const btnPlay = actWrap.children[0];
+          if (isPlaying) btnPlay.classList.add("playing");
+          btnPlay.title = isPlaying ? "Pause" : "Play";
+          btnPlay.setAttribute("aria-label", isPlaying ? "Pause" : "Play");
+          tr._playBtn = btnPlay;
+
+          const lnkDl = actWrap.children[1];
+          lnkDl.href = enc(path);
+          lnkDl.download = path.split("/").pop() || "";
+          lnkDl.setAttribute("aria-label", `Download ${title}`);
+
+          actWrap.children[2].setAttribute("aria-label", `Edit ${title}`);
+          if (isPlaylistView) {
+            actWrap.children[3].remove();
+          } else {
+            actWrap.children[3].setAttribute("aria-label", `Delete ${title}`);
+          }
+
+          return tr;
+        }
+
+        // Render first 60 rows immediately so screen updates with zero delay
+        const FIRST_BATCH = 60;
+        const NEXT_BATCH = 80;
+        const firstEnd = Math.min(FIRST_BATCH, matched.length);
+        const firstFrag = document.createDocumentFragment();
+        for (let i = 0; i < firstEnd; i++) {
+          firstFrag.appendChild(buildSongRow(matched[i]));
+        }
+        elSongTable.replaceChildren(firstFrag);
         syncBulkUI();
         applyMarqueeSelection();
         syncPreviewPlayBtn();
+
+        // Stream remaining rows smoothly across animation frames
+        if (firstEnd < matched.length) {
+          let idx = firstEnd;
+          const appendChunk = () => {
+            if (token !== songRenderToken) return;
+            const end = Math.min(idx + NEXT_BATCH, matched.length);
+            const frag = document.createDocumentFragment();
+            let focusFound = false;
+            const focusId = selectedTrackId || playingId;
+            for (; idx < end; idx++) {
+              const m = matched[idx];
+              if (m.id === focusId) focusFound = true;
+              frag.appendChild(buildSongRow(m));
+            }
+            elSongTable.appendChild(frag);
+            if (focusFound) applyMarqueeSelection();
+            if (idx < matched.length) {
+              songRenderRaf = requestAnimationFrame(appendChunk);
+            }
+          };
+          songRenderRaf = requestAnimationFrame(appendChunk);
+        }
       }
 
       function renderJsonFilters() {
@@ -6081,11 +5783,16 @@
         if (!wasDirty) updatePendingUI();
       };
 
+      let jsonScrollRaf = 0;
       elJsonEditor.addEventListener(
         "scroll",
         () => {
-          elJsonHighlight.scrollTop = elJsonEditor.scrollTop;
-          elJsonHighlight.scrollLeft = elJsonEditor.scrollLeft;
+          if (jsonScrollRaf) return;
+          jsonScrollRaf = requestAnimationFrame(() => {
+            jsonScrollRaf = 0;
+            elJsonHighlight.scrollTop = elJsonEditor.scrollTop;
+            elJsonHighlight.scrollLeft = elJsonEditor.scrollLeft;
+          });
         },
         { passive: true },
       );
@@ -6231,90 +5938,57 @@
         log("Saving changes to root...");
 
         try {
-          if (rootDirHandle) {
-            for (const op of fsOps) {
-              if (op.op === "mkdir")
-                await getLocalDir(rootDirHandle, op.path, true);
-              else if (op.op === "renameDir")
-                await renameLocalDir(rootDirHandle, op.from, op.to);
-              else if (op.op === "deleteFile")
-                await removeLocalEntry(rootDirHandle, op.path, false);
-              else if (op.op === "deleteFolder")
-                await removeLocalEntry(rootDirHandle, op.path, true);
-            }
-            for (const p of deletedJson) {
-              await removeLocalEntry(rootDirHandle, p, false);
-            }
-            for (const p of dirtyJson) {
-              await writeLocalFile(
-                rootDirHandle,
-                p,
-                JSON.stringify(getDraftJsonPayload(p), null, 2),
-              );
-            }
-            if (indexDirty) {
-              await writeLocalFile(
-                rootDirHandle,
-                "db/index.json",
-                JSON.stringify(finalIndex, null, 2),
-              );
-            }
-
-            await loadFromRoot(true);
-            log(`Saved to "${rootDirHandle.name}/" and refreshed live.`, "ok");
-          } else {
-            let ok = true;
-            for (const op of fsOps) {
-              if (op.op === "mkdir")
-                ok =
-                  ok &&
-                  (await apiCall(
-                    "POST",
-                    `/api/mkdir?path=${encodeURIComponent(op.path)}`,
-                  ));
-              else if (op.op === "renameDir")
-                ok =
-                  ok &&
-                  (await apiCall(
-                    "POST",
-                    `/api/rename?from=${encodeURIComponent(op.from)}&to=${encodeURIComponent(op.to)}`,
-                  ));
-              else if (op.op === "deleteFile")
-                ok =
-                  ok &&
-                  (await apiCall(
-                    "DELETE",
-                    `/api/file?path=${encodeURIComponent(op.path)}`,
-                  ));
-              else if (op.op === "deleteFolder")
-                ok =
-                  ok &&
-                  (await apiCall(
-                    "DELETE",
-                    `/api/folder?path=${encodeURIComponent(op.path)}`,
-                  ));
-            }
-            for (const p of deletedJson) {
+          let ok = true;
+          for (const op of fsOps) {
+            if (op.op === "mkdir")
+              ok =
+                ok &&
+                (await apiCall(
+                  "POST",
+                  `/api/mkdir?path=${encodeURIComponent(op.path)}`,
+                ));
+            else if (op.op === "renameDir")
+              ok =
+                ok &&
+                (await apiCall(
+                  "POST",
+                  `/api/rename?from=${encodeURIComponent(op.from)}&to=${encodeURIComponent(op.to)}`,
+                ));
+            else if (op.op === "deleteFile")
               ok =
                 ok &&
                 (await apiCall(
                   "DELETE",
-                  `/api/file?path=${encodeURIComponent(p)}`,
+                  `/api/file?path=${encodeURIComponent(op.path)}`,
                 ));
-            }
-            for (const p of dirtyJson) {
-              ok = ok && (await uploadJsonApi(p, getDraftJsonPayload(p)));
-            }
-            if (indexDirty) {
-              ok = ok && (await uploadJsonApi("db/index.json", finalIndex));
-            }
+            else if (op.op === "deleteFolder")
+              ok =
+                ok &&
+                (await apiCall(
+                  "DELETE",
+                  `/api/folder?path=${encodeURIComponent(op.path)}`,
+                ));
+          }
+          for (const p of deletedJson) {
+            ok =
+              ok &&
+              (await apiCall(
+                "DELETE",
+                `/api/file?path=${encodeURIComponent(p)}`,
+              ));
+          }
+          for (const p of dirtyJson) {
+            ok = ok && (await uploadJsonApi(p, getDraftJsonPayload(p)));
+          }
+          if (indexDirty) {
+            ok = ok && (await uploadJsonApi("db/index.json", finalIndex));
+          }
 
-            if (ok) {
-              await loadFromRoot(true);
-              log("Saved to ESP32 SD card and refreshed live.", "ok");
-            } else {
-              log('Click "Link SD Folder" first, then click Save All.', "err");
-            }
+          if (ok) {
+            await loadFromRoot(true);
+            log("Saved to ESP32 SD card and refreshed live.", "ok");
+          } else {
+            log("Save failed — check ESP32 connection or PIN.", "err");
           }
         } catch (err) {
           log(`Save error: ${err.message}`, "err");
@@ -6337,7 +6011,7 @@
             setPane("songs");
           }
           renderSongs();
-        }, 80);
+        }, 200);
       });
 
       document.addEventListener("click", (e) => {

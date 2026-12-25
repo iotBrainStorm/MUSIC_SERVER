@@ -1761,8 +1761,17 @@
         box-shadow: 0 0 8px rgba(248, 113, 113, 0.8);
       }
 
+      .status-text {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        min-width: 0;
+        flex: 1;
+      }
+
       #status {
         font-size: 0.82rem;
+        line-height: 1.25;
         color: var(--text-secondary);
         white-space: nowrap;
         overflow: hidden;
@@ -1771,14 +1780,33 @@
 
       .progress-wrap {
         display: flex;
-        align-items: center;
-        gap: 8px;
-        width: 170px;
+        flex-direction: column;
+        justify-content: center;
+        gap: 5px;
+        width: 235px;
         flex-shrink: 0;
       }
 
-      .progress-wrap[hidden] {
+      .progress-wrap[hidden],
+      .progress-row[hidden],
+      .progress-lbl[hidden] {
         display: none;
+      }
+
+      .progress-row {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        width: 100%;
+      }
+
+      .progress-lbl {
+        font-size: 0.65rem;
+        font-weight: 600;
+        color: var(--text-muted);
+        min-width: 34px;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
       }
 
       .progress-track {
@@ -1795,6 +1823,18 @@
         border-radius: 99px;
         background: linear-gradient(90deg, #bae6fd, #ffffff);
         transition: width 0.12s linear;
+      }
+
+      .progress-fill.item-fill {
+        background: linear-gradient(90deg, #38bdf8, #bae6fd);
+      }
+
+      .progress-fill.is-done {
+        background: linear-gradient(90deg, #4ade80, #86efac);
+      }
+
+      .progress-fill.no-anim {
+        transition: none !important;
       }
 
       .progress-pct {
@@ -1814,10 +1854,13 @@
       }
 
       #pendingInfo {
-        font-size: 0.77rem;
+        font-size: 0.71rem;
+        line-height: 1.2;
         font-weight: 600;
         color: var(--text-muted);
         white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
         font-variant-numeric: tabular-nums;
       }
 
@@ -2720,18 +2763,33 @@
       <footer class="commit-bar glass-panel">
         <div class="status-area">
           <span id="statusDot" class="status-dot" aria-hidden="true"></span>
-          <div id="status">Ready</div>
+          <div class="status-text">
+            <div id="status">Ready</div>
+            <span id="pendingInfo">Queue empty</span>
+          </div>
         </div>
 
         <div id="progressWrap" class="progress-wrap" hidden>
-          <div class="progress-track">
-            <div id="progressFill" class="progress-fill"></div>
+          <!-- Current item progress (shown when uploading multiple songs) -->
+          <div id="itemProgressRow" class="progress-row" hidden>
+            <span id="itemProgressLbl" class="progress-lbl">1/1</span>
+            <div class="progress-track">
+              <div id="itemProgressFill" class="progress-fill item-fill"></div>
+            </div>
+            <span id="itemProgressPct" class="progress-pct">0%</span>
           </div>
-          <span id="progressPct" class="progress-pct">0%</span>
+
+          <!-- Overall batch progress -->
+          <div id="totalProgressRow" class="progress-row">
+            <span id="totalProgressLbl" class="progress-lbl" hidden>Total</span>
+            <div class="progress-track">
+              <div id="progressFill" class="progress-fill"></div>
+            </div>
+            <span id="progressPct" class="progress-pct">0%</span>
+          </div>
         </div>
 
         <div class="commit-actions">
-          <span id="pendingInfo">Queue empty</span>
           <button id="btnDiscard" class="glass-btn danger" type="button" hidden>
             Discard
           </button>
@@ -2852,6 +2910,11 @@
       const elProgressWrap = $("progressWrap");
       const elProgressFill = $("progressFill");
       const elProgressPct = $("progressPct");
+      const elItemProgressRow = $("itemProgressRow");
+      const elItemProgressLbl = $("itemProgressLbl");
+      const elItemProgressFill = $("itemProgressFill");
+      const elItemProgressPct = $("itemProgressPct");
+      const elTotalProgressLbl = $("totalProgressLbl");
       const elSongTable = $("songTable");
       const elFolderList = $("folderList");
       const elPlList = $("plList");
@@ -3061,11 +3124,41 @@
         }
       }
 
-      function setProgress(pct, visible = true) {
-        elProgressWrap.hidden = !visible;
+      function applyBar(fillEl, pctEl, pct, snap = false, done = false) {
         const clamped = Math.max(0, Math.min(100, Math.round(pct)));
-        elProgressFill.style.width = `${clamped}%`;
-        elProgressPct.textContent = `${clamped}%`;
+        fillEl.classList.toggle("is-done", done);
+        if (snap) {
+          fillEl.classList.add("no-anim");
+          fillEl.style.width = `${clamped}%`;
+          void fillEl.offsetWidth; // Force immediate layout commit (prevents 96% stall)
+          fillEl.classList.remove("no-anim");
+        } else {
+          fillEl.style.width = `${clamped}%`;
+        }
+        pctEl.textContent = `${clamped}%`;
+      }
+
+      function setProgress(pct, visible = true, snap = false, done = false) {
+        elProgressWrap.hidden = !visible;
+        applyBar(elProgressFill, elProgressPct, pct, snap, done);
+      }
+
+      function setItemProgress(
+        pct,
+        visible = false,
+        label = "",
+        snap = false,
+        done = false,
+      ) {
+        elItemProgressRow.hidden = !visible;
+        elTotalProgressLbl.hidden = !visible;
+        if (label) elItemProgressLbl.textContent = label;
+        applyBar(elItemProgressFill, elItemProgressPct, pct, snap, done);
+      }
+
+      function hideAllProgress() {
+        setItemProgress(0, false, "", true, false);
+        setProgress(0, false, true, false);
       }
 
       function log(msg, tone = "neutral") {
@@ -5213,9 +5306,18 @@
         uploadAborted = false;
         enterBusy();
         setUploadLock(true);
-        setProgress(0, true);
 
         const total = songQueue.length;
+        const multiMode = total > 1;
+        setProgress(0, true, true, false);
+        setItemProgress(
+          0,
+          multiMode,
+          multiMode ? `1/${total}` : "",
+          true,
+          false,
+        );
+
         const totalMp3Bytes = Math.max(
           1,
           songQueue.reduce((sum, it) => sum + (it.file?.size || 0), 0),
@@ -5239,6 +5341,10 @@
             const fileStart = performance.now();
             let lastUiMs = 0;
 
+            if (multiMode) {
+              setItemProgress(0, true, `${i + 1}/${total}`, true, false);
+            }
+
             log(
               `Uploading (${i + 1}/${total}) ${useTurboPort ? "[Turbo :81] " : ""}${songPath}...`,
             );
@@ -5249,7 +5355,12 @@
               "audio/mpeg",
               (p, loaded, totalB) => {
                 if (uploadAborted) return;
-                const currentBytes = uploadedMp3Bytes + fileSize * p;
+                // Hold at 99% of this song until ESP32 finishes writing to SD & replies HTTP 200
+                const pClamped = Math.min(0.99, p);
+                if (multiMode) {
+                  setItemProgress(pClamped * 100, true, `${i + 1}/${total}`);
+                }
+                const currentBytes = uploadedMp3Bytes + fileSize * pClamped;
                 setProgress(
                   (currentBytes / totalMp3Bytes) * MP3_PROGRESS_SHARE,
                   true,
@@ -5275,7 +5386,7 @@
             if (resMp3.aborted || uploadAborted) break;
 
             if (!resMp3.ok) {
-              setProgress(0, false);
+              hideAllProgress();
               return log(
                 "Upload failed — check ESP32 connection or PIN.",
                 "err",
@@ -5284,11 +5395,19 @@
 
             uploadedPaths.push(songPath);
             uploadedMp3Bytes += fileSize;
-            // Explicitly commit this song's full bytes so progress never stalls
+
+            if (multiMode) {
+              setItemProgress(100, true, `${i + 1}/${total}`, true, true);
+            }
             setProgress(
               (uploadedMp3Bytes / totalMp3Bytes) * MP3_PROGRESS_SHARE,
               true,
             );
+
+            // Brief pause so the 100% green tick on the item bar is clearly visible
+            if (multiMode && i < total - 1) {
+              await new Promise((r) => setTimeout(r, 90));
+            }
           }
 
           // Handle Discard cancellation cleanly
@@ -5300,7 +5419,7 @@
               );
               await cleanupUploadedFiles(uploadedPaths);
             }
-            setProgress(0, false);
+            hideAllProgress();
             log("Upload discarded. Queue preserved.", "dirty");
             return;
           }
@@ -5329,21 +5448,21 @@
             const pct =
               MP3_PROGRESS_SHARE +
               ((j + 1) / jsonJobs.length) * (100 - MP3_PROGRESS_SHARE);
-            setProgress(pct, true);
+            setProgress(pct, true, j === jsonJobs.length - 1, false);
           }
 
           if (uploadAborted) {
-            setProgress(0, false);
+            hideAllProgress();
             log("Upload discarded during DB update.", "dirty");
             return;
           }
 
-          // Force 100% paint before resetting queue & reloading index
-          setProgress(100, true);
-          await new Promise((r) => requestAnimationFrame(r));
-
           if (allJsonOk) {
             completedOk = true;
+            // Snap cleanly to 100% (no CSS transition lag) and let the browser paint it
+            setProgress(100, true, true, true);
+            await new Promise((r) => setTimeout(r, 200));
+
             resetPendingModal(); // Close Discard modal if it was left open
             resetAfterUpload();
             await loadIndex();
@@ -5362,11 +5481,11 @@
           updatePendingUI();
           if (completedOk) {
             progressHideTimer = setTimeout(() => {
-              if (!isBusy()) setProgress(0, false);
-            }, 1500);
+              if (!isBusy()) hideAllProgress();
+            }, 2000);
           } else if (!uploadAborted) {
             progressHideTimer = setTimeout(() => {
-              if (!isBusy()) setProgress(0, false);
+              if (!isBusy()) hideAllProgress();
             }, 900);
           }
         }

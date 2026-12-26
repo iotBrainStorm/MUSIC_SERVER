@@ -3808,14 +3808,14 @@
 
           const now = nowSec();
           const existingByPath = {};
-          let maxId = Math.max(0, (savedIndex.nextId || 1) - 1);
           Object.values(savedFolderSongs).forEach((map) => {
             for (const id in map) {
               const entry = map[id];
-              const num = Number(id);
-              if (num > maxId) maxId = num;
               if (entry && entry[0]) {
-                existingByPath[entry[0].toLowerCase()] = { id, entry };
+                existingByPath[entry[0].toLowerCase()] = {
+                  id: String(id),
+                  entry,
+                };
               }
             }
           });
@@ -3825,7 +3825,9 @@
             (f) => (existingFolderNames[f.id] = f.name),
           );
 
-          let nextId = maxId + 1;
+          // Start fresh from ID #1 and track oldId -> newId for playlists
+          let nextId = 1;
+          const idMap = new Map();
           const folderNames = Object.keys(scan.folders || {}).sort((a, b) =>
             a.localeCompare(b),
           );
@@ -3833,7 +3835,18 @@
           let totalSongs = 0;
 
           for (const fid of folderNames) {
-            const mp3s = scan.folders[fid] || [];
+            // Keep existing songs in their old ID order; new songs alphabetically after
+            const mp3s = (scan.folders[fid] || []).slice().sort((a, b) => {
+              const prevA = existingByPath[`songs/${fid}/${a}`.toLowerCase()];
+              const prevB = existingByPath[`songs/${fid}/${b}`.toLowerCase()];
+              if (prevA && prevB) {
+                return Number(prevA.id) - Number(prevB.id);
+              }
+              if (prevA) return -1;
+              if (prevB) return 1;
+              return a.localeCompare(b);
+            });
+
             const folderMap = {};
 
             for (let i = 0; i < mp3s.length; i++) {
@@ -3848,8 +3861,11 @@
               }
               if (!year) year = extractYearFromText(fileName);
 
+              const newId = nextId++;
+
               if (prev) {
-                folderMap[prev.id] = [
+                idMap.set(prev.id, newId);
+                folderMap[String(newId)] = [
                   relPath,
                   prev.entry[1],
                   prev.entry[2] || "Unknown",
@@ -3864,7 +3880,7 @@
                   .replace(/_/g, " ")
                   .replace(/\s+/g, " ")
                   .trim();
-                folderMap[String(nextId)] = [
+                folderMap[String(newId)] = [
                   relPath,
                   cleanTitle || "Untitled",
                   "Unknown",
@@ -3872,7 +3888,6 @@
                   0,
                   year,
                 ];
-                nextId++;
               }
               totalSongs++;
             }
@@ -3914,10 +3929,37 @@
             } catch {
               arr = [];
             }
+
+            // Remap playlist song IDs to the new serial IDs
+            const seen = new Set();
+            const remapped = [];
+            let plChanged = false;
+
+            for (let i = 0; i < arr.length; i++) {
+              const mappedId = idMap.get(String(arr[i]));
+              if (mappedId === undefined) {
+                plChanged = true; // Song no longer exists
+                continue;
+              }
+              if (seen.has(mappedId)) {
+                plChanged = true; // Remove duplicates
+                continue;
+              }
+              seen.add(mappedId);
+              remapped.push(mappedId);
+              if (Number(arr[i]) !== mappedId) {
+                plChanged = true;
+              }
+            }
+
+            if (plChanged) {
+              await writeJsonTarget(`db/playlists/${pf}`, remapped);
+            }
+
             newPlaylistsMeta.push({
               id: pid,
               name: existingPlNames[pid] || titleCase(pid.replace(/^pl_/, "")),
-              count: arr.length,
+              count: remapped.length,
               v: now,
             });
           }
@@ -3938,7 +3980,7 @@
 
           await loadFromRoot(true);
           log(
-            `DB built: ${totalSongs} song(s) across ${newFoldersMeta.length} folder(s).`,
+            `DB built & re-indexed (#1–#${totalSongs}) across ${newFoldersMeta.length} folder(s).`,
             "ok",
           );
         } catch (err) {

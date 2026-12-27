@@ -67,7 +67,7 @@ static const char UPLOAD_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
 <div class="wrap">
   <div class="card" id="authCard" style="max-width:360px;margin:52px auto;padding:20px">
     <h1 style="margin-bottom:4px"><span>Flash Uploader</span><span class="pill">Admin Only</span></h1>
-    <p class="sub">Sign in with an existing Admin account to upload flash UI files.</p>
+    <p class="sub">Sign in with an existing Admin user only</p>
     <div id="authMsg" class="alert hidden"></div>
     <form id="loginForm" onsubmit="doLogin(event)">
       <div class="field">

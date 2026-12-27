@@ -2233,6 +2233,152 @@
         }
       }
 
+      /* === Compact Professional Login / Admin Verification Modal === */
+      html.auth-locked .app {
+        opacity: 0 !important;
+        visibility: hidden !important;
+        pointer-events: none !important;
+      }
+
+      .auth-backdrop {
+        position: fixed;
+        inset: 0;
+        z-index: 80;
+        display: grid;
+        place-items: center;
+        padding: 18px;
+        background: rgba(4, 6, 12, 0.72);
+        backdrop-filter: blur(12px);
+        -webkit-backdrop-filter: blur(12px);
+      }
+
+      .auth-backdrop[hidden] {
+        display: none !important;
+      }
+
+      .auth-card {
+        width: min(358px, 100%);
+        padding: 20px;
+        border-radius: 20px;
+        background: rgba(14, 19, 34, 0.94);
+        backdrop-filter: blur(22px) saturate(160%);
+        -webkit-backdrop-filter: blur(22px) saturate(160%);
+        border: 1px solid var(--glass-border-strong);
+        box-shadow: 0 26px 64px rgba(0, 0, 0, 0.65);
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+
+      .auth-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+
+      .auth-title-wrap {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+      }
+
+      .auth-title-wrap svg {
+        width: 17px;
+        height: 17px;
+        color: var(--accent-info);
+        flex-shrink: 0;
+      }
+
+      .auth-title {
+        font-size: 0.96rem;
+        font-weight: 700;
+        color: var(--text-primary);
+      }
+
+      .auth-close {
+        width: 26px;
+        height: 26px;
+        border-radius: 8px;
+        border: 1px solid transparent;
+        background: transparent;
+        color: var(--text-muted);
+        display: grid;
+        place-items: center;
+        cursor: pointer;
+        font-size: 1.05rem;
+        line-height: 1;
+      }
+
+      .auth-close:hover {
+        background: rgba(255, 255, 255, 0.1);
+        color: #ffffff;
+      }
+
+      .auth-sub {
+        font-size: 0.76rem;
+        line-height: 1.4;
+        color: var(--text-muted);
+        margin-top: -4px;
+      }
+
+      .auth-alert {
+        padding: 8px 10px;
+        border-radius: 10px;
+        font-size: 0.76rem;
+        line-height: 1.35;
+        border: 1px solid var(--glass-border);
+        background: rgba(255, 255, 255, 0.06);
+      }
+
+      .auth-alert.err {
+        border-color: rgba(248, 113, 113, 0.48);
+        background: rgba(239, 68, 68, 0.14);
+        color: var(--accent-danger);
+      }
+
+      .auth-alert.warn {
+        border-color: rgba(253, 230, 138, 0.45);
+        background: rgba(245, 158, 11, 0.14);
+        color: var(--accent-warn);
+      }
+
+      .auth-alert.ok {
+        border-color: rgba(134, 239, 172, 0.45);
+        background: rgba(34, 197, 94, 0.14);
+        color: var(--accent-ok);
+      }
+
+      .auth-form {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      .auth-actions {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        margin-top: 4px;
+      }
+
+      .auth-forget-box {
+        padding-top: 10px;
+        border-top: 1px solid rgba(255, 255, 255, 0.1);
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+      }
+
+      .auth-forget-text {
+        font-size: 0.76rem;
+        font-weight: 600;
+        color: var(--text-primary);
+        font-variant-numeric: tabular-nums;
+      }
+
       /* === Strictly Desktop-Only Gate === */
       .desktop-only-gate {
         display: none;
@@ -2457,6 +2603,27 @@
               <circle cx="18" cy="16" r="3"></circle>
             </svg>
           </a>
+          <button
+            id="btnLogout"
+            class="icon-btn"
+            type="button"
+            title="Sign Out"
+            aria-label="Sign Out"
+            hidden
+          >
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2.1"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
+              <polyline points="16 17 21 12 16 7"></polyline>
+              <line x1="21" y1="12" x2="9" y2="12"></line>
+            </svg>
+          </button>
         </nav>
       </header>
 
@@ -4986,6 +5153,105 @@
       </div>
     </div>
 
+    <!-- Compact Professional Login / Admin Verification Modal -->
+    <div id="authModalBackdrop" class="auth-backdrop" hidden>
+      <div
+        class="auth-card"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="authModalTitle"
+      >
+        <div class="auth-head">
+          <div class="auth-title-wrap">
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+              <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+            </svg>
+            <span id="authModalTitle" class="auth-title">Sign In</span>
+            <span id="authRoleBadge" class="tag-pill info">Admin</span>
+          </div>
+          <button
+            id="authCloseBtn"
+            class="auth-close"
+            type="button"
+            aria-label="Cancel"
+            hidden
+          >
+            &times;
+          </button>
+        </div>
+
+        <p id="authModalSub" class="auth-sub">Enter credentials to continue.</p>
+
+        <div id="authAlert" class="auth-alert" hidden></div>
+
+        <form id="authForm" class="auth-form" autocomplete="on">
+          <div class="field">
+            <label class="field-label" for="authUser">Username</label>
+            <input
+              id="authUser"
+              class="glass-input"
+              type="text"
+              placeholder="Enter username"
+              autocomplete="username"
+              required
+            />
+          </div>
+          <div class="field">
+            <label class="field-label" for="authPass">Password</label>
+            <div class="pass-wrap">
+              <input
+                id="authPass"
+                class="glass-input"
+                type="password"
+                placeholder="Enter password"
+                autocomplete="current-password"
+                required
+              />
+              <button
+                type="button"
+                class="pass-eye"
+                data-toggle-pass="authPass"
+                aria-label="Toggle password visibility"
+              >
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                >
+                  <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                  <circle cx="12" cy="12" r="3"></circle>
+                </svg>
+              </button>
+            </div>
+          </div>
+          <div class="auth-actions">
+            <button id="authForgetBtn" class="glass-btn warn sm" type="button">
+              Forget
+            </button>
+            <button id="authSubmitBtn" class="glass-btn primary" type="submit">
+              Sign In
+            </button>
+          </div>
+        </form>
+
+        <div id="authForgetBox" class="auth-forget-box" hidden>
+          <div id="authForgetText" class="auth-forget-text"></div>
+          <div class="meter-track" style="height: 6px">
+            <div id="authForgetBar" class="meter-fill warn"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <script>
       "use strict";
 
@@ -5056,8 +5322,8 @@
           lastSyncEpoch: 0,
           users: [
             {
-              id: "u_admin",
-              username: "admin",
+              id: "u_default",
+              username: "esp",
               role: "admin",
               createdAt: Math.floor(Date.now() / 1000),
             },
@@ -5127,6 +5393,522 @@
       const elModalMsg = $("modalMsg");
       const elModalInput = $("modalInput");
       const elModalOk = $("modalOk");
+
+      // === Unified Encrypted Auth & Admin Verification Bridge ===
+      const HUB_AUTH_SALT = "esp32_nvs_hub_v1_secret";
+      const SHA256_K = [
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1,
+        0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,
+        0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786,
+        0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+        0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147,
+        0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,
+        0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
+        0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+        0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a,
+        0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
+        0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+      ];
+
+      function sha256Hex(str) {
+        const rotr = (x, n) => (x >>> n) | (x << (32 - n));
+        const bytes = new TextEncoder().encode(str);
+        const len = bytes.length;
+        const bitLen = len * 8;
+        const padLen = (len + 9 + 63) & ~63;
+        const buf = new Uint8Array(padLen);
+        buf.set(bytes);
+        buf[len] = 0x80;
+        const dv = new DataView(buf.buffer);
+        dv.setUint32(padLen - 8, Math.floor(bitLen / 0x100000000), false);
+        dv.setUint32(padLen - 4, bitLen >>> 0, false);
+
+        const H = [
+          0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f,
+          0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+        ];
+        const W = new Int32Array(64);
+        for (let o = 0; o < padLen; o += 64) {
+          for (let i = 0; i < 16; i++) W[i] = dv.getInt32(o + i * 4, false);
+          for (let i = 16; i < 64; i++) {
+            const x = W[i - 15],
+              y = W[i - 2];
+            W[i] =
+              (W[i - 16] +
+                (rotr(x, 7) ^ rotr(x, 18) ^ (x >>> 3)) +
+                W[i - 7] +
+                (rotr(y, 17) ^ rotr(y, 19) ^ (y >>> 10))) |
+              0;
+          }
+          let [a, b, c, d, e, f, g, h] = H;
+          for (let i = 0; i < 64; i++) {
+            const s1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+            const ch = (e & f) ^ (~e & g);
+            const t1 = (h + s1 + ch + SHA256_K[i] + W[i]) | 0;
+            const s0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+            const maj = (a & b) ^ (a & c) ^ (b & c);
+            const t2 = (s0 + maj) | 0;
+            h = g;
+            g = f;
+            f = e;
+            e = (d + t1) | 0;
+            d = c;
+            c = b;
+            b = a;
+            a = (t1 + t2) | 0;
+          }
+          H[0] = (H[0] + a) | 0;
+          H[1] = (H[1] + b) | 0;
+          H[2] = (H[2] + c) | 0;
+          H[3] = (H[3] + d) | 0;
+          H[4] = (H[4] + e) | 0;
+          H[5] = (H[5] + f) | 0;
+          H[6] = (H[6] + g) | 0;
+          H[7] = (H[7] + h) | 0;
+        }
+        return H.map((v) => (v >>> 0).toString(16).padStart(8, "0")).join("");
+      }
+
+      function hubHashS256(username, password) {
+        const u = String(username || "")
+          .trim()
+          .toLowerCase();
+        return `s256:${sha256Hex(`${u}:${String(password || "")}:${HUB_AUTH_SALT}`)}`;
+      }
+
+      function hubHashLegacy(username, password) {
+        const r = new TextEncoder().encode(
+          `${String(username || "").trim()}:${String(password || "")}:${HUB_AUTH_SALT}`,
+        );
+        let h1 = (0xdeadbeef ^ r.length) >>> 0;
+        let h2 = (0x41c6ce57 ^ r.length) >>> 0;
+        for (let i = 0; i < r.length; i++) {
+          h1 = Math.imul(h1 ^ r[i], 2654435761) >>> 0;
+          h2 = Math.imul(h2 ^ r[i], 1597334677) >>> 0;
+        }
+        h1 =
+          (Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^
+            Math.imul(h2 ^ (h2 >>> 13), 3266489909)) >>>
+          0;
+        h2 =
+          (Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^
+            Math.imul(h1 ^ (h1 >>> 13), 3266489909)) >>>
+          0;
+        return `sha:${h2.toString(16).padStart(8, "0")}${h1.toString(16).padStart(8, "0")}`;
+      }
+
+      const MPlayerAuth = (() => {
+        const bd = $("authModalBackdrop");
+        const titleEl = $("authModalTitle");
+        const roleBadge = $("authRoleBadge");
+        const closeBtn = $("authCloseBtn");
+        const subEl = $("authModalSub");
+        const alertEl = $("authAlert");
+        const form = $("authForm");
+        const userEl = $("authUser");
+        const passEl = $("authPass");
+        const forgetBtn = $("authForgetBtn");
+        const submitBtn = $("authSubmitBtn");
+        const forgetBox = $("authForgetBox");
+        const forgetText = $("authForgetText");
+        const forgetBar = $("authForgetBar");
+        const logoutBtn = $("btnLogout");
+
+        let mode = "login";
+        let scope = "config";
+        let requiredRole = "admin";
+        let resolveFn = null;
+        let lockTimer = 0;
+        let forgetTimer = 0;
+        let sessionUser = "";
+        let sessionRole = "";
+
+        const fmtMMSS = (s) => {
+          const n = Math.max(0, Math.ceil(s));
+          return `${String(Math.floor(n / 60)).padStart(2, "0")}:${String(n % 60).padStart(2, "0")}`;
+        };
+
+        function setAlert(tone, msg) {
+          if (!msg) {
+            alertEl.hidden = true;
+            return;
+          }
+          alertEl.className = `auth-alert ${tone}`;
+          alertEl.textContent = msg;
+          alertEl.hidden = false;
+        }
+
+        function stopTimers() {
+          if (lockTimer) {
+            clearInterval(lockTimer);
+            lockTimer = 0;
+          }
+          if (forgetTimer) {
+            clearInterval(forgetTimer);
+            forgetTimer = 0;
+          }
+        }
+
+        function applyLockout(sec) {
+          if (lockTimer) {
+            clearInterval(lockTimer);
+            lockTimer = 0;
+          }
+          submitBtn.disabled = true;
+          let rem = Math.max(1, Math.ceil(sec || 1));
+          setAlert(
+            "err",
+            `Locked due to failed attempts. Wait ${fmtMMSS(rem)}, restart ESP32, or use Forget.`,
+          );
+          lockTimer = setInterval(() => {
+            rem--;
+            if (rem <= 0) {
+              clearInterval(lockTimer);
+              lockTimer = 0;
+              submitBtn.disabled = false;
+              setAlert("ok", "Lockout ended. You may sign in again.");
+              return;
+            }
+            setAlert(
+              "err",
+              `Locked due to failed attempts. Wait ${fmtMMSS(rem)}, restart ESP32, or use Forget.`,
+            );
+          }, 1000);
+        }
+
+        function close(result) {
+          stopTimers();
+          bd.hidden = true;
+          forgetBox.hidden = true;
+          forgetBtn.disabled = false;
+          passEl.value = "";
+          passEl.type = "password";
+          const fn = resolveFn;
+          resolveFn = null;
+          if (fn) fn(result);
+        }
+
+        function syncLogoutBtn(authed, uname) {
+          if (!logoutBtn) return;
+          logoutBtn.hidden = !authed;
+          if (authed) logoutBtn.title = `Sign Out (${uname || "User"})`;
+        }
+
+        async function openModal(opts) {
+          if (resolveFn) close(null);
+          mode = opts.mode || "login";
+          scope = opts.scope || "config";
+          requiredRole = opts.requiredRole || "admin";
+
+          titleEl.textContent =
+            opts.title ||
+            (mode === "verify" ? "Admin Verification" : "Sign In");
+          subEl.textContent =
+            opts.subtitle ||
+            (mode === "verify"
+              ? "Verify with an Admin account to complete this action."
+              : "Sign in to access MPlayer Configuration.");
+          roleBadge.textContent =
+            requiredRole === "admin" ? "Admin Only" : "User / Admin";
+          roleBadge.className =
+            requiredRole === "admin" ? "tag-pill info" : "tag-pill neutral";
+          submitBtn.textContent = mode === "verify" ? "Verify" : "Sign In";
+          closeBtn.hidden = mode !== "verify";
+
+          setAlert("", "");
+          forgetBox.hidden = true;
+          forgetBtn.disabled = false;
+          submitBtn.disabled = false;
+          passEl.value = "";
+          passEl.type = "password";
+          if (mode === "verify" && sessionRole === "admin" && sessionUser) {
+            userEl.value = sessionUser;
+          }
+
+          bd.hidden = false;
+
+          // Fetch live lockout / failed attempt status once on modal open
+          try {
+            const st = await (
+              await fetch(
+                `/api/auth/status?scope=${encodeURIComponent(scope)}`,
+                {
+                  cache: "no-store",
+                },
+              )
+            ).json();
+            if (st.locked) {
+              applyLockout(st.lockRemainingSec || 0, Boolean(st.permanentLock));
+            } else if (st.failedAttempts > 0 && st.maxAttempts > 0) {
+              setAlert(
+                "warn",
+                `Failed attempts: ${st.failedAttempts}/${st.maxAttempts} (${st.remainingAttempts} left)`,
+              );
+            }
+          } catch {}
+
+          requestAnimationFrame(() => {
+            if (userEl.value.trim()) passEl.focus();
+            else userEl.focus();
+          });
+
+          return new Promise((resolve) => {
+            resolveFn = resolve;
+          });
+        }
+
+        form.addEventListener("submit", async (e) => {
+          e.preventDefault();
+          const username = userEl.value.trim();
+          const password = passEl.value;
+          if (!username || !password) return;
+
+          submitBtn.disabled = true;
+          setAlert("", "");
+          try {
+            const chRes = await fetch("/api/auth/challenge", {
+              cache: "no-store",
+            });
+            const ch = await chRes.json();
+            if (ch.locked) {
+              applyLockout(ch.lockRemainingSec || 0, Boolean(ch.permanentLock));
+              return;
+            }
+            if (!ch.ok || !ch.nonce) {
+              submitBtn.disabled = false;
+              setAlert("err", ch.error || "Unable to initiate secure login.");
+              return;
+            }
+
+            const uLow = username.toLowerCase();
+            const s256 = hubHashS256(username, password);
+            const leg = hubHashLegacy(username, password);
+            const proof = sha256Hex(`${ch.nonce}:${uLow}:${s256}`);
+            const proofLegacy = sha256Hex(`${ch.nonce}:${username}:${leg}`);
+
+            const endpoint =
+              mode === "verify" ? "/api/auth/verify" : "/api/auth/login";
+            const payload =
+              mode === "verify"
+                ? {
+                    username,
+                    nonce: ch.nonce,
+                    proof,
+                    proofLegacy,
+                    requiredRole,
+                  }
+                : { username, nonce: ch.nonce, proof, proofLegacy, scope };
+
+            const res = await fetch(endpoint, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(payload),
+            });
+            const data = await res.json();
+
+            if (res.ok && data.ok) {
+              if (mode === "login") {
+                sessionUser = data.username || username;
+                sessionRole = data.role || "standard";
+                syncLogoutBtn(true, sessionUser);
+                document.documentElement.classList.remove("auth-locked");
+              }
+              close(data);
+              return;
+            }
+
+            if (data.locked) {
+              applyLockout(
+                data.lockRemainingSec || 0,
+                Boolean(data.permanentLock),
+              );
+            } else {
+              submitBtn.disabled = false;
+              const remStr =
+                data.maxAttempts > 0 && data.remainingAttempts !== undefined
+                  ? ` (${data.remainingAttempts} left)`
+                  : "";
+              setAlert(
+                "err",
+                `${data.error || "Authentication failed"}${remStr}`,
+              );
+              passEl.select();
+            }
+          } catch (err) {
+            submitBtn.disabled = false;
+            setAlert("err", `Connection error: ${err.message}`);
+          }
+        });
+
+        async function pollForget() {
+          try {
+            const d = await (
+              await fetch("/api/auth/forget/status", { cache: "no-store" })
+            ).json();
+            if (d.state === "wait_press") {
+              const rem = (d.remainingMs / 1000).toFixed(1);
+              forgetBar.className = "meter-fill warn";
+              forgetBar.style.width = `${Math.min(100, ((5000 - d.remainingMs) / 5000) * 100)}%`;
+              forgetText.textContent = `Press & hold BOOT button within ${rem}s`;
+            } else if (d.state === "holding") {
+              const held = (d.heldMs / 1000).toFixed(1);
+              forgetBar.className = "meter-fill";
+              forgetBar.style.width = `${Math.min(100, (d.heldMs / 10000) * 100)}%`;
+              forgetText.textContent = `Keep holding BOOT button — ${held}s / 10.0s`;
+            } else {
+              clearInterval(forgetTimer);
+              forgetTimer = 0;
+              forgetBtn.disabled = false;
+              if (d.state === "done") {
+                if (lockTimer) {
+                  clearInterval(lockTimer);
+                  lockTimer = 0;
+                }
+                forgetBar.className = "meter-fill ok";
+                forgetBar.style.width = "100%";
+                forgetText.textContent = "Reset complete!";
+                submitBtn.disabled = false;
+                userEl.value = "esp";
+                passEl.value = "";
+                setAlert("ok", "All users erased! Default Admin: esp / 456456");
+                passEl.focus();
+              } else {
+                forgetBar.className = "meter-fill danger";
+                forgetText.textContent = d.message || "Reset cancelled.";
+                setAlert("err", d.message || "Hardware verification failed.");
+              }
+            }
+          } catch {}
+        }
+
+        forgetBtn.onclick = async () => {
+          if (forgetTimer) {
+            clearInterval(forgetTimer);
+            forgetTimer = 0;
+          }
+          forgetBtn.disabled = true;
+          forgetBox.hidden = false;
+          forgetBar.className = "meter-fill warn";
+          forgetBar.style.width = "0%";
+          forgetText.textContent = "Arming BOOT button reset...";
+          try {
+            const res = await fetch("/api/auth/forget/start", {
+              method: "POST",
+            });
+            const d = await res.json();
+            if (!res.ok || !d.ok) {
+              forgetBtn.disabled = false;
+              forgetText.textContent = d.error || "Could not start reset.";
+              return;
+            }
+            forgetTimer = setInterval(pollForget, 200);
+            pollForget();
+          } catch (err) {
+            forgetBtn.disabled = false;
+            forgetText.textContent = `Request failed: ${err.message}`;
+          }
+        };
+
+        closeBtn.onclick = () => {
+          if (mode === "verify") close(null);
+        };
+        bd.addEventListener("click", (e) => {
+          if (e.target === bd && mode === "verify") close(null);
+        });
+        window.addEventListener("keydown", (e) => {
+          if (e.key === "Escape" && !bd.hidden && mode === "verify") {
+            close(null);
+          }
+        });
+
+        async function checkConfigGate() {
+          try {
+            const st = await (
+              await fetch("/api/auth/status?scope=config", {
+                cache: "no-store",
+              })
+            ).json();
+            espOnline = true;
+            sessionUser = st.username || "";
+            sessionRole = st.role || "";
+            syncLogoutBtn(Boolean(st.authenticated), sessionUser);
+
+            if (st.requireLogin && !st.authenticated) {
+              document.documentElement.classList.add("auth-locked");
+              revealApp();
+              const ok = await openModal({
+                mode: "login",
+                scope: "config",
+                requiredRole: st.requiredRole || "admin",
+                title: "Sign In",
+                subtitle:
+                  "Sign in to access Configuration, SD Manager & Uploads.",
+              });
+              if (!ok) return false;
+            }
+
+            // Redirect back if user came from /sdCard.html or /songUpload.html
+            const nextParam = new URLSearchParams(location.search).get("next");
+            if (
+              nextParam === "/sdCard.html" ||
+              nextParam === "/songUpload.html"
+            ) {
+              location.replace(nextParam);
+              return false;
+            }
+            return true;
+          } catch {
+            // Offline preview mode
+            return true;
+          }
+        }
+
+        async function requireAdminVerify(actionLabel) {
+          if (!espOnline) return "offline_ok";
+          const res = await openModal({
+            mode: "verify",
+            scope: "config",
+            requiredRole: "admin",
+            title: "Admin Verification",
+            subtitle: `Verify as Admin to ${actionLabel}.`,
+          });
+          return res && res.verifyToken ? res.verifyToken : null;
+        }
+
+        async function logout() {
+          try {
+            await fetch("/api/auth/logout?scope=config", { method: "POST" });
+          } catch {}
+          sessionUser = "";
+          sessionRole = "";
+          syncLogoutBtn(false, "");
+          const canStay = await checkConfigGate();
+          if (canStay) log("Signed out.", "ok");
+        }
+
+        if (logoutBtn) logoutBtn.onclick = logout;
+
+        async function syncUiFromServer() {
+          try {
+            const st = await (
+              await fetch("/api/auth/status?scope=config", {
+                cache: "no-store",
+              })
+            ).json();
+            sessionUser = st.username || "";
+            sessionRole = st.role || "";
+            syncLogoutBtn(Boolean(st.authenticated), sessionUser);
+          } catch {}
+        }
+
+        return {
+          checkConfigGate,
+          requireAdminVerify,
+          openModal,
+          logout,
+          syncUiFromServer,
+        };
+      })();
 
       // === Runtime State ===
       let appRevealed = false;
@@ -5542,8 +6324,14 @@
       }
 
       // === ESP32 REST API Helpers ===
-      async function apiJson(method, url, bodyObj = null, timeoutMs = 3500) {
-        const headers = pinHdr();
+      async function apiJson(
+        method,
+        url,
+        bodyObj = null,
+        timeoutMs = 3500,
+        extraHeaders = null,
+      ) {
+        const headers = { ...pinHdr(), ...(extraHeaders || {}) };
         let body = null;
         if (bodyObj !== null) {
           headers["Content-Type"] = "application/json";
@@ -5564,6 +6352,9 @@
           try {
             data = text ? JSON.parse(text) : { ok: true };
           } catch {}
+          if (res.status === 401 && data?.sessionExpired) {
+            MPlayerAuth.checkConfigGate();
+          }
           if (!res.ok) {
             throw new Error(data?.error || `HTTP ${res.status}`);
           }
@@ -5595,25 +6386,17 @@
         return cfg;
       }
 
-      async function saveConfigToTarget(cfg) {
+      async function saveConfigToTarget(cfg, extraHeaders = null) {
         const payload = syncFlatMirrors(clone(cfg));
         safeStorageSet(SETTINGS_CACHE_KEY, JSON.stringify(payload));
         safeStorageSet(VIZ_STYLE_KEY, payload.player.spectrumStyle);
         safeStorageSet(VIZ_STYLE_SRC_KEY, "config");
         try {
-          await apiJson("POST", "/api/config", payload);
+          await apiJson("POST", "/api/config", payload, 5000, extraHeaders);
           return true;
-        } catch {
-          try {
-            await apiJson(
-              "POST",
-              `/api/upload?path=${encodeURIComponent("db/settings.json")}`,
-              payload,
-            );
-            return true;
-          } catch {
-            return false;
-          }
+        } catch (err) {
+          if (espOnline) throw err;
+          return false;
         }
       }
 
@@ -6538,6 +7321,8 @@
           "FORMAT",
         );
         if (!ok) return;
+        const vTok = await MPlayerAuth.requireAdminVerify("format SD card");
+        if (!vTok) return log("Format cancelled.", "neutral");
 
         const box = $("sdFmtProgressBox");
         const phaseEl = $("sdFmtPhase");
@@ -6557,7 +7342,9 @@
         log("Cleaning /songs and /db on SD Card — do not power off...");
 
         try {
-          await apiJson("POST", "/api/sd/format", { confirm: true }, 5000);
+          await apiJson("POST", "/api/sd/format", { confirm: true }, 5000, {
+            "X-Admin-Verify-Token": vTok,
+          });
 
           let finished = false;
           let errCount = 0;
@@ -6673,8 +7460,8 @@
         }
       };
 
-      // User Add / Remove
-      $("btnAddUser").onclick = async () => {
+      // User Add / Remove (Staged locally; Admin Verification happens at final Save All)
+      $("btnAddUser").onclick = () => {
         const username = $("newUserName").value.trim();
         const password = $("newUserPass").value;
         const role = $("newUserRole").value;
@@ -6696,17 +7483,11 @@
           return log(`User "${username}" already exists.`, "err");
         }
 
-        try {
-          if (espOnline) {
-            await apiJson("POST", "/api/users", { username, password, role });
-          }
-        } catch {}
-
         draftConfig.admin.users.push({
           id: `u_${Date.now()}`,
           username,
           role,
-          password,
+          passHash: hubHashS256(username, password),
           createdAt: Math.floor(Date.now() / 1000),
         });
         $("newUserName").value = "";
@@ -6714,7 +7495,7 @@
         markDirty("admin.users");
         renderUsersTable();
         log(
-          `Added ${role} user "${username}". Click Save All to persist.`,
+          `Staged ${role} user "${username}". Click Save All to verify & save.`,
           "dirty",
         );
       };
@@ -6737,26 +7518,20 @@
 
         const ok = await uiConfirm(
           "Remove User",
-          `Remove user "${uname}" (${target.role})?`,
+          `Stage removal of user "${uname}" (${target.role})? Admin verification will be requested on Save All.`,
           true,
         );
         if (!ok) return;
-
-        try {
-          if (espOnline) {
-            await apiJson(
-              "DELETE",
-              `/api/users?username=${encodeURIComponent(uname)}`,
-            );
-          }
-        } catch {}
 
         draftConfig.admin.users = draftConfig.admin.users.filter(
           (u) => u.username !== uname,
         );
         markDirty("admin.users");
         renderUsersTable();
-        log(`Removed user "${uname}". Click Save All to persist.`, "dirty");
+        log(
+          `Staged removal of "${uname}". Click Save All to verify & save.`,
+          "dirty",
+        );
       });
 
       // Verification & Login Policy Bindings
@@ -6805,10 +7580,11 @@
         markDirty("admin.policy.maxLoginAttempts");
       };
       $("polLockoutMin").oninput = () => {
-        draftConfig.admin.policy.lockoutMin = Math.max(
-          1,
-          Number($("polLockoutMin").value) || 10,
+        const num = Math.min(
+          120,
+          Math.max(1, Math.floor(Number($("polLockoutMin").value) || 10)),
         );
+        draftConfig.admin.policy.lockoutMin = num;
         markDirty("admin.policy.lockoutMin");
       };
 
@@ -6855,14 +7631,25 @@
         if (isBusy()) return;
         if (!validateDraftBeforeSave()) return;
 
-        const exportObj = syncFlatMirrors(clone(draftConfig));
-        // Keep passHash intact, never export stray empty fields
-        if (Array.isArray(exportObj.admin?.users)) {
-          exportObj.admin.users = exportObj.admin.users.map((u) => {
-            const clean = { ...u };
-            if (clean.passHash) delete clean.password;
-            return clean;
-          });
+        const vTok = await MPlayerAuth.requireAdminVerify("export JSON backup");
+        if (!vTok) return log("Export cancelled.", "neutral");
+
+        let exportObj = syncFlatMirrors(clone(draftConfig));
+        if (espOnline) {
+          try {
+            const fullCfg = await apiJson(
+              "GET",
+              `/api/config/export?t=${Date.now()}`,
+              null,
+              5000,
+              { "X-Admin-Verify-Token": vTok },
+            );
+            if (fullCfg && fullCfg.admin?.users) {
+              exportObj = normalizeConfig(fullCfg);
+            }
+          } catch (err) {
+            return log(`Export failed: ${err.message}`, "err");
+          }
         }
         exportObj._backup = {
           app: "MPlayer",
@@ -6930,18 +7717,26 @@
           const ok = await uiConfirm("Restore Configuration Backup", summary);
           if (!ok) return;
 
+          const vTok =
+            await MPlayerAuth.requireAdminVerify("import JSON backup");
+          if (!vTok) return log("Import cancelled.", "neutral");
+
           draftConfig = normalized;
           if (!validateDraftBeforeSave()) return;
 
           enterBusy();
           log(`Restoring backup from "${file.name}"...`);
           try {
-            const saved = await saveConfigToTarget(draftConfig);
+            const saved = await saveConfigToTarget(draftConfig, {
+              "X-Admin-Verify-Token": vTok,
+              "X-Import-Backup": "1",
+            });
             if (saved) {
               savedConfig = clone(syncFlatMirrors(draftConfig));
               telemetry.mdns = savedConfig.network.mdns;
               dirtyKeys.clear();
               renderConfigUI(true);
+              MPlayerAuth.syncUiFromServer();
               tickClock();
               log(`Backup "${file.name}" restored and saved!`, "ok");
             } else {
@@ -7016,20 +7811,32 @@
           true,
         );
         if (!ok) return;
+
+        const vTok = await MPlayerAuth.requireAdminVerify("reset settings");
+        if (!vTok) return log("Reset Settings cancelled.", "neutral");
+
+        enterBusy();
         try {
           if (espOnline) {
-            await apiJson("POST", "/api/system/reset-settings", {
-              confirm: true,
-            });
+            await apiJson(
+              "POST",
+              "/api/system/reset-settings",
+              { confirm: true },
+              5000,
+              { "X-Admin-Verify-Token": vTok },
+            );
           }
-        } catch {}
-        draftConfig = DEFAULT_CONFIG();
-        markDirty("reset.settings");
-        renderConfigUI();
-        log(
-          "Settings restored to defaults. Click Save All to commit.",
-          "dirty",
-        );
+          draftConfig = DEFAULT_CONFIG();
+          savedConfig = DEFAULT_CONFIG();
+          dirtyKeys.clear();
+          renderConfigUI();
+          MPlayerAuth.syncUiFromServer();
+          log("Settings restored to defaults.", "ok");
+        } catch (err) {
+          log(`Reset Settings failed: ${err.message}`, "err");
+        } finally {
+          exitBusy();
+        }
       };
 
       $("btnResetData").onclick = async () => {
@@ -7040,15 +7847,22 @@
           "CLEAR",
         );
         if (!ok) return;
+
+        const vTok = await MPlayerAuth.requireAdminVerify("reset library data");
+        if (!vTok) return log("Reset Data cancelled.", "neutral");
+
         enterBusy();
         try {
-          await apiJson("POST", "/api/system/reset-data", { confirm: true });
-          log("Library index & playlist data reset.", "ok");
-        } catch {
-          log(
-            "Reset Data requires a live ESP32 connection (/api/system/reset-data).",
-            "err",
+          await apiJson(
+            "POST",
+            "/api/system/reset-data",
+            { confirm: true },
+            8000,
+            { "X-Admin-Verify-Token": vTok },
           );
+          log("Library index & playlist data reset.", "ok");
+        } catch (err) {
+          log(`Reset Data failed: ${err.message}`, "err");
         } finally {
           exitBusy();
         }
@@ -7062,9 +7876,21 @@
           "RESET",
         );
         if (!ok) return;
+
+        const vTok = await MPlayerAuth.requireAdminVerify(
+          "perform factory reset",
+        );
+        if (!vTok) return log("Factory Reset cancelled.", "neutral");
+
         enterBusy();
         try {
-          await apiJson("POST", "/api/system/factory-reset", { confirm: true });
+          await apiJson(
+            "POST",
+            "/api/system/factory-reset",
+            { confirm: true },
+            6000,
+            { "X-Admin-Verify-Token": vTok },
+          );
           draftConfig = DEFAULT_CONFIG();
           savedConfig = DEFAULT_CONFIG();
           dirtyKeys.clear();
@@ -7073,11 +7899,8 @@
             "Factory reset triggered. Device will reboot into AP mode.",
             "ok",
           );
-        } catch {
-          log(
-            "Factory Reset requires a live ESP32 connection (/api/system/factory-reset).",
-            "err",
-          );
+        } catch (err) {
+          log(`Factory Reset failed: ${err.message}`, "err");
         } finally {
           exitBusy();
         }
@@ -7150,15 +7973,28 @@
         if (!dirtyKeys.size) return log("No pending changes to save.");
         if (!validateDraftBeforeSave()) return;
 
+        const needsAdminVerify = [...dirtyKeys].some(
+          (k) => k === "admin.users" || k.startsWith("admin.policy."),
+        );
+        let extraHeaders = null;
+        if (needsAdminVerify) {
+          const vTok = await MPlayerAuth.requireAdminVerify(
+            "save User Management / Login Policy changes",
+          );
+          if (!vTok) return log("Save cancelled.", "neutral");
+          extraHeaders = { "X-Admin-Verify-Token": vTok };
+        }
+
         enterBusy();
         log("Saving configuration...");
         try {
-          const ok = await saveConfigToTarget(draftConfig);
+          const ok = await saveConfigToTarget(draftConfig, extraHeaders);
           if (ok) {
             savedConfig = clone(syncFlatMirrors(draftConfig));
             telemetry.mdns = savedConfig.network.mdns;
             dirtyKeys.clear();
             renderConfigUI();
+            if (needsAdminVerify) MPlayerAuth.syncUiFromServer();
             log("Configuration saved to MPlayer.", "ok");
           } else {
             log("ESP32 unreachable — use Export JSON to save locally.", "err");
@@ -7244,12 +8080,14 @@
         "(min-width: 1024px) and (hover: hover) and (pointer: fine)",
       );
 
-      function bootIfDesktop() {
+      async function bootIfDesktop() {
         if (appBooted || !desktopMq.matches) {
           revealApp();
           return;
         }
         appBooted = true;
+        const allowed = await MPlayerAuth.checkConfigGate();
+        if (!allowed) return;
         clockTimer = setInterval(tickClock, 1000);
         resetPerfPolling();
         loadConfigAndTelemetry();

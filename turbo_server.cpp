@@ -128,7 +128,7 @@ static void addCorsHeaders(httpd_req_t *req) {
   httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
   httpd_resp_set_hdr(req, "Access-Control-Allow-Methods", "GET, POST, OPTIONS");
   httpd_resp_set_hdr(req, "Access-Control-Allow-Headers",
-                     "Content-Type, Range, X-Pin, X-API-Key, X-Session-Token, X-Upload-Token");
+                     "Content-Type, Range, X-Pin, X-API-Key, X-Session-Token, X-Upload-Token, X-Auth-Token, X-Admin-Verify-Token");
   httpd_resp_set_hdr(req, "Access-Control-Expose-Headers", "Content-Range, Accept-Ranges, Content-Length");
 }
 
@@ -293,11 +293,11 @@ static esp_err_t handleTurboUpload(httpd_req_t *req) {
   tuneSocket(req);
   notifyTurboClient(req, "Uploading");
 
-  // 1. Check PIN
-  char pinBuf[32] = "";
-  httpd_req_get_hdr_value_str(req, "X-Pin", pinBuf, sizeof(pinBuf));
-  if (gHooks.checkPin && !gHooks.checkPin(pinBuf)) {
-    return sendJsonStatus(req, "401 Unauthorized", "{\"ok\":false,\"error\":\"Invalid or missing PIN\"}");
+  // 1. Check Admin Verification Token (passed through checkPin hook)
+  char tokBuf[72] = "";
+  httpd_req_get_hdr_value_str(req, "X-Admin-Verify-Token", tokBuf, sizeof(tokBuf));
+  if (gHooks.checkPin && !gHooks.checkPin(tokBuf)) {
+    return sendJsonStatus(req, "403 Forbidden", "{\"ok\":false,\"error\":\"Admin verification required\",\"needAdminVerify\":true}");
   }
 
   if (!*gHooks.sdReady || *gHooks.sdFormatInProgress) {

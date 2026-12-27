@@ -53,6 +53,13 @@ static constexpr WebRequestMethod ASYNC_POST = AsyncWebRequestMethod::HTTP_POST;
 static constexpr WebRequestMethod ASYNC_DELETE = AsyncWebRequestMethod::HTTP_DELETE;
 static constexpr WebRequestMethod ASYNC_OPTIONS = AsyncWebRequestMethod::HTTP_OPTIONS;
 
+// UNIFIED ENCRYPTED AUTH, SESSIONS, POLICY & VERIFY TOKEN STATE
+enum AuthScope : uint8_t {
+  SCOPE_PLAYER = 1,
+  SCOPE_CONFIG = 2,
+  SCOPE_UPLOAD = 3
+};
+
 // ============================================================================
 // 1. HARDWARE PINS (ESP32-S3 N16R8 CAM) & SYSTEM LIMITS
 // ============================================================================
@@ -224,254 +231,7 @@ bool initFlashStorage() {
 // ============================================================================
 // 4. BUILT-IN /upload FLASH FILE MANAGER UI (PASSWORD PROTECTED)
 // ============================================================================
-static const char UPLOAD_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>MusicStation Flash Uploader</title>
-<style>
-  :root{--bg:#0d1117;--card:#161b22;--bd:#30363d;--tx:#e6edf3;--mut:#8b949e;--acc:#2f81f7;--ok:#3fb950;--warn:#d29922;--err:#f85149}
-  *{box-sizing:border-box;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
-  body{margin:0;background:var(--bg);color:var(--tx);padding:20px}
-  .wrap{max-width:720px;margin:0 auto}
-  .card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:18px;margin-bottom:16px}
-  .hidden{display:none!important}
-  h1{margin:0 0 6px;font-size:20px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
-  .sub{color:var(--mut);font-size:13px;margin:0 0 14px}
-  .field{margin-bottom:12px}
-  .field label{display:block;font-size:12px;color:var(--mut);margin-bottom:5px;font-weight:600}
-  .field input{width:100%;background:#0d1117;border:1px solid var(--bd);border-radius:8px;padding:10px 12px;color:var(--tx);font-size:14px;outline:none}
-  .field input:focus{border-color:var(--acc)}
-  .alert{padding:10px 12px;border-radius:8px;font-size:13px;margin-bottom:12px;border:1px solid var(--bd);background:#0d1117}
-  .alert.err{border-color:rgba(248,81,73,.5);background:rgba(248,81,73,.1);color:#ffa198}
-  .alert.ok{border-color:rgba(63,185,80,.5);background:rgba(63,185,80,.1);color:#7ee787}
-  .alert.warn{border-color:rgba(210,153,34,.5);background:rgba(210,153,34,.1);color:#f2cc60}
-  .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-bottom:12px}
-  .stat{background:#0d1117;border:1px solid var(--bd);border-radius:8px;padding:10px}
-  .stat b{display:block;font-size:15px;margin-top:2px}
-  .stat span{font-size:11px;color:var(--mut);text-transform:uppercase}
-  .bar{height:8px;background:#21262d;border-radius:99px;overflow:hidden}
-  .bar>div{height:100%;background:var(--acc);width:0%;transition:width .18s}
-  .drop{border:2px dashed var(--bd);border-radius:10px;padding:24px 16px;text-align:center;cursor:pointer;transition:.15s}
-  .drop.over{border-color:var(--acc);background:rgba(47,129,247,.08)}
-  .drop.has-files{border-color:var(--ok);background:rgba(63,185,80,.04);text-align:left;padding:16px}
-  .dz-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px;flex-wrap:wrap}
-  .dz-list{display:flex;flex-direction:column;gap:6px;max-height:220px;overflow:auto}
-  .dz-item{display:flex;align-items:center;justify-content:space-between;gap:10px;background:#0d1117;border:1px solid var(--bd);border-radius:8px;padding:7px 10px;font-size:13px}
-  .dz-name{font-family:ui-monospace,Consolas,monospace;word-break:break-all}
-  .dz-meta{display:flex;align-items:center;gap:8px;flex-shrink:0}
-  .dz-sz{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:var(--mut)}
-  .dz-rm{background:transparent;border:1px solid rgba(248,81,73,.4);color:var(--err);border-radius:6px;padding:2px 7px;font-size:12px;cursor:pointer}
-  .row{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px;align-items:center}
-  button,a.btn{background:var(--acc);color:#fff;border:0;border-radius:8px;padding:9px 14px;font-size:14px;font-weight:600;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;gap:6px}
-  button.sec,a.sec{background:#21262d;border:1px solid var(--bd);color:var(--tx)}
-  button.warn{background:rgba(210,153,34,.18);border:1px solid rgba(210,153,34,.5);color:#f2cc60}
-  button.del{background:transparent;border:1px solid rgba(248,81,73,.4);color:var(--err);padding:4px 9px;font-size:12px}
-  button:disabled{opacity:.5;cursor:not-allowed}
-  #log{margin-top:12px;font-family:ui-monospace,Consolas,monospace;font-size:12px;background:#0d1117;border:1px solid var(--bd);border-radius:8px;padding:10px;max-height:160px;overflow:auto;white-space:pre-wrap;display:none}
-  table{width:100%;border-collapse:collapse;font-size:13px}
-  th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--bd)}
-  th{color:var(--mut);font-weight:600;font-size:12px}
-  td.sz{font-family:ui-monospace,Consolas,monospace;color:var(--mut);white-space:nowrap}
-  td.act{text-align:right;white-space:nowrap}
-</style>
-</head>
-<body>
-<div class="wrap">
-  <div class="card" id="authCard" style="max-width:440px;margin:32px auto">
-    <h1><span>Protected Flash Uploader</span></h1>
-    <p class="sub">Sign in with an <b>Admin</b>. Maximum 3 failed attempts before hardware restart is required.</p>
-    <div id="authMsg" class="alert hidden"></div>
-    <form id="loginForm" onsubmit="doLogin(event)">
-      <div class="field">
-        <label for="uName">Admin Username</label>
-        <input id="uName" type="text" autocomplete="username" required>
-      </div>
-      <div class="field">
-        <label for="uPass">Password</label>
-        <input id="uPass" type="password" autocomplete="current-password" required>
-      </div>
-      <div class="row" style="justify-content:space-between">
-        <button id="loginBtn" type="submit">Unlock</button>
-        <button id="forgetBtn" type="button" class="warn" onclick="startForgetFlow()">Forget</button>
-      </div>
-    </form>
-    <div id="forgetBox" class="hidden" style="margin-top:14px;padding-top:14px;border-top:1px solid var(--bd)">
-      <div id="forgetText" style="font-size:13px;font-weight:600;margin-bottom:8px"></div>
-      <div class="bar"><div id="forgetBar"></div></div>
-    </div>
-  </div>
-
-  <div id="uploaderApp" class="hidden">
-    <div class="card">
-      <h1>
-        <span>MusicStation Flash Uploader</span>
-        <span style="display:flex;gap:8px;flex-wrap:wrap">
-          <a class="btn sec" href="/">Open Player</a>
-          <button class="sec" onclick="rebootHub()">Reboot</button>
-          <button class="del" onclick="doLogout()">Logout</button>
-        </span>
-      </h1>
-      <p class="sub">Drop all <b>.gz</b> & manifest files from your <code>data/</code> folder here to upload directly into flash.</p>
-      <div class="stats">
-        <div class="stat"><span>Board / FS</span><b id="stBoard">-</b></div>
-        <div class="stat"><span>Flash Used</span><b id="stUsed">-</b></div>
-        <div class="stat"><span>Flash Free</span><b id="stFree">-</b></div>
-        <div class="stat"><span>PSRAM / SD</span><b id="stPsram">-</b></div>
-      </div>
-      <div class="bar"><div id="stBar"></div></div>
-    </div>
-
-    <div class="card">
-      <div class="drop" id="dropZone" onclick="fileInput.click()">
-        <div id="dzEmpty">
-          <div style="font-size:15px;font-weight:600">Drag & drop the files here</div>
-          <div style="font-size:12px;color:var(--mut);margin-top:4px">player.html.gz, config.html.gz, sdCard.html.gz, songUpload.html.gz, *.svg.gz, manifest.webmanifest</div>
-        </div>
-        <div id="dzFilled" class="hidden">
-          <div class="dz-head">
-            <span style="font-size:13px;font-weight:600;color:var(--ok)" id="dzSummary">0 files ready</span>
-            <span style="font-size:12px;color:var(--mut)">Click or drop more files to add</span>
-          </div>
-          <div id="dropFileList" class="dz-list"></div>
-        </div>
-        <input id="fileInput" type="file" multiple style="display:none">
-      </div>
-      <div class="row">
-        <button id="upBtn" onclick="uploadQueued()" disabled>Upload (0)</button>
-        <button id="clrBtn" class="sec" onclick="clearQueue()" disabled>Clear Queue</button>
-        <button class="sec" onclick="loadList()">Refresh List</button>
-        <span id="upStatus" style="font-size:13px;color:var(--mut)"></span>
-      </div>
-      <div class="bar" style="margin-top:10px"><div id="upBar"></div></div>
-      <div id="log"></div>
-    </div>
-
-    <div class="card">
-      <h1 style="font-size:16px;margin-bottom:10px"><span>Files in Flash (<span id="fCount">0</span>)</span></h1>
-      <table>
-        <thead><tr><th>Path</th><th>Size</th><th style="text-align:right">Action</th></tr></thead>
-        <tbody id="fBody"><tr><td colspan="3" style="color:var(--mut)">Loading...</td></tr></tbody>
-      </table>
-    </div>
-  </div>
-</div>
-<script>
-let authToken='',queued=[],forgetTimer=null;
-const authCard=document.getElementById('authCard'),authMsg=document.getElementById('authMsg'),
-loginBtn=document.getElementById('loginBtn'),forgetBtn=document.getElementById('forgetBtn'),
-forgetBox=document.getElementById('forgetBox'),forgetText=document.getElementById('forgetText'),
-forgetBar=document.getElementById('forgetBar'),uploaderApp=document.getElementById('uploaderApp'),
-dropZone=document.getElementById('dropZone'),dzEmpty=document.getElementById('dzEmpty'),
-dzFilled=document.getElementById('dzFilled'),dzSummary=document.getElementById('dzSummary'),
-dropFileList=document.getElementById('dropFileList'),fileInput=document.getElementById('fileInput'),
-upBtn=document.getElementById('upBtn'),clrBtn=document.getElementById('clrBtn'),
-upStatus=document.getElementById('upStatus'),upBar=document.getElementById('upBar'),logEl=document.getElementById('log');
-
-var escHtml=(s)=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
-var fmtBytes=(b)=>{if(b>=1048576)return(b/1048576).toFixed(2)+' MB';if(b>=1024)return(b/1024).toFixed(1)+' KB';return b+' B'};
-var showAuthAlert=(t,m)=>{authMsg.className='alert '+t;authMsg.textContent=m;authMsg.classList.remove('hidden')};
-var authHeaders=()=>authToken?{'X-Upload-Token':authToken}:{};
-var lockUiToAuth=(m)=>{authToken='';uploaderApp.classList.add('hidden');authCard.classList.remove('hidden');if(m)showAuthAlert('err',m)};
-var addLog=(m)=>{logEl.style.display='block';logEl.textContent+=m+'\n';logEl.scrollTop=logEl.scrollHeight};
-
-var renderDropZone=()=>{
-  upBtn.textContent='Upload ('+queued.length+')';upBtn.disabled=queued.length===0;clrBtn.disabled=queued.length===0;
-  if(!queued.length){dropZone.classList.remove('has-files');dzEmpty.classList.remove('hidden');dzFilled.classList.add('hidden');dropFileList.innerHTML='';return}
-  const tot=queued.reduce((s,f)=>s+f.size,0);
-  dropZone.classList.add('has-files');dzEmpty.classList.add('hidden');dzFilled.classList.remove('hidden');
-  dzSummary.textContent=queued.length+' file'+(queued.length>1?'s':'')+' ready ('+fmtBytes(tot)+')';
-  dropFileList.innerHTML=queued.map((f,i)=>'<div class="dz-item" onclick="event.stopPropagation()"><span class="dz-name">'+escHtml(f.name)+'</span><span class="dz-meta"><span class="dz-sz">'+fmtBytes(f.size)+'</span><button type="button" class="dz-rm" onclick="removeQueued('+i+',event)">×</button></span></div>').join('');
-};
-var addFilesToQueue=(fl)=>{for(const f of Array.from(fl||[])){const idx=queued.findIndex(x=>x.name===f.name);if(idx>=0)queued[idx]=f;else queued.push(f)}fileInput.value='';renderDropZone()};
-var removeQueued=(i,e)=>{if(e)e.stopPropagation();queued.splice(i,1);renderDropZone()};
-var clearQueue=()=>{queued=[];fileInput.value='';renderDropZone()};
-
-fileInput.addEventListener('change',e=>addFilesToQueue(e.target.files));
-dropZone.addEventListener('dragover',e=>{e.preventDefault();dropZone.classList.add('over')});
-dropZone.addEventListener('dragleave',()=>dropZone.classList.remove('over'));
-dropZone.addEventListener('drop',e=>{e.preventDefault();dropZone.classList.remove('over');addFilesToQueue(e.dataTransfer.files)});
-
-var checkAuthStatus=async()=>{
-  try{
-    const r=await fetch('/api/upload-auth/status',{cache:'no-store'});const d=await r.json();
-    if(d.locked){loginBtn.disabled=true;showAuthAlert('err','LOCKED: Maximum 3 failed attempts reached. Hardware restart required (or use Forget + BOOT button).')}
-    else{loginBtn.disabled=false;if(d.failedAttempts>0)showAuthAlert('warn','Failed attempts: '+d.failedAttempts+'/3. Remaining: '+d.remainingAttempts)}
-  }catch(e){}
-};
-var loadList=async()=>{
-  try{
-    const r=await fetch('/api/fs/list',{cache:'no-store',headers:authHeaders()});
-    if(r.status===401){lockUiToAuth('Session expired.');return}
-    const d=await r.json();
-    document.getElementById('stBoard').textContent=d.board+' / '+d.fsType;
-    document.getElementById('stUsed').textContent=fmtBytes(d.usedBytes)+' / '+fmtBytes(d.totalBytes);
-    document.getElementById('stFree').textContent=fmtBytes(d.freeBytes);
-    document.getElementById('stPsram').textContent=(d.psramOk?fmtBytes(d.psramTotalBytes):'Off')+' / '+(d.sdOk?'SD OK':'No SD');
-    const pct=d.totalBytes?Math.min(100,(d.usedBytes/d.totalBytes)*100):0;document.getElementById('stBar').style.width=pct.toFixed(1)+'%';
-    document.getElementById('fCount').textContent=d.files.length;
-    const tb=document.getElementById('fBody');
-    if(!d.files.length){tb.innerHTML='<tr><td colspan="3" style="color:var(--mut)">No files in flash yet. Upload your data/ files above.</td></tr>';return}
-    d.files.sort((a,b)=>a.name.localeCompare(b.name));
-    tb.innerHTML=d.files.map(f=>'<tr><td>'+escHtml(f.name)+'</td><td class="sz">'+fmtBytes(f.size)+'</td><td class="act"><button class="del" onclick="delFile(\''+f.name.replace(/\\/g,'\\\\').replace(/'/g,"\\'")+'\')">Delete</button></td></tr>').join('');
-  }catch(e){document.getElementById('fBody').innerHTML='<tr><td colspan="3" style="color:var(--err)">Failed to read flash list</td></tr>'}
-};
-var doLogin=async(ev)=>{
-  ev.preventDefault();
-  const username=document.getElementById('uName').value.trim(),password=document.getElementById('uPass').value;
-  loginBtn.disabled=true;
-  try{
-    const r=await fetch('/api/upload-auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username,password})});
-    const d=await r.json();
-    if(r.ok&&d.ok&&d.token){authToken=d.token;document.getElementById('uPass').value='';authMsg.classList.add('hidden');authCard.classList.add('hidden');uploaderApp.classList.remove('hidden');await loadList();return}
-    if(d.locked){loginBtn.disabled=true;showAuthAlert('err',d.error||'LOCKED after 3 failed attempts.')}
-    else{loginBtn.disabled=false;showAuthAlert('err',(d.error||'Invalid credentials')+' ('+d.remainingAttempts+' left)')}
-  }catch(e){loginBtn.disabled=false;showAuthAlert('err','Connection error: '+e.message)}
-};
-var doLogout=async()=>{try{await fetch('/api/upload-auth/logout',{method:'POST',headers:authHeaders()})}catch(e){}clearQueue();lockUiToAuth('');showAuthAlert('ok','Logged out securely.')};
-var pollForgetStatus=async()=>{
-  try{
-    const r=await fetch('/api/upload-auth/forget/status',{cache:'no-store'});const d=await r.json();
-    if(d.state==='wait_press'){const rem=(d.remainingMs/1000).toFixed(1);forgetBar.style.background='var(--warn)';forgetBar.style.width=Math.min(100,((5000-d.remainingMs)/5000)*100)+'%';forgetText.textContent='Hold BOOT button within '+rem+'s'}
-    else if(d.state==='holding'){const held=(d.heldMs/1000).toFixed(1);forgetBar.style.background='var(--acc)';forgetBar.style.width=Math.min(100,(d.heldMs/10000)*100)+'%';forgetText.textContent='Keep holding BOOT button '+held+'s / 10s'}
-    else{clearInterval(forgetTimer);forgetTimer=null;forgetBtn.disabled=false;
-      if(d.state==='done'){forgetBar.style.background='var(--ok)';forgetBar.style.width='100%';forgetText.textContent='Reset complete!';loginBtn.disabled=false;document.getElementById('uName').value='esp';document.getElementById('uPass').value='';showAuthAlert('ok','All Users erased! Default Admin: esp / 456456')}
-      else{forgetBar.style.background='var(--err)';forgetText.textContent=d.message||'Reset cancelled.';showAuthAlert('err',d.message||'Hardware verification failed.')}
-    }
-  }catch(e){}
-};
-var startForgetFlow=async()=>{
-  if(forgetTimer){clearInterval(forgetTimer);forgetTimer=null}
-  forgetBtn.disabled=true;forgetBox.classList.remove('hidden');forgetBar.style.width='0%';forgetBar.style.background='var(--warn)';forgetText.textContent='Arming hardware reset...';
-  try{
-    const r=await fetch('/api/upload-auth/forget/start',{method:'POST'});const d=await r.json();
-    if(!r.ok||!d.ok){forgetBtn.disabled=false;forgetText.textContent=d.error||'Could not start forget process.';return}
-    forgetTimer=setInterval(pollForgetStatus,250);pollForgetStatus();
-  }catch(e){forgetBtn.disabled=false;forgetText.textContent='Request failed: '+e.message}
-};
-var uploadQueued=async()=>{
-  if(!queued.length||!authToken)return;
-  upBtn.disabled=true;clrBtn.disabled=true;logEl.textContent='';let okCount=0;
-  for(let i=0;i<queued.length;i++){
-    const f=queued[i];upStatus.textContent='Uploading '+(i+1)+'/'+queued.length+': '+f.name;upBar.style.width=Math.round((i/queued.length)*100)+'%';
-    const fd=new FormData();fd.append('file',f,f.name);
-    try{
-      const r=await fetch('/api/fs/upload',{method:'POST',headers:authHeaders(),body:fd});
-      if(r.status===401){lockUiToAuth('Session expired. Please login again.');return}
-      const j=await r.json();
-      if(r.ok&&j.ok){okCount++;addLog('[OK] '+j.path+' ('+fmtBytes(j.bytes)+')')}else addLog('[ERR] '+f.name+': '+(j.error||r.status));
-    }catch(err){addLog('[ERR] '+f.name+': '+err.message)}
-  }
-  upBar.style.width='100%';upStatus.textContent='Done: '+okCount+'/'+queued.length+' uploaded.';clearQueue();await loadList();
-};
-var delFile=async(path)=>{if(!confirm('Delete '+path+'?'))return;const r=await fetch('/api/fs/delete?path='+encodeURIComponent(path),{method:'POST',headers:authHeaders()});if(r.status===401){lockUiToAuth('Session expired.');return}if(r.ok)await loadList()};
-var rebootHub=async()=>{if(!confirm('Reboot device now?'))return;const r=await fetch('/api/fs/reboot',{method:'POST',headers:authHeaders()});if(r.status===401){lockUiToAuth('Session expired.');return}upStatus.textContent='Rebooting...'};
-
-checkAuthStatus();
-</script>
-</body>
-</html>)rawliteral";
+#include "upload_html.h"
 
 // ============================================================================
 // 5. GLOBAL OBJECTS, THREAD SAFETY, WEBSOCKET & THROUGHPUT STATE
@@ -716,12 +476,54 @@ struct SmallJsonBody {
   bool overflow = false;
 };
 
-// Built-in /upload High-Security Auth & 5s+10s BOOT Forget State
-uint8_t uploadAuthFailedAttempts = 0;
-bool uploadAuthLocked = false;
-char uploadSessionToken[65] = "";
-IPAddress uploadSessionIp(0, 0, 0, 0);
-unsigned long uploadSessionLastSeenMs = 0;
+// ============================================================================
+// UNIFIED ENCRYPTED AUTH, SESSIONS, POLICY & VERIFY TOKEN STATE
+// ============================================================================
+
+struct AuthPolicyConfig {
+  bool requireLoginPlayer = false;
+  bool requireLoginConfig = false;
+  uint32_t playerTimeoutMin = 60;   // 0 = Never Expire
+  uint32_t configTimeoutMin = 60;   // 0 = Never Expire
+  bool playerRequireAdmin = false;  // false = standard+admin, true = admin only
+  bool configRequireAdmin = true;   // false = standard+admin, true = admin only
+  uint8_t maxAttempts = 5;          // 0 = Unlimited
+  uint16_t lockoutMin = 10;         // 0 = Locked until fresh ESP restart
+};
+AuthPolicyConfig authPolicy;
+
+uint8_t authFailedAttempts = 0;
+bool authLockedPermanent = false;
+unsigned long authLockUntilMs = 0;
+
+static constexpr uint8_t MAX_AUTH_NONCES = 8;
+struct AuthNonceSlot {
+  bool active = false;
+  char nonce[33] = "";
+  unsigned long expiresAtMs = 0;
+};
+static AuthNonceSlot authNonces[MAX_AUTH_NONCES];
+
+static constexpr uint8_t MAX_AUTH_SESSIONS = 8;
+struct AuthSessionSlot {
+  bool active = false;
+  AuthScope scope = SCOPE_PLAYER;
+  bool isAdmin = false;
+  char username[28] = "";
+  char token[65] = "";
+  unsigned long lastSeenMs = 0;
+};
+static AuthSessionSlot authSessions[MAX_AUTH_SESSIONS];
+
+static constexpr uint8_t MAX_VERIFY_TOKENS = 4;
+struct AdminVerifySlot {
+  bool active = false;
+  char username[28] = "";
+  char token[65] = "";
+  unsigned long lastUsedMs = 0;
+  unsigned long expiresAtMs = 0;
+};
+static AdminVerifySlot adminVerifyTokens[MAX_VERIFY_TOKENS];
 
 enum UploadForgetState : uint8_t {
   UF_IDLE = 0,
@@ -849,6 +651,7 @@ void startOrRefreshMdns();
 bool readCurrentLocalTime(struct tm *ti);
 bool getSavedWifiCredentials(String &ssid, String &pass);
 void loadPlayerSettingsFromSd();
+bool isAuthLockedNow(uint32_t &remainingSecOut, bool &permanentOut);
 
 // ============================================================================
 // 9. CRASH GUARD, RGB LED, TRAFFIC LEDS, BUZZER & THROUGHPUT MONITOR
@@ -1296,9 +1099,20 @@ void serviceOledDisplay() {
   }
 
   // Priority 3: Critical Conditions
-  if (uploadAuthLocked) {
-    drawOledAlertBox("!! AUTH LOCKED !!", "3 Failed Logins!", "Restart ESP32 or", "use Forget + BOOT", true);
-    return;
+  {
+    uint32_t lockRemSec = 0;
+    bool permLock = false;
+    if (isAuthLockedNow(lockRemSec, permLock)) {
+      char l2[22];
+      if (permLock) {
+        snprintf(l2, sizeof(l2), "Restart ESP32 or");
+      } else {
+        snprintf(l2, sizeof(l2), "Wait %02lu:%02lu or",
+                 (unsigned long)(lockRemSec / 60UL), (unsigned long)(lockRemSec % 60UL));
+      }
+      drawOledAlertBox("!! AUTH LOCKED !!", "Max Failed Logins!", l2, "Restart / Forget", true);
+      return;
+    }
   }
   if (!hubFS) {
     drawOledAlertBox("!! FLASH ERROR !!", "SPIFFS/FFat failed", "Check 16MB Flash", "partition scheme", true);
@@ -2496,6 +2310,7 @@ bool syncRuntimeFromConfigFile(const char *path) {
   filter["admin"]["ntpServer"] = true;
   filter["admin"]["ntpServer2"] = true;
   filter["admin"]["timeZone"] = true;
+  filter["admin"]["policy"] = true;
 
   JsonDocument doc(&psramAllocator);
   DeserializationError err = deserializeJson(doc, f, DeserializationOption::Filter(filter));
@@ -2580,6 +2395,20 @@ bool syncRuntimeFromConfigFile(const char *path) {
       tzIanaBuf[sizeof(tzIanaBuf) - 1] = '\0';
       saveTimeToNvs();
       timeChanged = true;
+    }
+
+    if (adm["policy"].is<JsonObject>()) {
+      JsonObject pol = adm["policy"].as<JsonObject>();
+      authPolicy.requireLoginPlayer = pol["requireLoginPlayer"] | false;
+      authPolicy.requireLoginConfig = pol["requireLoginConfig"] | false;
+      authPolicy.playerTimeoutMin = pol["playerSessionTimeoutMin"] | 60;
+      authPolicy.configTimeoutMin = pol["configSessionTimeoutMin"] | 60;
+      const char *vp = pol["userVerificationPlayer"] | "standard";
+      const char *vc = pol["userVerificationConfig"] | "admin";
+      authPolicy.playerRequireAdmin = (strcasecmp(vp, "admin") == 0);
+      authPolicy.configRequireAdmin = (strcasecmp(vc, "admin") == 0);
+      authPolicy.maxAttempts = (uint8_t)(pol["maxLoginAttempts"] | 5);
+      authPolicy.lockoutMin = (uint16_t)(pol["lockoutMin"] | 10);
     }
   }
 
@@ -2749,7 +2578,7 @@ bool connectToSavedWiFi() {
 }
 
 // ============================================================================
-// 15. AUTHENTICATION, PIN GUARD & 5s+10s HARDWARE BOOT FORGET
+// 15. UNIFIED ENCRYPTED AUTH, SESSIONS, POLICY & 5s+10s HARDWARE BOOT FORGET
 // ============================================================================
 bool secureEquals(const char *a, const char *b) {
   if (!a || !b) return false;
@@ -2780,6 +2609,28 @@ void sha256HexLower(const char *input, char outHex[65]) {
   outHex[64] = '\0';
 }
 
+void generateRandomHex(char *outBuf, size_t byteLen) {
+  uint8_t raw[32];
+  if (byteLen > sizeof(raw)) byteLen = sizeof(raw);
+  esp_fill_random(raw, byteLen);
+  static const char HEX_CHARS[] = "0123456789abcdef";
+  for (size_t i = 0; i < byteLen; i++) {
+    outBuf[i * 2] = HEX_CHARS[(raw[i] >> 4) & 0x0F];
+    outBuf[i * 2 + 1] = HEX_CHARS[raw[i] & 0x0F];
+  }
+  outBuf[byteLen * 2] = '\0';
+}
+
+void hubHashS256(const String &username, const String &password, char outBuf[70]) {
+  String cleanUser = username;
+  cleanUser.trim();
+  cleanUser.toLowerCase();
+  String raw = cleanUser + ":" + password + ":" + HUB_AUTH_SALT;
+  char hex[65];
+  sha256HexLower(raw.c_str(), hex);
+  snprintf(outBuf, 70, "s256:%s", hex);
+}
+
 void hubHashCredential(const String &username, const String &password, char outBuf[21]) {
   String cleanUser = username;
   cleanUser.trim();
@@ -2797,19 +2648,6 @@ void hubHashCredential(const String &username, const String &password, char outB
   snprintf(outBuf, 21, "sha:%08lx%08lx", (unsigned long)h2, (unsigned long)h1);
 }
 
-bool passwordMatchesStored(const String &storedRaw, const String &provided) {
-  if (storedRaw.isEmpty()) return false;
-  if (secureEquals(storedRaw.c_str(), provided.c_str())) return true;
-  if (storedRaw.length() == 64) {
-    char computed[65];
-    sha256HexLower(provided.c_str(), computed);
-    String storedLower = storedRaw;
-    storedLower.toLowerCase();
-    if (secureEquals(storedLower.c_str(), computed)) return true;
-  }
-  return false;
-}
-
 bool isAdminRoleEntry(JsonObjectConst u) {
   if (u["isAdmin"].is<bool>() && u["isAdmin"].as<bool>()) return true;
   if (u["role"].is<const char *>()) {
@@ -2821,13 +2659,137 @@ bool isAdminRoleEntry(JsonObjectConst u) {
   return false;
 }
 
-bool verifyUploadAdminCredentials(const String &user, const String &pass) {
+void resetAuthPolicyToDefaults() {
+  authPolicy = AuthPolicyConfig{};
+}
+
+void clearAllAuthSessionsLocked() {
+  for (uint8_t i = 0; i < MAX_AUTH_SESSIONS; i++) {
+    authSessions[i].active = false;
+    memset(authSessions[i].token, 0, sizeof(authSessions[i].token));
+  }
+  for (uint8_t i = 0; i < MAX_VERIFY_TOKENS; i++) {
+    adminVerifyTokens[i].active = false;
+    memset(adminVerifyTokens[i].token, 0, sizeof(adminVerifyTokens[i].token));
+  }
+}
+
+bool isAuthLockedNow(uint32_t &remainingSecOut, bool &permanentOut) {
+  remainingSecOut = 0;
+  permanentOut = false;
+  if (!asyncReqMutex) return false;
+  bool locked = false;
+  if (xSemaphoreTake(asyncReqMutex, pdMS_TO_TICKS(150)) == pdTRUE) {
+    if (authLockedPermanent) {
+      locked = true;
+      permanentOut = true;
+    } else if (authLockUntilMs != 0) {
+      unsigned long now = millis();
+      int32_t diff = (int32_t)(authLockUntilMs - now);
+      if (diff > 0) {
+        locked = true;
+        remainingSecOut = (uint32_t)((diff + 999) / 1000);
+      } else {
+        authLockUntilMs = 0;
+        authFailedAttempts = 0;
+        oledForceRedraw = true;
+      }
+    }
+    xSemaphoreGive(asyncReqMutex);
+  }
+  return locked;
+}
+
+bool issueAuthNonce(char outNonce[33]) {
+  if (!asyncReqMutex || xSemaphoreTake(asyncReqMutex, pdMS_TO_TICKS(200)) != pdTRUE) return false;
+  unsigned long now = millis();
+  int slot = -1;
+  int oldest = 0;
+  for (uint8_t i = 0; i < MAX_AUTH_NONCES; i++) {
+    if (authNonces[i].active && (int32_t)(now - authNonces[i].expiresAtMs) >= 0) {
+      authNonces[i].active = false;
+    }
+    if (!authNonces[i].active && slot < 0) slot = i;
+    if (authNonces[i].expiresAtMs < authNonces[oldest].expiresAtMs) oldest = i;
+  }
+  if (slot < 0) slot = oldest;
+
+  generateRandomHex(authNonces[slot].nonce, 16);
+  authNonces[slot].active = true;
+  authNonces[slot].expiresAtMs = now + 60000UL;
+  strncpy(outNonce, authNonces[slot].nonce, 33);
+  xSemaphoreGive(asyncReqMutex);
+  return true;
+}
+
+bool consumeAuthNonce(const char *nonce) {
+  if (!nonce || strlen(nonce) != 32 || !asyncReqMutex) return false;
+  bool ok = false;
+  if (xSemaphoreTake(asyncReqMutex, pdMS_TO_TICKS(200)) == pdTRUE) {
+    unsigned long now = millis();
+    for (uint8_t i = 0; i < MAX_AUTH_NONCES; i++) {
+      if (!authNonces[i].active) continue;
+      if ((int32_t)(now - authNonces[i].expiresAtMs) >= 0) {
+        authNonces[i].active = false;
+        continue;
+      }
+      if (secureEquals(authNonces[i].nonce, nonce)) {
+        authNonces[i].active = false;
+        memset(authNonces[i].nonce, 0, sizeof(authNonces[i].nonce));
+        ok = true;
+        break;
+      }
+    }
+    xSemaphoreGive(asyncReqMutex);
+  }
+  return ok;
+}
+
+// Verifies single-use SHA-256 challenge proof against /config.json users (never holds asyncReqMutex)
+bool verifyUserChallengeProof(const String &user, const char *nonce,
+                              const char *proofHex, const char *proofLegacyHex,
+                              bool &outIsAdmin, String &outCanonicalUser) {
+  outIsAdmin = false;
+  outCanonicalUser = "";
   String cleanUser = user;
   cleanUser.trim();
-  if (cleanUser.isEmpty() || pass.isEmpty()) return false;
+  if (cleanUser.isEmpty() || !nonce || !nonce[0]) return false;
+  String userLower = cleanUser;
+  userLower.toLowerCase();
 
-  char computedHubHash[21];
-  hubHashCredential(cleanUser, pass, computedHubHash);
+  auto checkStoredCred = [&](const char *storedUser, const char *storedHash, const char *storedPlain) -> bool {
+    if (!storedUser || !storedUser[0]) return false;
+    if (strcasecmp(storedUser, cleanUser.c_str()) != 0) return false;
+
+    String canonicalLower = String(storedUser);
+    canonicalLower.trim();
+    canonicalLower.toLowerCase();
+
+    if (storedHash && strncmp(storedHash, "s256:", 5) == 0) {
+      if (!proofHex || strlen(proofHex) != 64) return false;
+      String msg = String(nonce) + ":" + canonicalLower + ":" + String(storedHash);
+      char expected[65];
+      sha256HexLower(msg.c_str(), expected);
+      return secureEquals(expected, proofHex);
+    }
+    if (storedHash && strncmp(storedHash, "sha:", 4) == 0) {
+      if (!proofLegacyHex || strlen(proofLegacyHex) != 64) return false;
+      String msg = String(nonce) + ":" + String(storedUser) + ":" + String(storedHash);
+      char expected[65];
+      sha256HexLower(msg.c_str(), expected);
+      return secureEquals(expected, proofLegacyHex);
+    }
+    if (storedPlain && storedPlain[0]) {
+      if (!proofHex || strlen(proofHex) != 64) return false;
+      char s256Buf[70];
+      hubHashS256(String(storedUser), String(storedPlain), s256Buf);
+      String msg = String(nonce) + ":" + canonicalLower + ":" + String(s256Buf);
+      char expected[65];
+      sha256HexLower(msg.c_str(), expected);
+      return secureEquals(expected, proofHex);
+    }
+    return false;
+  };
 
   bool anyAdminInConfig = false;
   bool matched = false;
@@ -2838,27 +2800,26 @@ bool verifyUploadAdminCredentials(const String &user, const String &pass) {
       if (f) {
         JsonDocument doc(&psramAllocator);
         if (!deserializeJson(doc, f)) {
-          auto checkUserArray = [&](JsonArrayConst arr) {
+          auto scanArr = [&](JsonArrayConst arr) {
             for (JsonVariantConst item : arr) {
               if (!item.is<JsonObjectConst>()) continue;
               JsonObjectConst u = item.as<JsonObjectConst>();
-              if (!isAdminRoleEntry(u)) continue;
-
               const char *uName = u["username"] | (u["user"] | (u["name"] | ""));
               const char *uHash = u["passHash"] | "";
               const char *uPass = u["password"] | (u["pass"] | (u["pin"] | ""));
               if (uName[0] != '\0' && (uHash[0] != '\0' || uPass[0] != '\0')) {
-                anyAdminInConfig = true;
-                if (secureEquals(uName, cleanUser.c_str())) {
-                  if (uHash[0] != '\0' && secureEquals(uHash, computedHubHash)) matched = true;
-                  else if (uPass[0] != '\0' && passwordMatchesStored(String(uPass), pass)) matched = true;
+                bool isAdm = isAdminRoleEntry(u);
+                if (isAdm) anyAdminInConfig = true;
+                if (!matched && checkStoredCred(uName, uHash, uPass)) {
+                  matched = true;
+                  outIsAdmin = isAdm;
+                  outCanonicalUser = String(uName);
                 }
               }
             }
           };
-          if (doc["admin"]["users"].is<JsonArrayConst>()) checkUserArray(doc["admin"]["users"].as<JsonArrayConst>());
-          if (doc["users"].is<JsonArrayConst>()) checkUserArray(doc["users"].as<JsonArrayConst>());
-          if (doc["auth"]["users"].is<JsonArrayConst>()) checkUserArray(doc["auth"]["users"].as<JsonArrayConst>());
+          if (doc["admin"]["users"].is<JsonArrayConst>()) scanArr(doc["admin"]["users"].as<JsonArrayConst>());
+          if (doc["users"].is<JsonArrayConst>()) scanArr(doc["users"].as<JsonArrayConst>());
         }
         f.close();
       }
@@ -2866,46 +2827,106 @@ bool verifyUploadAdminCredentials(const String &user, const String &pass) {
     xSemaphoreGive(fsMutex);
   }
 
-  if (!anyAdminInConfig) {
-    return secureEquals(cleanUser.c_str(), UPLOAD_DEFAULT_ADMIN_USER) && secureEquals(pass.c_str(), UPLOAD_DEFAULT_ADMIN_PASS);
+  // Fallback default Admin (esp / 456456) whenever no valid Admin exists in /config.json
+  if (!anyAdminInConfig && !matched) {
+    char defHash[70];
+    hubHashS256(UPLOAD_DEFAULT_ADMIN_USER, UPLOAD_DEFAULT_ADMIN_PASS, defHash);
+    if (checkStoredCred(UPLOAD_DEFAULT_ADMIN_USER, defHash, nullptr)) {
+      matched = true;
+      outIsAdmin = true;
+      outCanonicalUser = String(UPLOAD_DEFAULT_ADMIN_USER);
+    }
   }
   return matched;
 }
 
-void generateUploadSessionToken(IPAddress clientIp) {
-  uint8_t raw[32];
-  esp_fill_random(raw, sizeof(raw));
-  static const char HEX_CHARS[] = "0123456789abcdef";
-  for (int i = 0; i < 32; i++) {
-    uploadSessionToken[i * 2] = HEX_CHARS[(raw[i] >> 4) & 0x0F];
-    uploadSessionToken[i * 2 + 1] = HEX_CHARS[raw[i] & 0x0F];
+unsigned long getScopeTtlMs(AuthScope scope) {
+  if (scope == SCOPE_PLAYER) {
+    return (authPolicy.playerTimeoutMin == 0) ? 0UL : ((unsigned long)authPolicy.playerTimeoutMin * 60000UL);
   }
-  uploadSessionToken[64] = '\0';
-  uploadSessionIp = clientIp;
-  uploadSessionLastSeenMs = millis();
+  if (scope == SCOPE_CONFIG) {
+    return (authPolicy.configTimeoutMin == 0) ? 0UL : ((unsigned long)authPolicy.configTimeoutMin * 60000UL);
+  }
+  // SCOPE_UPLOAD always has a finite timeout (follows config timeout or 15 min if config is Never)
+  return (authPolicy.configTimeoutMin > 0) ? ((unsigned long)authPolicy.configTimeoutMin * 60000UL) : UPLOAD_SESSION_TTL_MS;
 }
 
-void invalidateUploadSession() {
-  memset(uploadSessionToken, 0, sizeof(uploadSessionToken));
-  uploadSessionIp = IPAddress(0, 0, 0, 0);
-  uploadSessionLastSeenMs = 0;
+bool createAuthSession(AuthScope scope, const String &username, bool isAdmin, char outToken[65]) {
+  if (!asyncReqMutex || xSemaphoreTake(asyncReqMutex, pdMS_TO_TICKS(250)) != pdTRUE) return false;
+  unsigned long now = millis();
+  int slot = -1;
+  int oldest = 0;
+  for (uint8_t i = 0; i < MAX_AUTH_SESSIONS; i++) {
+    if (authSessions[i].active) {
+      unsigned long ttl = getScopeTtlMs(authSessions[i].scope);
+      if (ttl > 0 && (now - authSessions[i].lastSeenMs) > ttl) {
+        authSessions[i].active = false;
+      }
+    }
+    if (!authSessions[i].active && slot < 0) slot = i;
+    if (authSessions[i].lastSeenMs < authSessions[oldest].lastSeenMs) oldest = i;
+  }
+  if (slot < 0) slot = oldest;
+
+  generateRandomHex(authSessions[slot].token, 32);
+  authSessions[slot].active = true;
+  authSessions[slot].scope = scope;
+  authSessions[slot].isAdmin = isAdmin;
+  strncpy(authSessions[slot].username, username.c_str(), sizeof(authSessions[slot].username) - 1);
+  authSessions[slot].username[sizeof(authSessions[slot].username) - 1] = '\0';
+  authSessions[slot].lastSeenMs = now;
+  strncpy(outToken, authSessions[slot].token, 65);
+  xSemaphoreGive(asyncReqMutex);
+  return true;
 }
 
-bool isUploadRequestAuthorized(AsyncWebServerRequest *req) {
-  if (!req || !asyncReqMutex || !req->hasHeader("X-Upload-Token")) return false;
-  String hdr = req->getHeader("X-Upload-Token")->value();
-  if (hdr.length() != 64) return false;
+bool createAdminVerifyToken(const String &username, char outToken[65]) {
+  if (!asyncReqMutex || xSemaphoreTake(asyncReqMutex, pdMS_TO_TICKS(250)) != pdTRUE) return false;
+  unsigned long now = millis();
+  int slot = -1;
+  int oldest = 0;
+  for (uint8_t i = 0; i < MAX_VERIFY_TOKENS; i++) {
+    if (adminVerifyTokens[i].active && (int32_t)(now - adminVerifyTokens[i].expiresAtMs) >= 0) {
+      adminVerifyTokens[i].active = false;
+    }
+    if (!adminVerifyTokens[i].active && slot < 0) slot = i;
+    if (adminVerifyTokens[i].lastUsedMs < adminVerifyTokens[oldest].lastUsedMs) oldest = i;
+  }
+  if (slot < 0) slot = oldest;
 
+  generateRandomHex(adminVerifyTokens[slot].token, 32);
+  adminVerifyTokens[slot].active = true;
+  strncpy(adminVerifyTokens[slot].username, username.c_str(), sizeof(adminVerifyTokens[slot].username) - 1);
+  adminVerifyTokens[slot].username[sizeof(adminVerifyTokens[slot].username) - 1] = '\0';
+  adminVerifyTokens[slot].lastUsedMs = now;
+  adminVerifyTokens[slot].expiresAtMs = now + 120000UL;  // 120s initial window (slides 90s during batch)
+  strncpy(outToken, adminVerifyTokens[slot].token, 65);
+  xSemaphoreGive(asyncReqMutex);
+  return true;
+}
+
+bool isAdminVerifyTokenValid(const char *tok, bool consumeOneShot, String *outUser = nullptr) {
+  if (!tok || strlen(tok) != 64 || !asyncReqMutex) return false;
   bool ok = false;
   if (xSemaphoreTake(asyncReqMutex, pdMS_TO_TICKS(200)) == pdTRUE) {
-    if (!uploadAuthLocked && uploadSessionToken[0] != '\0') {
-      bool expired = (millis() - uploadSessionLastSeenMs) > UPLOAD_SESSION_TTL_MS;
-      bool ipMatch = (req->client() && req->client()->remoteIP() == uploadSessionIp);
-      if (!expired && ipMatch && secureEquals(uploadSessionToken, hdr.c_str())) {
-        uploadSessionLastSeenMs = millis();
+    unsigned long now = millis();
+    for (uint8_t i = 0; i < MAX_VERIFY_TOKENS; i++) {
+      if (!adminVerifyTokens[i].active) continue;
+      if ((int32_t)(now - adminVerifyTokens[i].expiresAtMs) >= 0) {
+        adminVerifyTokens[i].active = false;
+        continue;
+      }
+      if (secureEquals(adminVerifyTokens[i].token, tok)) {
         ok = true;
-      } else if (expired) {
-        invalidateUploadSession();
+        if (outUser) *outUser = String(adminVerifyTokens[i].username);
+        if (consumeOneShot) {
+          adminVerifyTokens[i].active = false;
+          memset(adminVerifyTokens[i].token, 0, sizeof(adminVerifyTokens[i].token));
+        } else {
+          adminVerifyTokens[i].lastUsedMs = now;
+          adminVerifyTokens[i].expiresAtMs = now + 90000UL;
+        }
+        break;
       }
     }
     xSemaphoreGive(asyncReqMutex);
@@ -2913,12 +2934,106 @@ bool isUploadRequestAuthorized(AsyncWebServerRequest *req) {
   return ok;
 }
 
-// Checks X-Pin header for SD Card write/management endpoints when requirePin is enabled
+bool isAdminVerifyAuthorized(AsyncWebServerRequest *req, bool consumeOneShot = true, String *outUser = nullptr) {
+  if (!req || !req->hasHeader("X-Admin-Verify-Token")) return false;
+  String tok = req->getHeader("X-Admin-Verify-Token")->value();
+  tok.trim();
+  return isAdminVerifyTokenValid(tok.c_str(), consumeOneShot, outUser);
+}
+
+String extractCookieToken(AsyncWebServerRequest *req, const char *cookieName) {
+  if (!req || !req->hasHeader("Cookie")) return "";
+  String cookie = req->getHeader("Cookie")->value();
+  String prefix = String(cookieName) + "=";
+  int pos = 0;
+  while (pos < (int)cookie.length()) {
+    int semi = cookie.indexOf(';', pos);
+    String part = (semi >= 0) ? cookie.substring(pos, semi) : cookie.substring(pos);
+    part.trim();
+    if (part.startsWith(prefix)) {
+      return part.substring(prefix.length());
+    }
+    if (semi < 0) break;
+    pos = semi + 1;
+  }
+  return "";
+}
+
+String extractSessionTokenFromReq(AsyncWebServerRequest *req, AuthScope scope) {
+  if (!req) return "";
+  if (req->hasHeader("X-Auth-Token")) {
+    String t = req->getHeader("X-Auth-Token")->value();
+    t.trim();
+    if (t.length() == 64) return t;
+  }
+  if (scope == SCOPE_UPLOAD && req->hasHeader("X-Upload-Token")) {
+    String t = req->getHeader("X-Upload-Token")->value();
+    t.trim();
+    if (t.length() == 64) return t;
+  }
+  if (scope == SCOPE_CONFIG) return extractCookieToken(req, "mp_cfg_tok");
+  if (scope == SCOPE_PLAYER) return extractCookieToken(req, "mp_ply_tok");
+  return "";
+}
+
+bool checkSessionForScope(AsyncWebServerRequest *req, AuthScope scope,
+                          String *outUser = nullptr, bool *outIsAdmin = nullptr) {
+  String tok = extractSessionTokenFromReq(req, scope);
+  if (tok.length() != 64 || !asyncReqMutex) return false;
+
+  bool ok = false;
+  if (xSemaphoreTake(asyncReqMutex, pdMS_TO_TICKS(200)) == pdTRUE) {
+    unsigned long now = millis();
+    unsigned long ttl = getScopeTtlMs(scope);
+    for (uint8_t i = 0; i < MAX_AUTH_SESSIONS; i++) {
+      if (!authSessions[i].active || authSessions[i].scope != scope) continue;
+      if (ttl > 0 && (now - authSessions[i].lastSeenMs) > ttl) {
+        authSessions[i].active = false;
+        memset(authSessions[i].token, 0, sizeof(authSessions[i].token));
+        continue;
+      }
+      if (secureEquals(authSessions[i].token, tok.c_str())) {
+        bool roleAllowed = true;
+        if (scope == SCOPE_UPLOAD && !authSessions[i].isAdmin) roleAllowed = false;
+        if (scope == SCOPE_CONFIG && authPolicy.configRequireAdmin && !authSessions[i].isAdmin) roleAllowed = false;
+        if (scope == SCOPE_PLAYER && authPolicy.playerRequireAdmin && !authSessions[i].isAdmin) roleAllowed = false;
+        if (roleAllowed) {
+          authSessions[i].lastSeenMs = now;
+          if (outUser) *outUser = String(authSessions[i].username);
+          if (outIsAdmin) *outIsAdmin = authSessions[i].isAdmin;
+          ok = true;
+        }
+        break;
+      }
+    }
+    xSemaphoreGive(asyncReqMutex);
+  }
+  return ok;
+}
+
+bool isConfigAccessAuthorized(AsyncWebServerRequest *req) {
+  if (!authPolicy.requireLoginConfig) return true;
+  return checkSessionForScope(req, SCOPE_CONFIG);
+}
+
+bool isUploadRequestAuthorized(AsyncWebServerRequest *req) {
+  return checkSessionForScope(req, SCOPE_UPLOAD);
+}
+
 bool isSdApiPinAuthorized(AsyncWebServerRequest *req) {
-  if (!playerCfg.requirePin) return true;
-  if (!req || !req->hasHeader("X-Pin")) return false;
-  String provided = req->getHeader("X-Pin")->value();
-  return secureEquals(provided.c_str(), playerCfg.pin.c_str());
+  return isAdminVerifyAuthorized(req, false);
+}
+
+void recordFailedAuthAttemptLocked() {
+  if (authPolicy.maxAttempts == 0) return;  // Unlimited attempts
+  if (authFailedAttempts < authPolicy.maxAttempts) authFailedAttempts++;
+  if (authFailedAttempts >= authPolicy.maxAttempts) {
+    uint16_t mins = (authPolicy.lockoutMin < 1) ? 1 : authPolicy.lockoutMin;
+    authLockedPermanent = false;  // Both timed countdown AND fresh hardware restart unlock the device
+    authLockUntilMs = millis() + (unsigned long)mins * 60000UL;
+    if (authLockUntilMs == 0) authLockUntilMs = 1;
+    oledForceRedraw = true;
+  }
 }
 
 bool resetAllUsersToDefaultAdmin() {
@@ -2949,14 +3064,16 @@ bool resetAllUsersToDefaultAdmin() {
       doc["admin"].remove("password");
     }
 
-    char defaultHash[21];
-    hubHashCredential(UPLOAD_DEFAULT_ADMIN_USER, UPLOAD_DEFAULT_ADMIN_PASS, defaultHash);
+    char defaultHash[70];
+    hubHashS256(UPLOAD_DEFAULT_ADMIN_USER, UPLOAD_DEFAULT_ADMIN_PASS, defaultHash);
 
     JsonArray users = doc["admin"]["users"].to<JsonArray>();
     JsonObject defAdmin = users.add<JsonObject>();
+    defAdmin["id"] = "u_default";
     defAdmin["username"] = UPLOAD_DEFAULT_ADMIN_USER;
     defAdmin["passHash"] = (const char *)defaultHash;
     defAdmin["role"] = "admin";
+    defAdmin["createdAt"] = (uint32_t)time(nullptr);
 
     if (hubFS->exists(CONFIG_TMP_PATH)) hubFS->remove(CONFIG_TMP_PATH);
     File wf = hubFS->open(CONFIG_TMP_PATH, "w");
@@ -2975,10 +3092,12 @@ bool resetAllUsersToDefaultAdmin() {
   }
 
   if (saved && asyncReqMutex && xSemaphoreTake(asyncReqMutex, pdMS_TO_TICKS(300)) == pdTRUE) {
-    uploadAuthFailedAttempts = 0;
-    uploadAuthLocked = false;
-    invalidateUploadSession();
+    authFailedAttempts = 0;
+    authLockedPermanent = false;
+    authLockUntilMs = 0;
+    clearAllAuthSessionsLocked();
     snprintf(bootIdStr, sizeof(bootIdStr), "%08lX", (unsigned long)esp_random());
+    oledForceRedraw = true;
     xSemaphoreGive(asyncReqMutex);
   }
   return saved;
@@ -3222,10 +3341,16 @@ void handleSdRawUploadBody(AsyncWebServerRequest *req, uint8_t *data, size_t len
       strncpy(sdUploadSession.errorMsg, "Upload buffers unavailable (enable OPI PSRAM)", sizeof(sdUploadSession.errorMsg) - 1);
       return;
     }
-    if (!isSdApiPinAuthorized(req)) {
+    if (!isConfigAccessAuthorized(req)) {
       sdUploadSession.failed = true;
       sdUploadSession.errorCode = 401;
-      strncpy(sdUploadSession.errorMsg, "Invalid or missing PIN", sizeof(sdUploadSession.errorMsg) - 1);
+      strncpy(sdUploadSession.errorMsg, "Login required", sizeof(sdUploadSession.errorMsg) - 1);
+      return;
+    }
+    if (!isAdminVerifyAuthorized(req, false)) {
+      sdUploadSession.failed = true;
+      sdUploadSession.errorCode = 403;
+      strncpy(sdUploadSession.errorMsg, "Admin verification required", sizeof(sdUploadSession.errorMsg) - 1);
       return;
     }
     if (!sdReady || sdFormatInProgress) {
@@ -3615,7 +3740,7 @@ void finalizeFlashStreamUpload(AsyncWebServerRequest *req) {
     req->send(500, "application/json", "{\"ok\":false,\"error\":\"Storage unavailable\"}");
     return;
   }
-  if (xSemaphoreTake(fsMutex, pdMS_TO_TICKS(1000)) != pdTRUE) {
+  if (xSemaphoreTake(fsMutex, pdMS_TO_TICKS(1500)) != pdTRUE) {
     req->send(503, "application/json", "{\"ok\":false,\"error\":\"Storage busy\"}");
     return;
   }
@@ -3633,25 +3758,199 @@ void finalizeFlashStreamUpload(AsyncWebServerRequest *req) {
   bool ok = !flashUploadSession.failed && flashUploadSession.bytesWritten > 0;
   int errCode = flashUploadSession.errorCode;
   String errMsg = flashUploadSession.errorMsg;
+  bool needAdminVerifyFlag = false;
+  bool grantConfigSession = false;
+  String verifiedAdminName = UPLOAD_DEFAULT_ADMIN_USER;
 
+  if (ok && !isConfigAccessAuthorized(req)) {
+    ok = false;
+    errCode = 401;
+    errMsg = "Login required";
+  }
   if (ok && !(flashUploadSession.firstNonWs == '{' && flashUploadSession.lastNonWs == '}')) {
     ok = false;
     errCode = 400;
     errMsg = "Malformed JSON payload";
   }
-  if (ok && !syncRuntimeFromConfigFile(CONFIG_TMP_PATH)) {
-    ok = false;
-    errCode = 400;
-    errMsg = "Invalid configuration JSON";
-  }
+
   if (ok) {
-    if (hubFS->exists(CONFIG_PATH)) hubFS->remove(CONFIG_PATH);
-    if (!hubFS->rename(CONFIG_TMP_PATH, CONFIG_PATH)) {
+    JsonDocument oldDoc(&psramAllocator);
+    JsonDocument newDoc(&psramAllocator);
+
+    if (hubFS->exists(CONFIG_PATH)) {
+      File of = hubFS->open(CONFIG_PATH, "r");
+      if (of) {
+        deserializeJson(oldDoc, of);
+        of.close();
+      }
+    }
+
+    File nf = hubFS->open(CONFIG_TMP_PATH, "r");
+    DeserializationError derr = nf ? deserializeJson(newDoc, nf) : DeserializationError::EmptyInput;
+    if (nf) nf.close();
+
+    if (derr || !newDoc.is<JsonObject>()) {
       ok = false;
-      errCode = 500;
-      errMsg = "Atomic file commit failed";
+      errCode = 400;
+      errMsg = "Invalid configuration JSON";
+    } else {
+      // 1. Reconcile users: preserve existing passHash, hash any new plaintext password, never store plaintext
+      bool hasOldUsers = oldDoc["admin"]["users"].is<JsonArray>();
+      JsonArray oldUsers = hasOldUsers ? oldDoc["admin"]["users"].as<JsonArray>() : JsonArray();
+
+      if (newDoc["admin"]["users"].is<JsonArray>()) {
+        JsonArray newUsers = newDoc["admin"]["users"].as<JsonArray>();
+        int adminCount = 0;
+
+        for (JsonObject nu : newUsers) {
+          String uname = String(nu["username"] | "");
+          uname.trim();
+          if (uname.isEmpty()) continue;
+          nu["username"] = uname;
+
+          String role = String(nu["role"] | "standard");
+          role.trim();
+          role.toLowerCase();
+          if (role != "admin") role = "standard";
+          nu["role"] = role;
+          if (role == "admin") adminCount++;
+
+          const char *inHash = nu["passHash"] | "";
+          const char *inPass = nu["password"] | "";
+
+          if (inPass[0] != '\0') {
+            char hBuf[70];
+            hubHashS256(uname, String(inPass), hBuf);
+            nu["passHash"] = (const char *)hBuf;
+          } else if (inHash[0] == '\0') {
+            // Copy stored passHash from old config (or default esp/456456 if first save)
+            bool copied = false;
+            if (hasOldUsers) {
+              for (JsonObject ou : oldUsers) {
+                if (strcasecmp(ou["username"] | "", uname.c_str()) == 0) {
+                  const char *oh = ou["passHash"] | "";
+                  if (oh[0] != '\0') {
+                    nu["passHash"] = oh;
+                    copied = true;
+                  }
+                  break;
+                }
+              }
+            }
+            if (!copied && strcasecmp(uname.c_str(), UPLOAD_DEFAULT_ADMIN_USER) == 0) {
+              char defH[70];
+              hubHashS256(UPLOAD_DEFAULT_ADMIN_USER, UPLOAD_DEFAULT_ADMIN_PASS, defH);
+              nu["passHash"] = (const char *)defH;
+            }
+          }
+          nu.remove("password");
+        }
+
+        if (adminCount < 1) {
+          ok = false;
+          errCode = 400;
+          errMsg = "At least one Admin account is required";
+        }
+      }
+
+      // 2. Semantic diff for Users, Verification/Login Policy, or Import Backup (key-order safe)
+      if (ok) {
+        bool isImport = req->hasHeader("X-Import-Backup") && req->getHeader("X-Import-Backup")->value() == "1";
+
+        bool usersChanged = false;
+        bool hasNewUsers = newDoc["admin"]["users"].is<JsonArray>();
+        if (hasNewUsers) {
+          JsonArray newUsers = newDoc["admin"]["users"].as<JsonArray>();
+          if (!hasOldUsers) {
+            // First save on blank flash: unchanged only if it is solely the default admin "esp"
+            if (newUsers.size() != 1 ||
+                strcasecmp(newUsers[0]["username"] | "", UPLOAD_DEFAULT_ADMIN_USER) != 0 ||
+                !isAdminRoleEntry(newUsers[0])) {
+              usersChanged = true;
+            }
+          } else if (oldUsers.size() != newUsers.size()) {
+            usersChanged = true;
+          } else {
+            for (size_t i = 0; i < newUsers.size(); i++) {
+              JsonObject ou = oldUsers[i];
+              JsonObject nu = newUsers[i];
+              if (strcasecmp(ou["username"] | "", nu["username"] | "") != 0 ||
+                  isAdminRoleEntry(ou) != isAdminRoleEntry(nu) ||
+                  strcmp(ou["passHash"] | "", nu["passHash"] | "") != 0) {
+                usersChanged = true;
+                break;
+              }
+            }
+          }
+        }
+
+        bool policyChanged = false;
+        if (newDoc["admin"]["policy"].is<JsonObject>()) {
+          JsonObject np = newDoc["admin"]["policy"].as<JsonObject>();
+          bool oldReqP = oldDoc["admin"]["policy"]["requireLoginPlayer"] | false;
+          bool oldReqC = oldDoc["admin"]["policy"]["requireLoginConfig"] | false;
+          uint32_t oldToP = oldDoc["admin"]["policy"]["playerSessionTimeoutMin"] | 60;
+          uint32_t oldToC = oldDoc["admin"]["policy"]["configSessionTimeoutMin"] | 60;
+          const char *oldVp = oldDoc["admin"]["policy"]["userVerificationPlayer"] | "standard";
+          const char *oldVc = oldDoc["admin"]["policy"]["userVerificationConfig"] | "admin";
+          uint8_t oldMax = (uint8_t)(oldDoc["admin"]["policy"]["maxLoginAttempts"] | 5);
+          uint16_t oldLock = (uint16_t)(oldDoc["admin"]["policy"]["lockoutMin"] | 10);
+
+          if ((np["requireLoginPlayer"] | false) != oldReqP ||
+              (np["requireLoginConfig"] | false) != oldReqC ||
+              (uint32_t)(np["playerSessionTimeoutMin"] | 60) != oldToP ||
+              (uint32_t)(np["configSessionTimeoutMin"] | 60) != oldToC ||
+              strcasecmp(np["userVerificationPlayer"] | "standard", oldVp) != 0 ||
+              strcasecmp(np["userVerificationConfig"] | "admin", oldVc) != 0 ||
+              (uint8_t)(np["maxLoginAttempts"] | 5) != oldMax ||
+              (uint16_t)(np["lockoutMin"] | 10) != oldLock) {
+            policyChanged = true;
+          }
+        }
+
+        if (isImport || usersChanged || policyChanged) {
+          if (!isAdminVerifyAuthorized(req, true, &verifiedAdminName)) {
+            ok = false;
+            errCode = 403;
+            errMsg = "Admin verification required";
+            needAdminVerifyFlag = true;
+          } else {
+            bool newReqCfg = newDoc["admin"]["policy"]["requireLoginConfig"] | false;
+            if (newReqCfg && !checkSessionForScope(req, SCOPE_CONFIG)) {
+              grantConfigSession = true;
+            }
+          }
+        }
+      }
+
+      // 3. Write sanitized/merged JSON back to CONFIG_TMP_PATH & commit atomically
+      if (ok) {
+        File wf = hubFS->open(CONFIG_TMP_PATH, "w");
+        if (!wf) {
+          ok = false;
+          errCode = 500;
+          errMsg = "Failed to finalize flash config";
+        } else {
+          size_t n = serializeJson(newDoc, wf);
+          wf.flush();
+          wf.close();
+          if (n == 0 || !syncRuntimeFromConfigFile(CONFIG_TMP_PATH)) {
+            ok = false;
+            errCode = 400;
+            errMsg = "Invalid configuration JSON";
+          } else {
+            if (hubFS->exists(CONFIG_PATH)) hubFS->remove(CONFIG_PATH);
+            if (!hubFS->rename(CONFIG_TMP_PATH, CONFIG_PATH)) {
+              ok = false;
+              errCode = 500;
+              errMsg = "Atomic file commit failed";
+            }
+          }
+        }
+      }
     }
   }
+
   if (!ok && hubFS->exists(CONFIG_TMP_PATH)) hubFS->remove(CONFIG_TMP_PATH);
 
   flashUploadSession.active = false;
@@ -3662,15 +3961,26 @@ void finalizeFlashStreamUpload(AsyncWebServerRequest *req) {
     JsonDocument d(&psramAllocator);
     d["ok"] = false;
     d["error"] = errMsg.isEmpty() ? "Save failed" : errMsg;
+    if (needAdminVerifyFlag) d["needAdminVerify"] = true;
     AsyncResponseStream *res = req->beginResponseStream("application/json");
     res->setCode(errCode >= 400 ? errCode : 500);
+    res->addHeader("Cache-Control", "no-store");
     serializeJson(d, *res);
     req->send(res);
     return;
   }
 
   notifyStorage();
-  req->send(200, "application/json", "{\"ok\":true}");
+  AsyncWebServerResponse *res = req->beginResponse(200, "application/json", "{\"ok\":true}");
+  res->addHeader("Cache-Control", "no-store");
+  if (grantConfigSession) {
+    char cfgTok[65];
+    if (createAuthSession(SCOPE_CONFIG, verifiedAdminName, true, cfgTok)) {
+      String ck = String("mp_cfg_tok=") + cfgTok + "; Path=/; SameSite=Lax";
+      res->addHeader("Set-Cookie", ck);
+    }
+  }
+  req->send(res);
 }
 
 // Small JSON body collector
@@ -4035,7 +4345,7 @@ void setupWebServer() {
   DefaultHeaders::Instance().addHeader("Access-Control-Allow-Origin", "*");
   DefaultHeaders::Instance().addHeader("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
   DefaultHeaders::Instance().addHeader("Access-Control-Allow-Headers",
-                                       "Content-Type, Range, X-Pin, X-API-Key, X-Session-Token, X-Upload-Token");
+                                       "Content-Type, Range, X-Pin, X-API-Key, X-Session-Token, X-Upload-Token, X-Auth-Token, X-Admin-Verify-Token, X-Import-Backup");
   DefaultHeaders::Instance().addHeader("Access-Control-Expose-Headers", "Content-Range, Accept-Ranges, Content-Length");
 
   // --- Health Check & Client Heartbeat ---
@@ -4070,16 +4380,87 @@ void setupWebServer() {
     req->send(res);
   });
 
-  server.on("/api/upload-auth/status", ASYNC_GET, [](AsyncWebServerRequest *req) {
+  // ==========================================================================
+  // UNIFIED AUTH, VERIFICATION, LOCKOUT & HARDWARE BOOT FORGET ROUTES
+  // ==========================================================================
+  server.on("/api/auth/status", ASYNC_GET, [](AsyncWebServerRequest *req) {
+    String scopeStr = req->hasParam("scope") ? req->getParam("scope")->value() : "config";
+    scopeStr.toLowerCase();
+    AuthScope scope = (scopeStr == "player")   ? SCOPE_PLAYER
+                      : (scopeStr == "upload") ? SCOPE_UPLOAD
+                                               : SCOPE_CONFIG;
+
+    bool reqLogin = (scope == SCOPE_UPLOAD)   ? true
+                    : (scope == SCOPE_PLAYER) ? authPolicy.requireLoginPlayer
+                                              : authPolicy.requireLoginConfig;
+    bool reqAdmin = (scope == SCOPE_UPLOAD)   ? true
+                    : (scope == SCOPE_PLAYER) ? authPolicy.playerRequireAdmin
+                                              : authPolicy.configRequireAdmin;
+    uint32_t timeoutMin = (scope == SCOPE_PLAYER) ? authPolicy.playerTimeoutMin
+                                                  : authPolicy.configTimeoutMin;
+
+    String authedUser;
+    bool authedAdmin = false;
+    bool authed = checkSessionForScope(req, scope, &authedUser, &authedAdmin);
+
+    uint32_t lockRemSec = 0;
+    bool permLock = false;
+    bool locked = isAuthLockedNow(lockRemSec, permLock);
+
     JsonDocument d(&psramAllocator);
-    if (xSemaphoreTake(asyncReqMutex, pdMS_TO_TICKS(200)) == pdTRUE) {
-      d["locked"] = uploadAuthLocked;
-      d["failedAttempts"] = uploadAuthFailedAttempts;
-      d["remainingAttempts"] = (uploadAuthFailedAttempts >= UPLOAD_AUTH_MAX_ATTEMPTS)
-                                 ? 0
-                                 : (UPLOAD_AUTH_MAX_ATTEMPTS - uploadAuthFailedAttempts);
+    d["requireLogin"] = reqLogin;
+    d["requireLoginPlayer"] = authPolicy.requireLoginPlayer;
+    d["requireLoginConfig"] = authPolicy.requireLoginConfig;
+    d["requiredRole"] = reqAdmin ? "admin" : "standard";
+    d["timeoutMin"] = timeoutMin;
+    d["authenticated"] = authed;
+    d["username"] = authed ? authedUser : "";
+    d["role"] = authed ? (authedAdmin ? "admin" : "standard") : "";
+    d["locked"] = locked;
+    d["permanentLock"] = permLock;
+    d["lockRemainingSec"] = lockRemSec;
+    d["maxAttempts"] = authPolicy.maxAttempts;
+    d["lockoutMin"] = authPolicy.lockoutMin;
+    if (xSemaphoreTake(asyncReqMutex, pdMS_TO_TICKS(150)) == pdTRUE) {
+      d["failedAttempts"] = authFailedAttempts;
+      d["remainingAttempts"] = (authPolicy.maxAttempts == 0)
+                                 ? 99
+                                 : ((authFailedAttempts >= authPolicy.maxAttempts) ? 0 : (authPolicy.maxAttempts - authFailedAttempts));
       xSemaphoreGive(asyncReqMutex);
     }
+
+    AsyncResponseStream *res = req->beginResponseStream("application/json");
+    res->addHeader("Cache-Control", "no-store");
+    serializeJson(d, *res);
+    req->send(res);
+  });
+
+  server.on("/api/auth/challenge", ASYNC_GET, [](AsyncWebServerRequest *req) {
+    uint32_t lockRemSec = 0;
+    bool permLock = false;
+    bool locked = isAuthLockedNow(lockRemSec, permLock);
+
+    JsonDocument d(&psramAllocator);
+    d["locked"] = locked;
+    d["permanentLock"] = permLock;
+    d["lockRemainingSec"] = lockRemSec;
+    d["maxAttempts"] = authPolicy.maxAttempts;
+    d["lockoutMin"] = authPolicy.lockoutMin;
+
+    if (!locked) {
+      char nonce[33];
+      if (issueAuthNonce(nonce)) {
+        d["ok"] = true;
+        d["nonce"] = (const char *)nonce;
+      } else {
+        d["ok"] = false;
+        d["error"] = "Server busy";
+      }
+    } else {
+      d["ok"] = false;
+      d["error"] = permLock ? "Device locked. Fresh restart required." : "Device temporarily locked.";
+    }
+
     AsyncResponseStream *res = req->beginResponseStream("application/json");
     res->addHeader("Cache-Control", "no-store");
     serializeJson(d, *res);
@@ -4087,66 +4468,214 @@ void setupWebServer() {
   });
 
   server.on(
-    "/api/upload-auth/login", ASYNC_POST,
+    "/api/auth/login", ASYNC_POST,
     [](AsyncWebServerRequest *req) {
-      SmallJsonBody *buf = static_cast<SmallJsonBody *>(req->_tempObject);
-      String user, pass;
-      if (buf && !buf->overflow && buf->len > 0) {
-        JsonDocument in(&psramAllocator);
-        if (!deserializeJson(in, buf->data)) {
-          user = String(in["username"] | "");
-          pass = String(in["password"] | "");
-          user.trim();
-        }
-      }
-      if (buf) {
-        delete buf;
-        req->_tempObject = nullptr;
-      }
-
-      bool alreadyLocked = false;
-      if (xSemaphoreTake(asyncReqMutex, pdMS_TO_TICKS(200)) == pdTRUE) {
-        alreadyLocked = uploadAuthLocked;
-        xSemaphoreGive(asyncReqMutex);
-      }
-      if (alreadyLocked) {
-        req->send(423, "application/json",
-                  "{\"ok\":false,\"locked\":true,\"remainingAttempts\":0,"
-                  "\"error\":\"Locked after 3 failed attempts. Fresh hardware restart required.\"}");
+      JsonDocument in(&psramAllocator);
+      if (!parseAndFreeSmallJson(req, in)) {
+        req->send(400, "application/json", "{\"ok\":false,\"error\":\"Invalid request\"}");
         return;
       }
 
-      bool valid = verifyUploadAdminCredentials(user, pass);
+      uint32_t lockRemSec = 0;
+      bool permLock = false;
+      if (isAuthLockedNow(lockRemSec, permLock)) {
+        JsonDocument out(&psramAllocator);
+        out["ok"] = false;
+        out["locked"] = true;
+        out["permanentLock"] = permLock;
+        out["lockRemainingSec"] = lockRemSec;
+        out["error"] = permLock ? "Maximum attempts reached. Fresh ESP restart required."
+                                : "Too many failed attempts. Please wait for lockout timer.";
+        AsyncResponseStream *res = req->beginResponseStream("application/json");
+        res->setCode(423);
+        res->addHeader("Cache-Control", "no-store");
+        serializeJson(out, *res);
+        req->send(res);
+        return;
+      }
+
+      String user = String(in["username"] | "");
+      String nonce = String(in["nonce"] | "");
+      String proof = String(in["proof"] | "");
+      String proofLegacy = String(in["proofLegacy"] | "");
+      String scopeStr = String(in["scope"] | "config");
+      user.trim();
+      scopeStr.toLowerCase();
+
+      AuthScope scope = (scopeStr == "player")   ? SCOPE_PLAYER
+                        : (scopeStr == "upload") ? SCOPE_UPLOAD
+                                                 : SCOPE_CONFIG;
+
+      if (!consumeAuthNonce(nonce.c_str())) {
+        req->send(400, "application/json", "{\"ok\":false,\"error\":\"Challenge expired. Please retry.\"}");
+        return;
+      }
+
+      bool isAdmin = false;
+      String canonicalUser;
+      bool credOk = verifyUserChallengeProof(user, nonce.c_str(), proof.c_str(), proofLegacy.c_str(), isAdmin, canonicalUser);
+
+      bool needAdmin = (scope == SCOPE_UPLOAD)   ? true
+                       : (scope == SCOPE_PLAYER) ? authPolicy.playerRequireAdmin
+                                                 : authPolicy.configRequireAdmin;
+
+      JsonDocument out(&psramAllocator);
+      int httpCode = 401;
+      String setCookieHeader = "";
+
+      if (credOk && (!needAdmin || isAdmin)) {
+        if (xSemaphoreTake(asyncReqMutex, pdMS_TO_TICKS(200)) == pdTRUE) {
+          authFailedAttempts = 0;
+          authLockedPermanent = false;
+          authLockUntilMs = 0;
+          xSemaphoreGive(asyncReqMutex);
+        }
+        char tok[65];
+        if (createAuthSession(scope, canonicalUser, isAdmin, tok)) {
+          out["ok"] = true;
+          out["token"] = (const char *)tok;
+          out["username"] = canonicalUser;
+          out["role"] = isAdmin ? "admin" : "standard";
+          out["timeoutMin"] = (scope == SCOPE_PLAYER) ? authPolicy.playerTimeoutMin : authPolicy.configTimeoutMin;
+          httpCode = 200;
+          if (scope == SCOPE_CONFIG) {
+            setCookieHeader = String("mp_cfg_tok=") + tok + "; Path=/; SameSite=Lax";
+          } else if (scope == SCOPE_PLAYER) {
+            setCookieHeader = String("mp_ply_tok=") + tok + "; Path=/; SameSite=Lax";
+          }
+        } else {
+          out["ok"] = false;
+          out["error"] = "Session creation failed";
+          httpCode = 500;
+        }
+      } else {
+        bool roleDenied = (credOk && needAdmin && !isAdmin);
+        if (!roleDenied && xSemaphoreTake(asyncReqMutex, pdMS_TO_TICKS(200)) == pdTRUE) {
+          recordFailedAuthAttemptLocked();
+          xSemaphoreGive(asyncReqMutex);
+        }
+        bool nowLocked = isAuthLockedNow(lockRemSec, permLock);
+        uint8_t rem = 0;
+        if (xSemaphoreTake(asyncReqMutex, pdMS_TO_TICKS(150)) == pdTRUE) {
+          rem = (authPolicy.maxAttempts == 0) ? 99
+                                              : ((authFailedAttempts >= authPolicy.maxAttempts) ? 0 : (authPolicy.maxAttempts - authFailedAttempts));
+          xSemaphoreGive(asyncReqMutex);
+        }
+        out["ok"] = false;
+        out["locked"] = nowLocked;
+        out["permanentLock"] = permLock;
+        out["lockRemainingSec"] = lockRemSec;
+        out["maxAttempts"] = authPolicy.maxAttempts;
+        out["remainingAttempts"] = rem;
+        out["error"] = roleDenied
+                         ? "Admin account required"
+                         : (nowLocked ? (permLock ? "Maximum attempts reached. Fresh ESP restart required."
+                                                  : "Account locked due to failed attempts.")
+                                      : "Invalid username or password");
+        httpCode = nowLocked ? 423 : (roleDenied ? 403 : 401);
+      }
+
+      AsyncResponseStream *res = req->beginResponseStream("application/json");
+      res->setCode(httpCode);
+      res->addHeader("Cache-Control", "no-store");
+      if (!setCookieHeader.isEmpty()) res->addHeader("Set-Cookie", setCookieHeader);
+      serializeJson(out, *res);
+      req->send(res);
+    },
+    nullptr, handleSmallJsonBody);
+
+  server.on(
+    "/api/auth/verify", ASYNC_POST,
+    [](AsyncWebServerRequest *req) {
+      JsonDocument in(&psramAllocator);
+      if (!parseAndFreeSmallJson(req, in)) {
+        req->send(400, "application/json", "{\"ok\":false,\"error\":\"Invalid request\"}");
+        return;
+      }
+
+      uint32_t lockRemSec = 0;
+      bool permLock = false;
+      if (isAuthLockedNow(lockRemSec, permLock)) {
+        JsonDocument out(&psramAllocator);
+        out["ok"] = false;
+        out["locked"] = true;
+        out["permanentLock"] = permLock;
+        out["lockRemainingSec"] = lockRemSec;
+        out["error"] = permLock ? "Maximum attempts reached. Fresh ESP restart required."
+                                : "Locked due to failed attempts.";
+        AsyncResponseStream *res = req->beginResponseStream("application/json");
+        res->setCode(423);
+        res->addHeader("Cache-Control", "no-store");
+        serializeJson(out, *res);
+        req->send(res);
+        return;
+      }
+
+      String user = String(in["username"] | "");
+      String nonce = String(in["nonce"] | "");
+      String proof = String(in["proof"] | "");
+      String proofLegacy = String(in["proofLegacy"] | "");
+      String reqRole = String(in["requiredRole"] | "admin");
+      user.trim();
+      reqRole.toLowerCase();
+      bool needAdmin = (reqRole != "standard");
+
+      if (!consumeAuthNonce(nonce.c_str())) {
+        req->send(400, "application/json", "{\"ok\":false,\"error\":\"Challenge expired. Please retry.\"}");
+        return;
+      }
+
+      bool isAdmin = false;
+      String canonicalUser;
+      bool credOk = verifyUserChallengeProof(user, nonce.c_str(), proof.c_str(), proofLegacy.c_str(), isAdmin, canonicalUser);
+
       JsonDocument out(&psramAllocator);
       int httpCode = 401;
 
-      if (xSemaphoreTake(asyncReqMutex, pdMS_TO_TICKS(300)) == pdTRUE) {
-        if (valid) {
-          uploadAuthFailedAttempts = 0;
-          IPAddress ip = req->client() ? req->client()->remoteIP() : IPAddress(0, 0, 0, 0);
-          generateUploadSessionToken(ip);
+      if (credOk && (!needAdmin || isAdmin)) {
+        if (xSemaphoreTake(asyncReqMutex, pdMS_TO_TICKS(200)) == pdTRUE) {
+          authFailedAttempts = 0;
+          authLockedPermanent = false;
+          authLockUntilMs = 0;
+          xSemaphoreGive(asyncReqMutex);
+        }
+        char vTok[65];
+        if (createAdminVerifyToken(canonicalUser, vTok)) {
           out["ok"] = true;
-          out["token"] = (const char *)uploadSessionToken;
+          out["verifyToken"] = (const char *)vTok;
+          out["username"] = canonicalUser;
+          out["role"] = isAdmin ? "admin" : "standard";
           httpCode = 200;
         } else {
-          if (uploadAuthFailedAttempts < UPLOAD_AUTH_MAX_ATTEMPTS) uploadAuthFailedAttempts++;
-          if (uploadAuthFailedAttempts >= UPLOAD_AUTH_MAX_ATTEMPTS) {
-            uploadAuthLocked = true;
-            invalidateUploadSession();
-            oledForceRedraw = true;
-          }
-          uint8_t rem = (uploadAuthFailedAttempts >= UPLOAD_AUTH_MAX_ATTEMPTS)
-                          ? 0
-                          : (UPLOAD_AUTH_MAX_ATTEMPTS - uploadAuthFailedAttempts);
           out["ok"] = false;
-          out["locked"] = uploadAuthLocked;
-          out["remainingAttempts"] = rem;
-          out["error"] = uploadAuthLocked
-                           ? "Maximum attempts reached. Restart required."
-                           : "Invalid admin username or password";
-          httpCode = uploadAuthLocked ? 423 : 401;
+          out["error"] = "Token error";
+          httpCode = 500;
         }
-        xSemaphoreGive(asyncReqMutex);
+      } else {
+        bool roleDenied = (credOk && needAdmin && !isAdmin);
+        if (!roleDenied && xSemaphoreTake(asyncReqMutex, pdMS_TO_TICKS(200)) == pdTRUE) {
+          recordFailedAuthAttemptLocked();
+          xSemaphoreGive(asyncReqMutex);
+        }
+        bool nowLocked = isAuthLockedNow(lockRemSec, permLock);
+        uint8_t rem = 0;
+        if (xSemaphoreTake(asyncReqMutex, pdMS_TO_TICKS(150)) == pdTRUE) {
+          rem = (authPolicy.maxAttempts == 0) ? 99
+                                              : ((authFailedAttempts >= authPolicy.maxAttempts) ? 0 : (authPolicy.maxAttempts - authFailedAttempts));
+          xSemaphoreGive(asyncReqMutex);
+        }
+        out["ok"] = false;
+        out["locked"] = nowLocked;
+        out["permanentLock"] = permLock;
+        out["lockRemainingSec"] = lockRemSec;
+        out["maxAttempts"] = authPolicy.maxAttempts;
+        out["remainingAttempts"] = rem;
+        out["error"] = roleDenied
+                         ? "Admin verification required"
+                         : (nowLocked ? (permLock ? "Maximum attempts reached. Fresh ESP restart required."
+                                                  : "Locked due to failed attempts.")
+                                      : "Invalid username or password");
+        httpCode = nowLocked ? 423 : (roleDenied ? 403 : 401);
       }
 
       AsyncResponseStream *res = req->beginResponseStream("application/json");
@@ -4157,15 +4686,47 @@ void setupWebServer() {
     },
     nullptr, handleSmallJsonBody);
 
-  server.on("/api/upload-auth/logout", ASYNC_POST, [](AsyncWebServerRequest *req) {
-    if (isUploadRequestAuthorized(req) && xSemaphoreTake(asyncReqMutex, pdMS_TO_TICKS(200)) == pdTRUE) {
-      invalidateUploadSession();
-      xSemaphoreGive(asyncReqMutex);
+  server.on("/api/auth/verify-end", ASYNC_POST, [](AsyncWebServerRequest *req) {
+    if (req->hasHeader("X-Admin-Verify-Token")) {
+      String tok = req->getHeader("X-Admin-Verify-Token")->value();
+      isAdminVerifyTokenValid(tok.c_str(), true);  // consume & revoke
     }
     req->send(200, "application/json", "{\"ok\":true}");
   });
 
-  server.on("/api/upload-auth/forget/start", ASYNC_POST, [](AsyncWebServerRequest *req) {
+  server.on("/api/auth/logout", ASYNC_POST, [](AsyncWebServerRequest *req) {
+    String scopeStr = req->hasParam("scope") ? req->getParam("scope")->value() : "";
+    scopeStr.toLowerCase();
+    String tokHdr = req->hasHeader("X-Auth-Token") ? req->getHeader("X-Auth-Token")->value() : "";
+    String cfgCk = extractCookieToken(req, "mp_cfg_tok");
+    String plyCk = extractCookieToken(req, "mp_ply_tok");
+
+    if (xSemaphoreTake(asyncReqMutex, pdMS_TO_TICKS(200)) == pdTRUE) {
+      for (uint8_t i = 0; i < MAX_AUTH_SESSIONS; i++) {
+        if (!authSessions[i].active) continue;
+        bool match = (!tokHdr.isEmpty() && secureEquals(authSessions[i].token, tokHdr.c_str())) ||
+                     ((scopeStr.isEmpty() || scopeStr == "config") && !cfgCk.isEmpty() && secureEquals(authSessions[i].token, cfgCk.c_str())) ||
+                     ((scopeStr.isEmpty() || scopeStr == "player") && !plyCk.isEmpty() && secureEquals(authSessions[i].token, plyCk.c_str()));
+        if (match) {
+          authSessions[i].active = false;
+          memset(authSessions[i].token, 0, sizeof(authSessions[i].token));
+        }
+      }
+      xSemaphoreGive(asyncReqMutex);
+    }
+
+    AsyncWebServerResponse *res = req->beginResponse(200, "application/json", "{\"ok\":true}");
+    res->addHeader("Cache-Control", "no-store");
+    if (scopeStr.isEmpty() || scopeStr == "config") {
+      res->addHeader("Set-Cookie", "mp_cfg_tok=; Path=/; Max-Age=0; SameSite=Lax");
+    }
+    if (scopeStr.isEmpty() || scopeStr == "player") {
+      res->addHeader("Set-Cookie", "mp_ply_tok=; Path=/; Max-Age=0; SameSite=Lax");
+    }
+    req->send(res);
+  });
+
+  auto handleForgetStart = [](AsyncWebServerRequest *req) {
     if (xSemaphoreTake(asyncReqMutex, pdMS_TO_TICKS(200)) != pdTRUE) {
       req->send(503, "application/json", "{\"ok\":false,\"error\":\"Busy\"}");
       return;
@@ -4179,9 +4740,9 @@ void setupWebServer() {
     ufStatusMsg[0] = '\0';
     xSemaphoreGive(asyncReqMutex);
     req->send(200, "application/json", "{\"ok\":true,\"pressWindowMs\":5000,\"holdMs\":10000}");
-  });
+  };
 
-  server.on("/api/upload-auth/forget/status", ASYNC_GET, [](AsyncWebServerRequest *req) {
+  auto handleForgetStatus = [](AsyncWebServerRequest *req) {
     JsonDocument d(&psramAllocator);
     unsigned long now = millis();
     if (xSemaphoreTake(asyncReqMutex, pdMS_TO_TICKS(200)) == pdTRUE) {
@@ -4216,7 +4777,12 @@ void setupWebServer() {
     res->addHeader("Cache-Control", "no-store");
     serializeJson(d, *res);
     req->send(res);
-  });
+  };
+
+  server.on("/api/auth/forget/start", ASYNC_POST, handleForgetStart);
+  server.on("/api/auth/forget/status", ASYNC_GET, handleForgetStatus);
+  server.on("/api/upload-auth/forget/start", ASYNC_POST, handleForgetStart);
+  server.on("/api/upload-auth/forget/status", ASYNC_GET, handleForgetStatus);
 
   server.on("/api/fs/reboot", ASYNC_POST, [](AsyncWebServerRequest *req) {
     if (!isUploadRequestAuthorized(req)) {
@@ -4367,10 +4933,24 @@ void setupWebServer() {
     sendWebFile(req, "/config.html", "text/html", false);
   });
   server.on("/sdCard.html", ASYNC_GET, [](AsyncWebServerRequest *req) {
+    if (authPolicy.requireLoginConfig && !checkSessionForScope(req, SCOPE_CONFIG)) {
+      AsyncWebServerResponse *res = req->beginResponse(302, "text/plain", "Login required");
+      res->addHeader("Location", "/config.html?next=/sdCard.html");
+      res->addHeader("Cache-Control", "no-store");
+      req->send(res);
+      return;
+    }
     touchClientActivity(req, "SD Manager");
     sendWebFile(req, "/sdCard.html", "text/html", false);
   });
   server.on("/songUpload.html", ASYNC_GET, [](AsyncWebServerRequest *req) {
+    if (authPolicy.requireLoginConfig && !checkSessionForScope(req, SCOPE_CONFIG)) {
+      AsyncWebServerResponse *res = req->beginResponse(302, "text/plain", "Login required");
+      res->addHeader("Location", "/config.html?next=/songUpload.html");
+      res->addHeader("Cache-Control", "no-store");
+      req->send(res);
+      return;
+    }
     touchClientActivity(req, "Uploader");
     sendWebFile(req, "/songUpload.html", "text/html", false);
   });
@@ -4398,8 +4978,8 @@ void setupWebServer() {
 
   // GET /api/ls — Scans /songs/*, /db/songs/*.json, /db/playlists/pl_*.json
   server.on("/api/ls", ASYNC_GET, [](AsyncWebServerRequest *req) {
-    if (!isSdApiPinAuthorized(req)) {
-      req->send(401, "application/json", "{\"ok\":false,\"error\":\"Invalid PIN\"}");
+    if (!isConfigAccessAuthorized(req)) {
+      req->send(401, "application/json", "{\"ok\":false,\"error\":\"Login required\",\"sessionExpired\":true}");
       return;
     }
     if (!sdReady) {
@@ -4522,8 +5102,12 @@ void setupWebServer() {
 
   // POST /api/mkdir?path=songs/<folder>
   server.on("/api/mkdir", ASYNC_POST, [](AsyncWebServerRequest *req) {
-    if (!isSdApiPinAuthorized(req)) {
-      req->send(401, "application/json", "{\"ok\":false,\"error\":\"Invalid PIN\"}");
+    if (!isConfigAccessAuthorized(req)) {
+      req->send(401, "application/json", "{\"ok\":false,\"error\":\"Login required\",\"sessionExpired\":true}");
+      return;
+    }
+    if (!isAdminVerifyAuthorized(req, false)) {
+      req->send(403, "application/json", "{\"ok\":false,\"error\":\"Admin verification required\",\"needAdminVerify\":true}");
       return;
     }
     if (!sdReady || !req->hasParam("path")) {
@@ -4665,6 +5249,10 @@ void setupWebServer() {
   // D. SYSTEM, NETWORK, CONFIG, TIME & RESET ROUTES
   // ==========================================================================
   server.on("/api/status", ASYNC_GET, [](AsyncWebServerRequest *req) {
+    if (!isConfigAccessAuthorized(req)) {
+      req->send(401, "application/json", "{\"ok\":false,\"error\":\"Login required\",\"sessionExpired\":true}");
+      return;
+    }
     touchClientActivity(req, "Config UI");
     JsonDocument d(&psramAllocator);
     buildTelemetryJson(d);
@@ -4675,28 +5263,77 @@ void setupWebServer() {
   });
 
   server.on("/api/config", ASYNC_GET, [](AsyncWebServerRequest *req) {
-    if (hubFS && hubFS->exists(CONFIG_PATH)) {
-      sendStoredFlashJson(req, CONFIG_PATH, "{}");
+    if (!isConfigAccessAuthorized(req)) {
+      req->send(401, "application/json", "{\"ok\":false,\"error\":\"Login required\",\"sessionExpired\":true}");
       return;
     }
     JsonDocument d(&psramAllocator);
-    d["deviceName"] = playerCfg.deviceName;
-    d["mdns"] = netCfg.mdnsHost + ".local";
-    JsonObject net = d["network"].to<JsonObject>();
-    net["apSsid"] = netCfg.apName;
-    net["apPassword"] = netCfg.apPass;
-    net["ipMode"] = netCfg.dhcp ? "dhcp" : "static";
-    net["staticIp"] = netCfg.staticIp;
-    net["subnet"] = netCfg.subnet;
-    net["gateway"] = netCfg.gateway;
-    net["dns1"] = netCfg.dns;
-    net["dns2"] = netCfg.dns2;
-    net["mdnsEnabled"] = netCfg.mdnsEnabled;
-    net["mdns"] = netCfg.mdnsHost + ".local";
+    bool loaded = false;
+    if (hubFS && xSemaphoreTake(fsMutex, pdMS_TO_TICKS(1000)) == pdTRUE) {
+      if (hubFS->exists(CONFIG_PATH)) {
+        File f = hubFS->open(CONFIG_PATH, "r");
+        if (f) {
+          loaded = (!deserializeJson(d, f) && d.is<JsonObject>());
+          f.close();
+        }
+      }
+      xSemaphoreGive(fsMutex);
+    }
+
+    if (!loaded) {
+      d.clear();
+      d["deviceName"] = playerCfg.deviceName;
+      d["mdns"] = netCfg.mdnsHost + ".local";
+      JsonObject net = d["network"].to<JsonObject>();
+      net["apSsid"] = netCfg.apName;
+      net["apPassword"] = netCfg.apPass;
+      net["ipMode"] = netCfg.dhcp ? "dhcp" : "static";
+      net["staticIp"] = netCfg.staticIp;
+      net["subnet"] = netCfg.subnet;
+      net["gateway"] = netCfg.gateway;
+      net["dns1"] = netCfg.dns;
+      net["dns2"] = netCfg.dns2;
+      net["mdnsEnabled"] = netCfg.mdnsEnabled;
+      net["mdns"] = netCfg.mdnsHost + ".local";
+    }
+
+    // Never expose passHash or plaintext passwords on normal GET /api/config
+    if (d["admin"]["users"].is<JsonArray>()) {
+      for (JsonObject u : d["admin"]["users"].as<JsonArray>()) {
+        u.remove("passHash");
+        u.remove("password");
+        u.remove("pass");
+        u.remove("pin");
+      }
+    } else {
+      JsonArray users = d["admin"]["users"].to<JsonArray>();
+      JsonObject defAdm = users.add<JsonObject>();
+      defAdm["id"] = "u_default";
+      defAdm["username"] = UPLOAD_DEFAULT_ADMIN_USER;
+      defAdm["role"] = "admin";
+    }
+
     AsyncResponseStream *res = req->beginResponseStream("application/json");
     res->addHeader("Cache-Control", "no-store");
     serializeJson(d, *res);
     req->send(res);
+  });
+
+  // Admin-verified full backup export (includes passHash, never plaintext)
+  server.on("/api/config/export", ASYNC_GET, [](AsyncWebServerRequest *req) {
+    if (!isConfigAccessAuthorized(req)) {
+      req->send(401, "application/json", "{\"ok\":false,\"error\":\"Login required\",\"sessionExpired\":true}");
+      return;
+    }
+    if (!isAdminVerifyAuthorized(req, true)) {
+      req->send(403, "application/json", "{\"ok\":false,\"error\":\"Admin verification required\",\"needAdminVerify\":true}");
+      return;
+    }
+    if (hubFS && hubFS->exists(CONFIG_PATH)) {
+      sendStoredFlashJson(req, CONFIG_PATH, "{}");
+      return;
+    }
+    req->send(200, "application/json", "{}");
   });
 
   server.on(
@@ -4708,6 +5345,10 @@ void setupWebServer() {
 
   server.on(
     "/api/time/sync", ASYNC_POST, [](AsyncWebServerRequest *req) {
+      if (!isConfigAccessAuthorized(req)) {
+      req->send(401, "application/json", "{\"ok\":false,\"error\":\"Login required\",\"sessionExpired\":true}");
+      return;
+    }
       JsonDocument doc(&psramAllocator);
       if (parseAndFreeSmallJson(req, doc)) {
         String srv1 = String(doc["ntpServer"] | (const char *)ntpServerBuf);
@@ -4743,6 +5384,14 @@ void setupWebServer() {
 
   server.on(
     "/api/users", ASYNC_POST, [](AsyncWebServerRequest *req) {
+      if (!isConfigAccessAuthorized(req)) {
+      req->send(401, "application/json", "{\"ok\":false,\"error\":\"Login required\",\"sessionExpired\":true}");
+      return;
+    }
+    if (!isAdminVerifyAuthorized(req, true)) {
+      req->send(403, "application/json", "{\"ok\":false,\"error\":\"Admin verification required\",\"needAdminVerify\":true}");
+      return;
+    }
       JsonDocument in(&psramAllocator);
       if (!parseAndFreeSmallJson(req, in)) {
         req->send(400, "application/json", "{\"ok\":false,\"error\":\"Invalid JSON\"}");
@@ -4772,8 +5421,8 @@ void setupWebServer() {
                             ? doc["admin"]["users"].as<JsonArray>()
                             : doc["admin"]["users"].to<JsonArray>();
 
-        char hashBuf[21];
-        hubHashCredential(uname, pass, hashBuf);
+        char hashBuf[70];
+        hubHashS256(uname, pass, hashBuf);
 
         bool updated = false;
         for (JsonObject u : users) {
@@ -4812,6 +5461,14 @@ void setupWebServer() {
     nullptr, handleSmallJsonBody);
 
   server.on("/api/users", ASYNC_DELETE, [](AsyncWebServerRequest *req) {
+    if (!isConfigAccessAuthorized(req)) {
+      req->send(401, "application/json", "{\"ok\":false,\"error\":\"Login required\",\"sessionExpired\":true}");
+      return;
+    }
+    if (!isAdminVerifyAuthorized(req, true)) {
+      req->send(403, "application/json", "{\"ok\":false,\"error\":\"Admin verification required\",\"needAdminVerify\":true}");
+      return;
+    }
     if (!req->hasParam("username")) {
       req->send(400, "application/json", "{\"ok\":false,\"error\":\"Missing username\"}");
       return;
@@ -4869,6 +5526,10 @@ void setupWebServer() {
   server.on(
     "/api/wifi/portal", ASYNC_POST,
     [](AsyncWebServerRequest *req) {
+      if (!isConfigAccessAuthorized(req)) {
+      req->send(401, "application/json", "{\"ok\":false,\"error\":\"Login required\",\"sessionExpired\":true}");
+      return;
+    }
       bool forget = false;
       SmallJsonBody *buf = static_cast<SmallJsonBody *>(req->_tempObject);
       if (buf && !buf->overflow && buf->len > 0) {
@@ -4897,6 +5558,10 @@ void setupWebServer() {
 
   server.on(
     "/api/wifi/connect", ASYNC_POST, [](AsyncWebServerRequest *req) {
+      if (!isConfigAccessAuthorized(req)) {
+      req->send(401, "application/json", "{\"ok\":false,\"error\":\"Login required\",\"sessionExpired\":true}");
+      return;
+    }
       JsonDocument doc(&psramAllocator);
       if (!parseAndFreeSmallJson(req, doc)) {
         req->send(400, "application/json", "{\"ok\":false,\"error\":\"Invalid JSON\"}");
@@ -4927,6 +5592,10 @@ void setupWebServer() {
 
   server.on(
     "/api/wifi/forget", ASYNC_POST, [](AsyncWebServerRequest *req) {
+      if (!isConfigAccessAuthorized(req)) {
+      req->send(401, "application/json", "{\"ok\":false,\"error\":\"Login required\",\"sessionExpired\":true}");
+      return;
+    }
       JsonDocument doc(&psramAllocator);
       parseAndFreeSmallJson(req, doc);  // free body if present
       clearSavedWifiCredentials();
@@ -4937,7 +5606,12 @@ void setupWebServer() {
     nullptr, handleSmallJsonBody);
 
   server.on("/api/reboot", ASYNC_POST, [](AsyncWebServerRequest *req) {
-    if (uploadAuthLocked) {
+    if (!isConfigAccessAuthorized(req)) {
+      req->send(401, "application/json", "{\"ok\":false,\"error\":\"Login required\",\"sessionExpired\":true}");
+      return;
+    }
+    uint32_t lr = 0; bool pl = false;
+    if (isAuthLockedNow(lr, pl)) {
       req->send(423, "application/json", "{\"ok\":false,\"error\":\"Locked - physical restart required\"}");
       return;
     }
@@ -4948,8 +5622,17 @@ void setupWebServer() {
   });
 
   server.on("/api/reset", ASYNC_POST, [](AsyncWebServerRequest *req) {
-    if (uploadAuthLocked) {
-      req->send(423, "application/json", "{\"ok\":false,\"error\":\"Locked - physical restart required\"}");
+    if (!isConfigAccessAuthorized(req)) {
+      req->send(401, "application/json", "{\"ok\":false,\"error\":\"Login required\",\"sessionExpired\":true}");
+      return;
+    }
+    if (!isAdminVerifyAuthorized(req, true)) {
+      req->send(403, "application/json", "{\"ok\":false,\"error\":\"Admin verification required\",\"needAdminVerify\":true}");
+      return;
+    }
+    uint32_t lr = 0; bool pl = false;
+    if (isAuthLockedNow(lr, pl)) {
+      req->send(423, "application/json", "{\"ok\":false,\"error\":\"Locked - wait for timer or restart ESP32\"}");
       return;
     }
     String mode = req->hasParam("mode") ? req->getParam("mode")->value() : "settings";
@@ -5009,8 +5692,12 @@ void setupWebServer() {
 
   // Format SD (safe folder wipe for mounted cards; new/exFAT cards must use Admin /upload)
   server.on("/api/sd/format", ASYNC_POST, [](AsyncWebServerRequest *req) {
-    if (!isSdApiPinAuthorized(req)) {
-      req->send(401, "application/json", "{\"ok\":false,\"error\":\"Invalid PIN\"}");
+    if (!isConfigAccessAuthorized(req)) {
+      req->send(401, "application/json", "{\"ok\":false,\"error\":\"Login required\",\"sessionExpired\":true}");
+      return;
+    }
+    if (!isAdminVerifyAuthorized(req, true)) {
+      req->send(403, "application/json", "{\"ok\":false,\"error\":\"Admin verification required\",\"needAdminVerify\":true}");
       return;
     }
     if (sdFormatInProgress || pendingSdFormat) {
@@ -5056,8 +5743,13 @@ void setupWebServer() {
 
   // Restart Device (config.html calls /api/system/restart)
   server.on("/api/system/restart", ASYNC_POST, [](AsyncWebServerRequest *req) {
-    if (uploadAuthLocked) {
-      req->send(423, "application/json", "{\"ok\":false,\"error\":\"Locked\"}");
+    if (!isConfigAccessAuthorized(req)) {
+      req->send(401, "application/json", "{\"ok\":false,\"error\":\"Login required\",\"sessionExpired\":true}");
+      return;
+    }
+    uint32_t lr = 0; bool pl = false;
+    if (isAuthLockedNow(lr, pl)) {
+      req->send(423, "application/json", "{\"ok\":false,\"error\":\"Locked - physical restart required\"}");
       return;
     }
     req->send(200, "application/json", "{\"ok\":true}");
@@ -5068,9 +5760,22 @@ void setupWebServer() {
 
   // Reset Settings (keeps SD songs & WiFi credentials)
   server.on("/api/system/reset-settings", ASYNC_POST, [](AsyncWebServerRequest *req) {
+    if (!isConfigAccessAuthorized(req)) {
+      req->send(401, "application/json", "{\"ok\":false,\"error\":\"Login required\",\"sessionExpired\":true}");
+      return;
+    }
+    if (!isAdminVerifyAuthorized(req, true)) {
+      req->send(403, "application/json", "{\"ok\":false,\"error\":\"Admin verification required\",\"needAdminVerify\":true}");
+      return;
+    }
     if (hubFS && xSemaphoreTake(fsMutex, pdMS_TO_TICKS(1000)) == pdTRUE) {
       if (hubFS->exists(CONFIG_PATH)) hubFS->remove(CONFIG_PATH);
       xSemaphoreGive(fsMutex);
+    }
+    resetAuthPolicyToDefaults();
+    if (asyncReqMutex && xSemaphoreTake(asyncReqMutex, pdMS_TO_TICKS(200)) == pdTRUE) {
+      clearAllAuthSessionsLocked();
+      xSemaphoreGive(asyncReqMutex);
     }
     bool wasStatic = !netCfg.dhcp;
     Preferences p;
@@ -5093,6 +5798,14 @@ void setupWebServer() {
 
   // Reset Data (clears /db/songs/*.json, /db/playlists/*.json, resets /db/index.json; keeps MP3s)
   server.on("/api/system/reset-data", ASYNC_POST, [](AsyncWebServerRequest *req) {
+    if (!isConfigAccessAuthorized(req)) {
+      req->send(401, "application/json", "{\"ok\":false,\"error\":\"Login required\",\"sessionExpired\":true}");
+      return;
+    }
+    if (!isAdminVerifyAuthorized(req, true)) {
+      req->send(403, "application/json", "{\"ok\":false,\"error\":\"Admin verification required\",\"needAdminVerify\":true}");
+      return;
+    }
     if (!sdReady) {
       req->send(503, "application/json", "{\"ok\":false,\"error\":\"SD not mounted\"}");
       return;
@@ -5118,10 +5831,23 @@ void setupWebServer() {
 
   // Factory Reset (clears config, users, WiFi NVS, reboots into AP mode; keeps SD songs safe)
   server.on("/api/system/factory-reset", ASYNC_POST, [](AsyncWebServerRequest *req) {
+    if (!isConfigAccessAuthorized(req)) {
+      req->send(401, "application/json", "{\"ok\":false,\"error\":\"Login required\",\"sessionExpired\":true}");
+      return;
+    }
+    if (!isAdminVerifyAuthorized(req, true)) {
+      req->send(403, "application/json", "{\"ok\":false,\"error\":\"Admin verification required\",\"needAdminVerify\":true}");
+      return;
+    }
     if (hubFS && xSemaphoreTake(fsMutex, pdMS_TO_TICKS(1000)) == pdTRUE) {
       if (hubFS->exists(CONFIG_PATH)) hubFS->remove(CONFIG_PATH);
       if (hubFS->exists(CONFIG_TMP_PATH)) hubFS->remove(CONFIG_TMP_PATH);
       xSemaphoreGive(fsMutex);
+    }
+    resetAuthPolicyToDefaults();
+    if (asyncReqMutex && xSemaphoreTake(asyncReqMutex, pdMS_TO_TICKS(200)) == pdTRUE) {
+      clearAllAuthSessionsLocked();
+      xSemaphoreGive(asyncReqMutex);
     }
     Preferences p;
     p.begin("hubnet", false);
@@ -5175,8 +5901,8 @@ void setupWebServer() {
   th.hasPsram = &hasPsram;
   th.sdTotalBytes = &sdTotalBytesCached;
   th.sdUsedBytes = &sdUsedBytesCached;
-  th.checkPin = [](const char *pin) -> bool {
-    return !playerCfg.requirePin || (pin && secureEquals(pin, playerCfg.pin.c_str()));
+  th.checkPin = [](const char *verifyTok) -> bool {
+    return isAdminVerifyTokenValid(verifyTok, false);
   };
   th.sanitizeSdPath = [](const char *raw, char *out, size_t outSz) -> bool {
     String s = sanitizeSdPath(String(raw), false);

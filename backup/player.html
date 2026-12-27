@@ -6264,6 +6264,34 @@
 
       syncPlayerSettingsFromServer();
 
+      // === Lightweight Client Heartbeat (keeps player visible in config.html) ===
+      let lastPingAt = 0;
+      function sendClientHeartbeat(force = false) {
+        const now = Date.now();
+        if (!force && now - lastPingAt < 25000) return;
+        lastPingAt = now;
+        const act = !audio.paused && !audio.ended ? "Streaming" : "Player UI";
+        fetch(`/ping?act=${encodeURIComponent(act)}`, {
+          cache: "no-store",
+        }).catch(() => {});
+      }
+
+      setInterval(() => {
+        if (!document.hidden || (!audio.paused && !audio.ended)) {
+          sendClientHeartbeat(false);
+        }
+      }, 30000);
+
+      audio.addEventListener("play", () => sendClientHeartbeat(true));
+      audio.addEventListener("pause", () => sendClientHeartbeat(true));
+      audio.addEventListener("timeupdate", () => {
+        if (!audio.paused) sendClientHeartbeat(false);
+      });
+      document.addEventListener("visibilitychange", () => {
+        if (!document.hidden) sendClientHeartbeat(true);
+      });
+      sendClientHeartbeat(true);
+
       loadDb();
     </script>
   </body>

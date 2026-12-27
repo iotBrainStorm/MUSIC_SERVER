@@ -8,6 +8,7 @@
 #include <ff.h>
 #include <sys/socket.h>
 #include <netinet/tcp.h>
+#include <arpa/inet.h>
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -18,6 +19,49 @@ volatile bool turboUploadActive = false;
 
 static httpd_handle_t gTurboServer = nullptr;
 static TurboHooks gHooks = {};
+
+extern void touchClientFromTurbo(const char *rawIp, const char *uaStr, const char *activity, bool isForwarded);
+
+static void notifyTurboClient(httpd_req_t *req, const char *activity) {
+  int fd = httpd_req_to_sockfd(req);
+  if (fd < 0) return;
+
+  char ipStr[48] = "";
+  struct sockaddr_storage addr;
+  socklen_t addrLen = sizeof(addr);
+  if (getpeername(fd, (struct sockaddr *)&addr, &addrLen) == 0) {
+    if (addr.ss_family == AF_INET) {
+      struct sockaddr_in *s4 = (struct sockaddr_in *)&addr;
+      inet_ntop(AF_INET, &s4->sin_addr, ipStr, sizeof(ipStr));
+    } else if (addr.ss_family == AF_INET6) {
+      struct sockaddr_in6 *s6 = (struct sockaddr_in6 *)&addr;
+      inet_ntop(AF_INET6, &s6->sin6_addr, ipStr, sizeof(ipStr));
+      // Strip IPv4-mapped IPv6 prefix "::ffff:" so IP matches Port 80
+      if (strncasecmp(ipStr, "::ffff:", 7) == 0) {
+        memmove(ipStr, ipStr + 7, strlen(ipStr + 7) + 1);
+      }
+    }
+  }
+  if (!ipStr[0]) return;
+
+  bool isForwarded = false;
+  char fwd[48] = "";
+  if (httpd_req_get_hdr_value_str(req, "X-Forwarded-For", fwd, sizeof(fwd)) == ESP_OK && fwd[0]) {
+    char *comma = strchr(fwd, ',');
+    if (comma) *comma = '\0';
+    strncpy(ipStr, fwd, sizeof(ipStr) - 1);
+    ipStr[sizeof(ipStr) - 1] = '\0';
+    isForwarded = true;
+  } else if (httpd_req_get_hdr_value_str(req, "X-Real-IP", fwd, sizeof(fwd)) == ESP_OK && fwd[0]) {
+    strncpy(ipStr, fwd, sizeof(ipStr) - 1);
+    ipStr[sizeof(ipStr) - 1] = '\0';
+    isForwarded = true;
+  }
+
+  char ua[128] = "";
+  httpd_req_get_hdr_value_str(req, "User-Agent", ua, sizeof(ua));
+  touchClientFromTurbo(ipStr, ua, activity, isForwarded);
+}
 
 // Persistent buffers (allocated once on server start)
 static constexpr size_t TURBO_RING_SIZE = 1024 * 1024;  // 1 MB PSRAM ring buffer (power of 2)
@@ -247,6 +291,7 @@ static esp_err_t handleTurboOptions(httpd_req_t *req) {
 // ============================================================================
 static esp_err_t handleTurboUpload(httpd_req_t *req) {
   tuneSocket(req);
+  notifyTurboClient(req, "Uploading");
 
   // 1. Check PIN
   char pinBuf[32] = "";
@@ -563,6 +608,7 @@ static esp_err_t handleTurboDownload(httpd_req_t *req) {
   }
 
   bool isSong = (strncmp(cleanPath, "/songs/", 7) == 0);
+  notifyTurboClient(req, isSong ? "Streaming" : "Library");
   int8_t slotIdx = (isSong && gHooks.acquireSlot) ? gHooks.acquireSlot(cleanPath) : -1;
 
   int httpCode = 200;

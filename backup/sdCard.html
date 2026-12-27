@@ -6173,6 +6173,14 @@
         }
       });
 
+      setInterval(() => {
+        if (!document.hidden) {
+          fetch("/ping?act=SD%20Manager", { cache: "no-store" }).catch(
+            () => {},
+          );
+        }
+      }, 30000);
+
       loadFromRoot(false);
     </script>
   </body>

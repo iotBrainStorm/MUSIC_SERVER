@@ -5576,6 +5576,12 @@
         }
       });
 
+      setInterval(() => {
+        if (!document.hidden && !isUploading) {
+          fetch("/ping?act=Uploader", { cache: "no-store" }).catch(() => {});
+        }
+      }, 30000);
+
       renderSongs();
       loadIndex();
     </script>

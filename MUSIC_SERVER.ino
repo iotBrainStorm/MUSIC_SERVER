@@ -749,58 +749,34 @@ struct TrackedClient {
 };
 static TrackedClient trackedClients[MAX_TRACKED_CLIENTS];
 
-void touchClientActivity(AsyncWebServerRequest *req, const char *activity) {
-  if (!req || !req->client() || !asyncReqMutex) return;
+void touchClientFromTurbo(const char *rawIp, const char *uaStr, const char *activity, bool isForwarded) {
+  if (!rawIp || !rawIp[0] || !asyncReqMutex) return;
 
-  IPAddress remIp = req->client()->remoteIP();
-  bool viaGateway = (remIp == WiFi.gatewayIP());
-  String resolvedIp = remIp.toString();
-
-  // If behind a reverse proxy on the gateway, read the forwarded real IP
-  if (viaGateway) {
-    if (req->hasHeader("X-Forwarded-For")) {
-      String xff = req->getHeader("X-Forwarded-For")->value();
-      int comma = xff.indexOf(',');
-      if (comma > 0) xff = xff.substring(0, comma);
-      xff.trim();
-      if (!xff.isEmpty()) {
-        resolvedIp = xff;
-        viaGateway = false;
-      }
-    } else if (req->hasHeader("X-Real-IP")) {
-      String xri = req->getHeader("X-Real-IP")->value();
-      xri.trim();
-      if (!xri.isEmpty()) {
-        resolvedIp = xri;
-        viaGateway = false;
-      }
-    }
-  }
+  IPAddress parsedIp;
+  bool viaGateway = (!isForwarded && parsedIp.fromString(rawIp) && parsedIp == WiFi.gatewayIP());
 
   char ipBuf[24];
   if (viaGateway) {
-    snprintf(ipBuf, sizeof(ipBuf), "%s (NAT)", resolvedIp.c_str());
+    snprintf(ipBuf, sizeof(ipBuf), "%s (NAT)", rawIp);
   } else {
-    snprintf(ipBuf, sizeof(ipBuf), "%s", resolvedIp.c_str());
+    snprintf(ipBuf, sizeof(ipBuf), "%s", rawIp);
   }
 
   const char *agentLabel = "Web Client";
-  if (req->hasHeader("User-Agent")) {
-    const String &ua = req->getHeader("User-Agent")->value();
-    if (ua.indexOf("Android") >= 0) agentLabel = "Android Browser";
-    else if (ua.indexOf("iPhone") >= 0 || ua.indexOf("iPad") >= 0) agentLabel = "iOS Browser";
-    else if (ua.indexOf("Edg") >= 0) agentLabel = "Edge Desktop";
-    else if (ua.indexOf("Chrome") >= 0) agentLabel = "Chrome Desktop";
-    else if (ua.indexOf("Firefox") >= 0) agentLabel = "Firefox";
-    else if (ua.indexOf("Safari") >= 0) agentLabel = "Safari";
+  if (uaStr && uaStr[0]) {
+    if (strstr(uaStr, "Android") || strstr(uaStr, "stagefright")) agentLabel = "Android Browser";
+    else if (strstr(uaStr, "iPhone") || strstr(uaStr, "iPad") || strstr(uaStr, "AppleCoreMedia")) agentLabel = "iOS Browser";
+    else if (strstr(uaStr, "Edg")) agentLabel = "Edge Desktop";
+    else if (strstr(uaStr, "Chrome")) agentLabel = "Chrome Desktop";
+    else if (strstr(uaStr, "Firefox")) agentLabel = "Firefox";
+    else if (strstr(uaStr, "Safari")) agentLabel = "Safari";
   }
 
   unsigned long now = millis();
-  if (xSemaphoreTake(asyncReqMutex, pdMS_TO_TICKS(20)) == pdTRUE) {
+  if (xSemaphoreTake(asyncReqMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
     int slot = -1;
     int oldest = 0;
     for (int i = 0; i < MAX_TRACKED_CLIENTS; i++) {
-      // Differentiate multiple NAT clients by IP + browser agent
       bool sameClient = trackedClients[i].active && strcmp(trackedClients[i].ip, ipBuf) == 0 && (!viaGateway || strcmp(trackedClients[i].agent, agentLabel) == 0);
       if (sameClient) {
         slot = i;
@@ -810,19 +786,58 @@ void touchClientActivity(AsyncWebServerRequest *req, const char *activity) {
       if (trackedClients[i].lastSeenMs < trackedClients[oldest].lastSeenMs) oldest = i;
     }
     if (slot < 0) slot = oldest;
-    if (!trackedClients[slot].active || strcmp(trackedClients[slot].ip, ipBuf) != 0 || (viaGateway && strcmp(trackedClients[slot].agent, agentLabel) != 0)) {
+
+    bool isNewSlot = !trackedClients[slot].active || strcmp(trackedClients[slot].ip, ipBuf) != 0 || (viaGateway && strcmp(trackedClients[slot].agent, agentLabel) != 0);
+    if (isNewSlot) {
       trackedClients[slot].active = true;
       trackedClients[slot].firstSeenMs = now;
       strncpy(trackedClients[slot].ip, ipBuf, sizeof(trackedClients[slot].ip) - 1);
       trackedClients[slot].ip[sizeof(trackedClients[slot].ip) - 1] = '\0';
+      strncpy(trackedClients[slot].agent, agentLabel, sizeof(trackedClients[slot].agent) - 1);
+      trackedClients[slot].agent[sizeof(trackedClients[slot].agent) - 1] = '\0';
+    } else if (strcmp(agentLabel, "Web Client") != 0) {
+      strncpy(trackedClients[slot].agent, agentLabel, sizeof(trackedClients[slot].agent) - 1);
+      trackedClients[slot].agent[sizeof(trackedClients[slot].agent) - 1] = '\0';
     }
-    strncpy(trackedClients[slot].agent, agentLabel, sizeof(trackedClients[slot].agent) - 1);
-    trackedClients[slot].agent[sizeof(trackedClients[slot].agent) - 1] = '\0';
-    strncpy(trackedClients[slot].activity, activity, sizeof(trackedClients[slot].activity) - 1);
-    trackedClients[slot].activity[sizeof(trackedClients[slot].activity) - 1] = '\0';
+
+    if (activity && activity[0]) {
+      strncpy(trackedClients[slot].activity, activity, sizeof(trackedClients[slot].activity) - 1);
+      trackedClients[slot].activity[sizeof(trackedClients[slot].activity) - 1] = '\0';
+    }
     trackedClients[slot].lastSeenMs = now;
     xSemaphoreGive(asyncReqMutex);
   }
+}
+
+void touchClientActivity(AsyncWebServerRequest *req, const char *activity) {
+  if (!req || !req->client()) return;
+
+  IPAddress remIp = req->client()->remoteIP();
+  bool isForwarded = false;
+  String resolvedIp = remIp.toString();
+
+  if (remIp == WiFi.gatewayIP()) {
+    if (req->hasHeader("X-Forwarded-For")) {
+      String xff = req->getHeader("X-Forwarded-For")->value();
+      int comma = xff.indexOf(',');
+      if (comma > 0) xff = xff.substring(0, comma);
+      xff.trim();
+      if (!xff.isEmpty()) {
+        resolvedIp = xff;
+        isForwarded = true;
+      }
+    } else if (req->hasHeader("X-Real-IP")) {
+      String xri = req->getHeader("X-Real-IP")->value();
+      xri.trim();
+      if (!xri.isEmpty()) {
+        resolvedIp = xri;
+        isForwarded = true;
+      }
+    }
+  }
+
+  const char *ua = req->hasHeader("User-Agent") ? req->getHeader("User-Agent")->value().c_str() : "";
+  touchClientFromTurbo(resolvedIp.c_str(), ua, activity, isForwarded);
 }
 
 // ============================================================================
@@ -3950,7 +3965,7 @@ void buildTelemetryJson(JsonDocument &d) {
   if (asyncReqMutex && xSemaphoreTake(asyncReqMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
     for (int i = 0; i < MAX_TRACKED_CLIENTS; i++) {
       if (!trackedClients[i].active) continue;
-      if (now - trackedClients[i].lastSeenMs > 120000UL) {
+      if (now - trackedClients[i].lastSeenMs > 180000UL) {
         trackedClients[i].active = false;
         continue;
       }
@@ -4023,9 +4038,18 @@ void setupWebServer() {
                                        "Content-Type, Range, X-Pin, X-API-Key, X-Session-Token, X-Upload-Token");
   DefaultHeaders::Instance().addHeader("Access-Control-Expose-Headers", "Content-Range, Accept-Ranges, Content-Length");
 
-  // --- Health Check ---
+  // --- Health Check & Client Heartbeat ---
   server.on("/ping", ASYNC_GET, [](AsyncWebServerRequest *req) {
-    req->send(200, "text/plain", "pong");
+    String act = "";
+    if (req->hasParam("act")) {
+      act = req->getParam("act")->value();
+      act.trim();
+      if (act.length() > 19) act = act.substring(0, 19);
+    }
+    touchClientActivity(req, act.c_str());
+    AsyncWebServerResponse *res = req->beginResponse(200, "text/plain", "pong");
+    res->addHeader("Cache-Control", "no-store");
+    req->send(res);
   });
 
   // ==========================================================================

@@ -1270,14 +1270,6 @@
         font-variant-numeric: tabular-nums;
       }
 
-      .spark-dot {
-        width: 8px;
-        height: 8px;
-        border-radius: 50%;
-        display: inline-block;
-        margin-right: 5px;
-      }
-
       /* Backup Dropzone — stretches to fill all remaining vertical space */
       .dropzone {
         flex: 1;
@@ -4081,26 +4073,8 @@
                       >
                     </div>
                     <div class="spark-legend">
-                      <span
-                        ><i
-                          class="spark-dot"
-                          style="
-                            background: #22d3ee;
-                            box-shadow: 0 0 6px #22d3ee;
-                          "
-                        ></i
-                        >Down: <strong id="pfDownVal">0 KB/s</strong></span
-                      >
-                      <span
-                        ><i
-                          class="spark-dot"
-                          style="
-                            background: #e879f9;
-                            box-shadow: 0 0 6px #e879f9;
-                          "
-                        ></i
-                        >Up: <strong id="pfUpVal">0 KB/s</strong></span
-                      >
+                      <span>Down: <strong id="pfDownVal">0 KB/s</strong></span>
+                      <span>Up: <strong id="pfUpVal">0 KB/s</strong></span>
                     </div>
                   </div>
                   <div class="spark-box">
@@ -5159,6 +5133,7 @@
       let activePane = "network";
       let busyDepth = 0;
       let espOnline = false;
+      let hadLiveConnection = false;
 
       let savedConfig = DEFAULT_CONFIG();
       let draftConfig = DEFAULT_CONFIG();
@@ -5648,8 +5623,14 @@
         telemetryInFlight = true;
         try {
           try {
-            const data = await apiJson("GET", `/api/status?t=${Date.now()}`);
+            const data = await apiJson(
+              "GET",
+              `/api/status?t=${Date.now()}`,
+              null,
+              6000,
+            );
             espOnline = true;
+            hadLiveConnection = true;
             const rssi = Number(data.rssi ?? data.signalDbm ?? -62);
             const pct =
               data.signalPct !== undefined
@@ -5701,6 +5682,7 @@
               telemetry.deviceEpoch - Math.floor(Date.now() / 1000);
           } catch {
             espOnline = false;
+            if (hadLiveConnection) return;
             telemetry.uptimeSec = (telemetry.uptimeSec || 5420) + 5;
             telemetry.connected = true;
             telemetry.ssid =

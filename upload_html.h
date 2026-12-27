@@ -273,7 +273,7 @@ var doLogin=async(ev)=>{
     else{loginBtn.disabled=false;var rem=d.maxAttempts>0?' ('+d.remainingAttempts+' left)':'';showAuthAlert('err',(d.error||'Invalid credentials')+rem)}
   }catch(e){loginBtn.disabled=false;showAuthAlert('err','Connection error: '+e.message)}
 };
-var doLogout=async()=>{try{await fetch('/api/auth/logout',{method:'POST',headers:authHeaders()})}catch(e){}clearQueue();lockUiToAuth('');showAuthAlert('ok','Signed out securely.')};
+var doLogout=async()=>{try{await fetch('/api/auth/logout?scope=upload',{method:'POST',headers:authHeaders()})}catch(e){}clearQueue();lockUiToAuth('');showAuthAlert('ok','Signed out securely.')};
 var pollForgetStatus=async()=>{
   try{
     var r=await fetch('/api/auth/forget/status',{cache:'no-store'});var d=await r.json();

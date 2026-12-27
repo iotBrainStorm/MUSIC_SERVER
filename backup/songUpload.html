@@ -2100,6 +2100,241 @@
       #btnDiscard[hidden] {
         display: none;
       }
+      /* === Compact Professional Admin Verification Modal === */
+      html.auth-locked .app {
+        opacity: 0 !important;
+        visibility: hidden !important;
+        pointer-events: none !important;
+      }
+
+      #btnLogout[hidden],
+      .auth-backdrop[hidden],
+      .auth-card [hidden] {
+        display: none !important;
+      }
+
+      .auth-backdrop {
+        position: fixed;
+        inset: 0;
+        z-index: 80;
+        display: grid;
+        place-items: center;
+        padding: 18px;
+        background: rgba(4, 6, 12, 0.72);
+        backdrop-filter: blur(12px);
+        -webkit-backdrop-filter: blur(12px);
+      }
+
+      .auth-card {
+        width: min(354px, 100%);
+        padding: 20px;
+        border-radius: 20px;
+        background: rgba(14, 19, 34, 0.94);
+        backdrop-filter: blur(22px) saturate(160%);
+        -webkit-backdrop-filter: blur(22px) saturate(160%);
+        border: 1px solid var(--glass-border-strong);
+        box-shadow: 0 26px 64px rgba(0, 0, 0, 0.65);
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+
+      .auth-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+
+      .auth-title-wrap {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+      }
+
+      .auth-title-wrap svg {
+        width: 17px;
+        height: 17px;
+        color: var(--accent-info);
+        flex-shrink: 0;
+      }
+
+      .auth-title {
+        font-size: 0.96rem;
+        font-weight: 700;
+        color: var(--text-primary);
+      }
+
+      .auth-close {
+        width: 26px;
+        height: 26px;
+        border-radius: 8px;
+        border: 1px solid transparent;
+        background: transparent;
+        color: var(--text-muted);
+        display: grid;
+        place-items: center;
+        cursor: pointer;
+        font-size: 1.05rem;
+        line-height: 1;
+      }
+
+      .auth-close:hover {
+        background: rgba(255, 255, 255, 0.1);
+        color: #ffffff;
+      }
+
+      .auth-sub {
+        font-size: 0.76rem;
+        line-height: 1.4;
+        color: var(--text-muted);
+        margin-top: -4px;
+      }
+
+      .auth-alert {
+        padding: 8px 10px;
+        border-radius: 10px;
+        font-size: 0.76rem;
+        line-height: 1.35;
+        border: 1px solid var(--glass-border);
+        background: rgba(255, 255, 255, 0.06);
+      }
+
+      .auth-alert.err {
+        border-color: rgba(248, 113, 113, 0.48);
+        background: rgba(239, 68, 68, 0.14);
+        color: var(--accent-danger);
+      }
+
+      .auth-alert.warn {
+        border-color: rgba(253, 230, 138, 0.45);
+        background: rgba(245, 158, 11, 0.14);
+        color: var(--accent-warn);
+      }
+
+      .auth-alert.ok {
+        border-color: rgba(134, 239, 172, 0.45);
+        background: rgba(34, 197, 94, 0.14);
+        color: var(--accent-ok);
+      }
+
+      .auth-form {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      .auth-field {
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+      }
+
+      .auth-label {
+        font-size: 0.72rem;
+        font-weight: 600;
+        color: var(--text-secondary);
+      }
+
+      .auth-pass-wrap {
+        position: relative;
+        display: flex;
+        align-items: center;
+      }
+
+      .auth-pass-wrap .glass-input {
+        width: 100%;
+        padding-right: 36px;
+      }
+
+      .auth-eye {
+        position: absolute;
+        right: 6px;
+        width: 26px;
+        height: 26px;
+        border-radius: 7px;
+        border: none;
+        background: transparent;
+        color: var(--text-muted);
+        display: grid;
+        place-items: center;
+        cursor: pointer;
+      }
+
+      .auth-eye:hover {
+        color: #ffffff;
+      }
+
+      .auth-eye svg {
+        width: 15px;
+        height: 15px;
+      }
+
+      .auth-actions {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        margin-top: 4px;
+      }
+
+      .glass-btn.warn {
+        height: 31px;
+        padding: 0 11px;
+        font-size: 0.76rem;
+        background: rgba(245, 158, 11, 0.18);
+        border-color: rgba(253, 230, 138, 0.4);
+        color: var(--accent-warn);
+      }
+
+      .glass-btn.warn:hover:not(:disabled) {
+        background: rgba(245, 158, 11, 0.28);
+        border-color: rgba(253, 230, 138, 0.65);
+      }
+
+      .auth-forget-box {
+        padding-top: 10px;
+        border-top: 1px solid rgba(255, 255, 255, 0.1);
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+      }
+
+      .auth-forget-text {
+        font-size: 0.76rem;
+        font-weight: 600;
+        color: var(--text-primary);
+        font-variant-numeric: tabular-nums;
+      }
+
+      .auth-meter {
+        width: 100%;
+        height: 6px;
+        border-radius: 99px;
+        background: rgba(255, 255, 255, 0.12);
+        overflow: hidden;
+      }
+
+      .auth-meter-fill {
+        height: 100%;
+        width: 0%;
+        border-radius: 99px;
+        background: linear-gradient(90deg, #60a5fa, #a78bfa);
+        transition: width 0.2s ease;
+      }
+
+      .auth-meter-fill.warn {
+        background: linear-gradient(90deg, #fbbf24, #fb923c);
+      }
+
+      .auth-meter-fill.ok {
+        background: linear-gradient(90deg, #4ade80, #22d3ee);
+      }
+
+      .auth-meter-fill.danger {
+        background: linear-gradient(90deg, #f87171, #ef4444);
+      }
     </style>
   </head>
   <body style="background: #070910; color: #f8fafc">
@@ -2239,6 +2474,27 @@
               ></path>
             </svg>
           </a>
+          <button
+            id="btnLogout"
+            class="icon-btn"
+            type="button"
+            title="Sign Out"
+            aria-label="Sign Out"
+            hidden
+          >
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2.1"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
+              <polyline points="16 17 21 12 16 7"></polyline>
+              <line x1="21" y1="12" x2="9" y2="12"></line>
+            </svg>
+          </button>
         </nav>
       </header>
 
@@ -2852,6 +3108,109 @@
       </div>
     </div>
 
+    <!-- Compact Professional Admin Verification Modal -->
+    <div id="authModalBackdrop" class="auth-backdrop" hidden>
+      <div
+        class="auth-card"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="authModalTitle"
+      >
+        <div class="auth-head">
+          <div class="auth-title-wrap">
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+              <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+            </svg>
+            <span id="authModalTitle" class="auth-title"
+              >Admin Verification</span
+            >
+            <span class="tag-pill info">Admin Only</span>
+          </div>
+          <button
+            id="authCloseBtn"
+            class="auth-close"
+            type="button"
+            aria-label="Cancel"
+          >
+            &times;
+          </button>
+        </div>
+
+        <p id="authModalSub" class="auth-sub">
+          Verify with an Admin account to start uploading.
+        </p>
+
+        <div id="authAlert" class="auth-alert" hidden></div>
+
+        <form id="authForm" class="auth-form" autocomplete="on">
+          <div class="auth-field">
+            <label class="auth-label" for="authUser">Username</label>
+            <input
+              id="authUser"
+              class="glass-input"
+              style="width: 100%"
+              type="text"
+              placeholder="Enter admin username"
+              autocomplete="username"
+              required
+            />
+          </div>
+          <div class="auth-field">
+            <label class="auth-label" for="authPass">Password</label>
+            <div class="auth-pass-wrap">
+              <input
+                id="authPass"
+                class="glass-input"
+                type="password"
+                placeholder="Enter password"
+                autocomplete="current-password"
+                required
+              />
+              <button
+                id="authEyeBtn"
+                type="button"
+                class="auth-eye"
+                aria-label="Toggle password visibility"
+              >
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                >
+                  <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                  <circle cx="12" cy="12" r="3"></circle>
+                </svg>
+              </button>
+            </div>
+          </div>
+          <div class="auth-actions">
+            <button id="authForgetBtn" class="glass-btn warn" type="button">
+              Forget
+            </button>
+            <button id="authSubmitBtn" class="glass-btn primary" type="submit">
+              Verify
+            </button>
+          </div>
+        </form>
+
+        <div id="authForgetBox" class="auth-forget-box" hidden>
+          <div id="authForgetText" class="auth-forget-text"></div>
+          <div class="auth-meter">
+            <div id="authForgetBar" class="auth-meter-fill warn"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <script>
       "use strict";
 
@@ -2994,6 +3353,455 @@
       const elModalExtra = $("modalExtra");
       const elModalOk = $("modalOk");
 
+      // === Unified Encrypted Session Guard & Admin Verification Bridge ===
+      const HUB_AUTH_SALT = "esp32_nvs_hub_v1_secret";
+      const SHA256_K = [
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1,
+        0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,
+        0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786,
+        0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+        0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147,
+        0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,
+        0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
+        0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+        0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a,
+        0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
+        0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+      ];
+
+      function sha256Hex(str) {
+        const rotr = (x, n) => (x >>> n) | (x << (32 - n));
+        const bytes = new TextEncoder().encode(str);
+        const len = bytes.length;
+        const bitLen = len * 8;
+        const padLen = (len + 9 + 63) & ~63;
+        const buf = new Uint8Array(padLen);
+        buf.set(bytes);
+        buf[len] = 0x80;
+        const dv = new DataView(buf.buffer);
+        dv.setUint32(padLen - 8, Math.floor(bitLen / 0x100000000), false);
+        dv.setUint32(padLen - 4, bitLen >>> 0, false);
+
+        const H = [
+          0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f,
+          0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+        ];
+        const W = new Int32Array(64);
+        for (let o = 0; o < padLen; o += 64) {
+          for (let i = 0; i < 16; i++) W[i] = dv.getInt32(o + i * 4, false);
+          for (let i = 16; i < 64; i++) {
+            const x = W[i - 15],
+              y = W[i - 2];
+            W[i] =
+              (W[i - 16] +
+                (rotr(x, 7) ^ rotr(x, 18) ^ (x >>> 3)) +
+                W[i - 7] +
+                (rotr(y, 17) ^ rotr(y, 19) ^ (y >>> 10))) |
+              0;
+          }
+          let [a, b, c, d, e, f, g, h] = H;
+          for (let i = 0; i < 64; i++) {
+            const s1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+            const ch = (e & f) ^ (~e & g);
+            const t1 = (h + s1 + ch + SHA256_K[i] + W[i]) | 0;
+            const s0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+            const maj = (a & b) ^ (a & c) ^ (b & c);
+            const t2 = (s0 + maj) | 0;
+            h = g;
+            g = f;
+            f = e;
+            e = (d + t1) | 0;
+            d = c;
+            c = b;
+            b = a;
+            a = (t1 + t2) | 0;
+          }
+          H[0] = (H[0] + a) | 0;
+          H[1] = (H[1] + b) | 0;
+          H[2] = (H[2] + c) | 0;
+          H[3] = (H[3] + d) | 0;
+          H[4] = (H[4] + e) | 0;
+          H[5] = (H[5] + f) | 0;
+          H[6] = (H[6] + g) | 0;
+          H[7] = (H[7] + h) | 0;
+        }
+        return H.map((v) => (v >>> 0).toString(16).padStart(8, "0")).join("");
+      }
+
+      function hubHashS256(username, password) {
+        const u = String(username || "")
+          .trim()
+          .toLowerCase();
+        return `s256:${sha256Hex(`${u}:${String(password || "")}:${HUB_AUTH_SALT}`)}`;
+      }
+
+      function hubHashLegacy(username, password) {
+        const r = new TextEncoder().encode(
+          `${String(username || "").trim()}:${String(password || "")}:${HUB_AUTH_SALT}`,
+        );
+        let h1 = (0xdeadbeef ^ r.length) >>> 0;
+        let h2 = (0x41c6ce57 ^ r.length) >>> 0;
+        for (let i = 0; i < r.length; i++) {
+          h1 = Math.imul(h1 ^ r[i], 2654435761) >>> 0;
+          h2 = Math.imul(h2 ^ r[i], 1597334677) >>> 0;
+        }
+        h1 =
+          (Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^
+            Math.imul(h2 ^ (h2 >>> 13), 3266489909)) >>>
+          0;
+        h2 =
+          (Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^
+            Math.imul(h1 ^ (h1 >>> 13), 3266489909)) >>>
+          0;
+        return `sha:${h2.toString(16).padStart(8, "0")}${h1.toString(16).padStart(8, "0")}`;
+      }
+
+      let activeVerifyToken = "";
+
+      const UploadAuth = (() => {
+        const bd = $("authModalBackdrop");
+        const closeBtn = $("authCloseBtn");
+        const subEl = $("authModalSub");
+        const alertEl = $("authAlert");
+        const form = $("authForm");
+        const userEl = $("authUser");
+        const passEl = $("authPass");
+        const eyeBtn = $("authEyeBtn");
+        const forgetBtn = $("authForgetBtn");
+        const submitBtn = $("authSubmitBtn");
+        const forgetBox = $("authForgetBox");
+        const forgetText = $("authForgetText");
+        const forgetBar = $("authForgetBar");
+        const logoutBtn = $("btnLogout");
+
+        let resolveFn = null;
+        let lockTimer = 0;
+        let forgetTimer = 0;
+        let sessionUser = "";
+        let sessionRole = "";
+        let espOnline = false;
+
+        const fmtMMSS = (s) => {
+          const n = Math.max(0, Math.ceil(s));
+          return `${String(Math.floor(n / 60)).padStart(2, "0")}:${String(n % 60).padStart(2, "0")}`;
+        };
+
+        function setAlert(tone, msg) {
+          if (!msg) {
+            alertEl.hidden = true;
+            return;
+          }
+          alertEl.className = `auth-alert ${tone}`;
+          alertEl.textContent = msg;
+          alertEl.hidden = false;
+        }
+
+        function stopTimers() {
+          if (lockTimer) {
+            clearInterval(lockTimer);
+            lockTimer = 0;
+          }
+          if (forgetTimer) {
+            clearInterval(forgetTimer);
+            forgetTimer = 0;
+          }
+        }
+
+        function applyLockout(sec) {
+          if (lockTimer) {
+            clearInterval(lockTimer);
+            lockTimer = 0;
+          }
+          submitBtn.disabled = true;
+          let rem = Math.max(1, Math.ceil(sec || 1));
+          setAlert(
+            "err",
+            `Locked due to failed attempts. Wait ${fmtMMSS(rem)}, restart ESP32, or use Forget.`,
+          );
+          lockTimer = setInterval(() => {
+            rem--;
+            if (rem <= 0) {
+              clearInterval(lockTimer);
+              lockTimer = 0;
+              submitBtn.disabled = false;
+              setAlert("ok", "Lockout ended. You may verify again.");
+              return;
+            }
+            setAlert(
+              "err",
+              `Locked due to failed attempts. Wait ${fmtMMSS(rem)}, restart ESP32, or use Forget.`,
+            );
+          }, 1000);
+        }
+
+        function close(val) {
+          stopTimers();
+          bd.hidden = true;
+          forgetBox.hidden = true;
+          forgetBtn.disabled = false;
+          passEl.value = "";
+          passEl.type = "password";
+          const fn = resolveFn;
+          resolveFn = null;
+          if (fn) fn(val);
+        }
+
+        function redirectToConfigLogin() {
+          document.documentElement.classList.add("auth-locked");
+          location.replace("/config.html?next=/songUpload.html");
+        }
+
+        eyeBtn.onclick = () => {
+          passEl.type = passEl.type === "password" ? "text" : "password";
+        };
+        closeBtn.onclick = () => close(null);
+        bd.addEventListener("click", (e) => {
+          if (e.target === bd) close(null);
+        });
+        window.addEventListener("keydown", (e) => {
+          if (e.key === "Escape" && !bd.hidden) close(null);
+        });
+
+        form.addEventListener("submit", async (e) => {
+          e.preventDefault();
+          const username = userEl.value.trim();
+          const password = passEl.value;
+          if (!username || !password) return;
+
+          submitBtn.disabled = true;
+          setAlert("", "");
+          try {
+            const ch = await (
+              await fetch("/api/auth/challenge", { cache: "no-store" })
+            ).json();
+            if (ch.locked) {
+              applyLockout(ch.lockRemainingSec || 60);
+              return;
+            }
+            if (!ch.ok || !ch.nonce) {
+              submitBtn.disabled = false;
+              setAlert("err", ch.error || "Unable to initiate verification.");
+              return;
+            }
+
+            const uLow = username.toLowerCase();
+            const s256 = hubHashS256(username, password);
+            const leg = hubHashLegacy(username, password);
+            const proof = sha256Hex(`${ch.nonce}:${uLow}:${s256}`);
+            const proofLegacy = sha256Hex(`${ch.nonce}:${username}:${leg}`);
+
+            const res = await fetch("/api/auth/verify", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                username,
+                nonce: ch.nonce,
+                proof,
+                proofLegacy,
+                requiredRole: "admin",
+              }),
+            });
+            const data = await res.json();
+
+            if (res.ok && data.ok && data.verifyToken) {
+              close(data.verifyToken);
+              return;
+            }
+
+            if (data.locked) {
+              applyLockout(data.lockRemainingSec || 60);
+            } else {
+              submitBtn.disabled = false;
+              const remStr =
+                data.maxAttempts > 0 && data.remainingAttempts !== undefined
+                  ? ` (${data.remainingAttempts} left)`
+                  : "";
+              setAlert(
+                "err",
+                `${data.error || "Admin verification failed"}${remStr}`,
+              );
+              passEl.select();
+            }
+          } catch (err) {
+            submitBtn.disabled = false;
+            setAlert("err", `Connection error: ${err.message}`);
+          }
+        });
+
+        async function pollForget() {
+          try {
+            const d = await (
+              await fetch("/api/auth/forget/status", { cache: "no-store" })
+            ).json();
+            if (d.state === "wait_press") {
+              const rem = (d.remainingMs / 1000).toFixed(1);
+              forgetBar.className = "auth-meter-fill warn";
+              forgetBar.style.width = `${Math.min(100, ((5000 - d.remainingMs) / 5000) * 100)}%`;
+              forgetText.textContent = `Press & hold BOOT button within ${rem}s`;
+            } else if (d.state === "holding") {
+              const held = (d.heldMs / 1000).toFixed(1);
+              forgetBar.className = "auth-meter-fill";
+              forgetBar.style.width = `${Math.min(100, (d.heldMs / 10000) * 100)}%`;
+              forgetText.textContent = `Keep holding BOOT button — ${held}s / 10.0s`;
+            } else {
+              clearInterval(forgetTimer);
+              forgetTimer = 0;
+              forgetBtn.disabled = false;
+              if (d.state === "done") {
+                if (lockTimer) {
+                  clearInterval(lockTimer);
+                  lockTimer = 0;
+                }
+                forgetBar.className = "auth-meter-fill ok";
+                forgetBar.style.width = "100%";
+                forgetText.textContent = "Reset complete!";
+                submitBtn.disabled = false;
+                userEl.value = "esp";
+                passEl.value = "";
+                setAlert("ok", "All users erased! Default Admin: esp / 456456");
+                passEl.focus();
+              } else {
+                forgetBar.className = "auth-meter-fill danger";
+                forgetText.textContent = d.message || "Reset cancelled.";
+                setAlert("err", d.message || "Hardware verification failed.");
+              }
+            }
+          } catch {}
+        }
+
+        forgetBtn.onclick = async () => {
+          if (forgetTimer) {
+            clearInterval(forgetTimer);
+            forgetTimer = 0;
+          }
+          forgetBtn.disabled = true;
+          forgetBox.hidden = false;
+          forgetBar.className = "auth-meter-fill warn";
+          forgetBar.style.width = "0%";
+          forgetText.textContent = "Arming BOOT button reset...";
+          try {
+            const res = await fetch("/api/auth/forget/start", {
+              method: "POST",
+            });
+            const d = await res.json();
+            if (!res.ok || !d.ok) {
+              forgetBtn.disabled = false;
+              forgetText.textContent = d.error || "Could not start reset.";
+              return;
+            }
+            forgetTimer = setInterval(pollForget, 200);
+            pollForget();
+          } catch (err) {
+            forgetBtn.disabled = false;
+            forgetText.textContent = `Request failed: ${err.message}`;
+          }
+        };
+
+        async function checkConfigSession() {
+          try {
+            const r = await fetch("/api/auth/status?scope=config", {
+              cache: "no-store",
+            });
+            if (!r.ok) return true;
+            const st = await r.json();
+            espOnline = true;
+            sessionUser = st.username || "";
+            sessionRole = st.role || "";
+            if (logoutBtn) {
+              logoutBtn.hidden = !st.authenticated;
+              if (st.authenticated) {
+                logoutBtn.title = `Sign Out (${sessionUser || "User"})`;
+              }
+            }
+            if (st.requireLogin && !st.authenticated) {
+              redirectToConfigLogin();
+              return false;
+            }
+            document.documentElement.classList.remove("auth-locked");
+            return true;
+          } catch {
+            return true;
+          }
+        }
+
+        async function requireAdminVerify(actionLabel) {
+          if (!espOnline) {
+            const ok = await checkConfigSession();
+            if (!ok) return null;
+            if (!espOnline) return "offline_ok";
+          }
+          if (resolveFn) close(null);
+
+          subEl.textContent = `Verify as Admin to ${actionLabel}.`;
+          setAlert("", "");
+          forgetBox.hidden = true;
+          forgetBtn.disabled = false;
+          submitBtn.disabled = false;
+          passEl.value = "";
+          passEl.type = "password";
+          if (sessionRole === "admin" && sessionUser) {
+            userEl.value = sessionUser;
+          }
+
+          bd.hidden = false;
+          try {
+            const st = await (
+              await fetch("/api/auth/status?scope=config", {
+                cache: "no-store",
+              })
+            ).json();
+            if (st.requireLogin && !st.authenticated) {
+              close(null);
+              redirectToConfigLogin();
+              return null;
+            }
+            if (st.locked) {
+              applyLockout(st.lockRemainingSec || 60);
+            } else if (st.failedAttempts > 0 && st.maxAttempts > 0) {
+              setAlert(
+                "warn",
+                `Failed attempts: ${st.failedAttempts}/${st.maxAttempts} (${st.remainingAttempts} left)`,
+              );
+            }
+          } catch {}
+
+          requestAnimationFrame(() => {
+            if (userEl.value.trim()) passEl.focus();
+            else userEl.focus();
+          });
+
+          return new Promise((resolve) => {
+            resolveFn = resolve;
+          });
+        }
+
+        async function endAdminVerify(tok) {
+          if (!tok || tok === "offline_ok") return;
+          try {
+            await fetch("/api/auth/verify-end", {
+              method: "POST",
+              headers: { "X-Admin-Verify-Token": tok },
+            });
+          } catch {}
+        }
+
+        if (logoutBtn) {
+          logoutBtn.onclick = async () => {
+            try {
+              await fetch("/api/auth/logout?scope=config", { method: "POST" });
+            } catch {}
+            redirectToConfigLogin();
+          };
+        }
+
+        return {
+          checkConfigSession,
+          requireAdminVerify,
+          endAdminVerify,
+          redirectToConfigLogin,
+        };
+      })();
+
       // App State
       let appRevealed = false;
       let activePane = "songs";
@@ -3117,7 +3925,7 @@
         syncBusyUI();
       }
 
-      const revealTimer = setTimeout(revealApp, 550);
+      let revealTimer = 0;
 
       function revealApp() {
         if (appRevealed) return;
@@ -3826,6 +4634,9 @@
           xhr.open("POST", url);
           const pin = safeStorageGet("esp_pin");
           if (pin) xhr.setRequestHeader("X-Pin", pin);
+          if (activeVerifyToken && activeVerifyToken !== "offline_ok") {
+            xhr.setRequestHeader("X-Admin-Verify-Token", activeVerifyToken);
+          }
           if (contentType) xhr.setRequestHeader("Content-Type", contentType);
           if (onProgress && xhr.upload) {
             xhr.upload.onprogress = (e) => {
@@ -3874,6 +4685,9 @@
 
         // 2. Fallback to standard Port 80
         const fallback = await sendXhrUpload(qs, body, contentType, onProgress);
+        if (fallback.status === 401) {
+          UploadAuth.redirectToConfigLogin();
+        }
         return {
           ok: fallback.ok,
           aborted: fallback.aborted || uploadAborted,
@@ -5283,11 +6097,15 @@
 
       // === Commit Upload: MP3(s) -> Folder Shard JSON -> Playlist JSONs -> index.json ===
       async function cleanupUploadedFiles(paths) {
+        const headers = pinHdr();
+        if (activeVerifyToken && activeVerifyToken !== "offline_ok") {
+          headers["X-Admin-Verify-Token"] = activeVerifyToken;
+        }
         for (const p of paths) {
           try {
             await fetch(`/api/file?path=${encodeURIComponent(p)}`, {
               method: "DELETE",
-              headers: pinHdr(),
+              headers,
             });
           } catch {}
         }
@@ -5344,6 +6162,12 @@
           const text = JSON.stringify(obj, null, 2);
           return { path, text, bytes: encoder.encode(text).length };
         });
+
+        const vTok = await UploadAuth.requireAdminVerify(
+          `upload ${songQueue.length} song(s) to "${folder}"`,
+        );
+        if (!vTok) return log("Upload cancelled.", "neutral");
+        activeVerifyToken = vTok;
 
         stopPreview();
         clearTimeout(progressHideTimer);
@@ -5540,6 +6364,8 @@
         } catch (err) {
           log(`Upload error: ${err.message}`, "err");
         } finally {
+          await UploadAuth.endAdminVerify(vTok);
+          activeVerifyToken = "";
           setUploadLock(false);
           exitBusy();
           updatePendingUI();
@@ -5576,14 +6402,25 @@
         }
       });
 
-      setInterval(() => {
-        if (!document.hidden && !isUploading) {
-          fetch("/ping?act=Uploader", { cache: "no-store" }).catch(() => {});
-        }
-      }, 30000);
+      window.addEventListener("pageshow", (e) => {
+        if (e.persisted) UploadAuth.checkConfigSession();
+      });
 
-      renderSongs();
-      loadIndex();
+      async function bootSongUploader() {
+        const allowed = await UploadAuth.checkConfigSession();
+        if (!allowed) return;
+
+        setInterval(() => {
+          if (!document.hidden && !isUploading) {
+            fetch("/ping?act=Uploader", { cache: "no-store" }).catch(() => {});
+          }
+        }, 30000);
+
+        renderSongs();
+        loadIndex();
+      }
+
+      bootSongUploader();
     </script>
   </body>
 </html>

@@ -5136,8 +5136,12 @@ void setupWebServer() {
 
   // POST /api/rename?from=...&to=...
   server.on("/api/rename", ASYNC_POST, [](AsyncWebServerRequest *req) {
-    if (!isSdApiPinAuthorized(req)) {
-      req->send(401, "application/json", "{\"ok\":false,\"error\":\"Invalid PIN\"}");
+    if (!isConfigAccessAuthorized(req)) {
+      req->send(401, "application/json", "{\"ok\":false,\"error\":\"Login required\",\"sessionExpired\":true}");
+      return;
+    }
+    if (!isAdminVerifyAuthorized(req, false)) {
+      req->send(403, "application/json", "{\"ok\":false,\"error\":\"Admin verification required\",\"needAdminVerify\":true}");
       return;
     }
     if (!sdReady || !req->hasParam("from") || !req->hasParam("to")) {
@@ -5171,8 +5175,12 @@ void setupWebServer() {
 
   // DELETE /api/file?path=...
   server.on("/api/file", ASYNC_DELETE, [](AsyncWebServerRequest *req) {
-    if (!isSdApiPinAuthorized(req)) {
-      req->send(401, "application/json", "{\"ok\":false,\"error\":\"Invalid PIN\"}");
+    if (!isConfigAccessAuthorized(req)) {
+      req->send(401, "application/json", "{\"ok\":false,\"error\":\"Login required\",\"sessionExpired\":true}");
+      return;
+    }
+    if (!isAdminVerifyAuthorized(req, false)) {
+      req->send(403, "application/json", "{\"ok\":false,\"error\":\"Admin verification required\",\"needAdminVerify\":true}");
       return;
     }
     if (!sdReady || !req->hasParam("path")) {
@@ -5211,8 +5219,12 @@ void setupWebServer() {
 
   // DELETE /api/folder?path=songs/<folder>
   server.on("/api/folder", ASYNC_DELETE, [](AsyncWebServerRequest *req) {
-    if (!isSdApiPinAuthorized(req)) {
-      req->send(401, "application/json", "{\"ok\":false,\"error\":\"Invalid PIN\"}");
+    if (!isConfigAccessAuthorized(req)) {
+      req->send(401, "application/json", "{\"ok\":false,\"error\":\"Login required\",\"sessionExpired\":true}");
+      return;
+    }
+    if (!isAdminVerifyAuthorized(req, false)) {
+      req->send(403, "application/json", "{\"ok\":false,\"error\":\"Admin verification required\",\"needAdminVerify\":true}");
       return;
     }
     if (!sdReady || !req->hasParam("path")) {

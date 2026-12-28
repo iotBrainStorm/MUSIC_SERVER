@@ -3289,6 +3289,17 @@
         },
         appRevealed = false;
 
+      let userAccess = {
+        loginRequired: false,
+        fullAccess: true,
+        username: "",
+        role: "",
+        folders: new Set(),
+        playlists: new Set(),
+      };
+      let lastLoadedUserKey = "";
+      let playerBooted = false;
+
       // Sleep timer state
       let timerEndAt = 0,
         timerEndOfTrack = false,
@@ -4648,31 +4659,6 @@
         }
       }
 
-      async function preloadPlaylistsForSearch() {
-        if (!DB.index || !DB.index.playlists || !DB.index.playlists.length)
-          return;
-        DB.songPlaylists = {};
-        const mapSets = {};
-        await Promise.allSettled(
-          DB.index.playlists.map(async (p) => {
-            const ids = await (
-              await fetch(`db/playlists/${p.id}.json`, { cache: "no-store" })
-            ).json();
-            const strIds = ids.map(String);
-            DB.playlistCache[p.id] = strIds;
-            for (let i = 0; i < strIds.length; i++) {
-              const sid = strIds[i];
-              if (!mapSets[sid]) mapSets[sid] = [];
-              mapSets[sid].push(p.name);
-            }
-          }),
-        );
-        for (const sid of Object.keys(mapSets)) {
-          DB.songPlaylists[sid] = mapSets[sid].join(" ");
-        }
-        rebuildSearchIndex();
-      }
-
       // === Library & Navigation ===
       function setActiveNav(btn) {
         if (activeNavBtn) activeNavBtn.classList.remove("active");
@@ -4711,18 +4697,123 @@
         });
       }
 
+      function buildAccessSig(acc) {
+        const u = (acc.username || "").toLowerCase();
+        if (acc.fullAccess) {
+          return `${acc.loginRequired ? 1 : 0}|${u}|ALL`;
+        }
+        const fStr = [...acc.folders].sort().join(",");
+        const pStr = [...acc.playlists].sort().join(",");
+        return `${acc.loginRequired ? 1 : 0}|${u}|${fStr};${pStr}`;
+      }
+
+      async function fetchUserAccess() {
+        try {
+          const res = await fetch(`/api/access/me?t=${Date.now()}`, {
+            cache: "no-store",
+          });
+          if (res.status === 401) return null; // Session expired
+          if (!res.ok) {
+            return {
+              loginRequired: false,
+              fullAccess: true,
+              username: "",
+              role: "",
+              folders: new Set(),
+              playlists: new Set(),
+            };
+          }
+          const data = await res.json();
+          return {
+            loginRequired: Boolean(data.loginRequired),
+            fullAccess: Boolean(data.fullAccess),
+            username: String(data.username || "").trim(),
+            role: String(data.role || "").trim(),
+            folders: new Set(
+              Array.isArray(data.folders) ? data.folders.map(String) : [],
+            ),
+            playlists: new Set(
+              Array.isArray(data.playlists) ? data.playlists.map(String) : [],
+            ),
+          };
+        } catch {
+          return {
+            loginRequired: false,
+            fullAccess: true,
+            username: "",
+            role: "",
+            folders: new Set(),
+            playlists: new Set(),
+          };
+        }
+      }
+
+      function resetPlayerPlaybackUi() {
+        ++switchSeq;
+        ++reqSeq;
+        ++backdropSeq;
+        clearSwitchTimer();
+        clearPauseFade();
+        clearFade();
+        clearPrefetch();
+        isSwitchingTrack = false;
+        stopKeepAlive();
+        audio.pause();
+        audio.removeAttribute("src");
+        audio.load();
+
+        currentSongId = null;
+        idx = -1;
+        pendingRestoreTime = 0;
+        lastDisplayedCurSec = -1;
+        lastDisplayedDurSec = -1;
+        seekBar.value = 0;
+        seekBar.max = 100;
+        $("curTime").textContent = "0:00";
+        $("durTime").textContent = "0:00";
+        updateSliderFill(seekBar);
+        syncPlayIcons(false);
+        highlightPlayingRow();
+        renderMeta(null, "", "", false, "");
+      }
+
       async function loadDb(forceRefresh = false) {
-        // 1. Instant load from IndexedDB (no 5MB limit)
+        const acc = await fetchUserAccess();
+        if (!acc) {
+          await PlayerAuth.checkPlayerGate(
+            "Session expired. Please sign in again.",
+          );
+          return;
+        }
+
+        const nextUserKey = acc.username.toLowerCase();
+        if (lastLoadedUserKey && lastLoadedUserKey !== nextUserKey) {
+          resetPlayerPlaybackUi();
+          $("searchBox").value = "";
+        }
+        userAccess = acc;
+        lastLoadedUserKey = nextUserKey;
+        const accessSig = buildAccessSig(acc);
+
+        // 1. Instant load from IndexedDB ONLY if user & permissions match
         if (!forceRefresh) {
           try {
             const cached = await idbGet("library");
-            if (cached && cached.index && cached.songs) {
+            if (
+              cached &&
+              cached.index &&
+              cached.songs &&
+              cached.accessSig === accessSig
+            ) {
               DB.index = cached.index;
               DB.songs = cached.songs;
               DB.folderNames = cached.folderNames || {};
               DB.playlistCache = cached.playlistCache || {};
               DB.songPlaylists = cached.songPlaylists || {};
               DB.songIds = Object.keys(DB.songs);
+              if (currentSongId && !DB.songs[currentSongId]) {
+                resetPlayerPlaybackUi();
+              }
               rebuildSearchIndex();
               renderNav();
               showAll(false);
@@ -4733,35 +4824,119 @@
           } catch {}
         }
 
-        // 2. Fetch fresh data from server (first run or Sync button click)
+        // 2. Fetch fresh data filtered by logged-in user's permissions
         $("btnSync").classList.add("spinning");
         try {
-          DB.index = await (
+          const rawIndex = await (
             await fetch("db/index.json", { cache: "no-store" })
           ).json();
+          const rawFolders = Array.isArray(rawIndex.folders)
+            ? rawIndex.folders
+            : [];
+          const rawPlaylists = Array.isArray(rawIndex.playlists)
+            ? rawIndex.playlists
+            : [];
+
+          const allowedFolders = userAccess.fullAccess
+            ? rawFolders
+            : rawFolders.filter((f) => userAccess.folders.has(f.id));
+          const allowedPlaylists = userAccess.fullAccess
+            ? rawPlaylists
+            : rawPlaylists.filter((p) => userAccess.playlists.has(p.id));
+
+          DB.index = {
+            ...rawIndex,
+            folders: allowedFolders,
+            playlists: allowedPlaylists,
+          };
           DB.songs = {};
           DB.folderNames = {};
           DB.playlistCache = {};
           DB.songPlaylists = {};
+
+          // Load songs from allowed folders
           await Promise.all(
-            DB.index.folders.map(async (f) => {
+            allowedFolders.map(async (f) => {
               DB.folderNames[f.id] = f.name;
-              const chunk = await (
-                await fetch(`db/songs/${f.id}.json`, { cache: "no-store" })
-              ).json();
-              Object.assign(DB.songs, chunk);
+              try {
+                const chunk = await (
+                  await fetch(`db/songs/${f.id}.json`, { cache: "no-store" })
+                ).json();
+                Object.assign(DB.songs, chunk);
+              } catch {}
             }),
           );
+
+          // Load allowed playlists & collect their song IDs
+          const mapSets = {};
+          const neededPlIds = new Set();
+          await Promise.allSettled(
+            allowedPlaylists.map(async (p) => {
+              const ids = await (
+                await fetch(`db/playlists/${p.id}.json`, { cache: "no-store" })
+              ).json();
+              const strIds = Array.isArray(ids) ? ids.map(String) : [];
+              DB.playlistCache[p.id] = strIds;
+              for (let i = 0; i < strIds.length; i++) {
+                const sid = strIds[i];
+                neededPlIds.add(sid);
+                if (!mapSets[sid]) mapSets[sid] = [];
+                mapSets[sid].push(p.name);
+              }
+            }),
+          );
+
+          // If an allowed playlist includes songs from an unchecked folder, load ONLY those songs
+          if (!userAccess.fullAccess && neededPlIds.size > 0) {
+            const missingIds = new Set();
+            neededPlIds.forEach((sid) => {
+              if (!DB.songs[sid]) missingIds.add(sid);
+            });
+            if (missingIds.size > 0) {
+              const allowedFolderIds = new Set(allowedFolders.map((f) => f.id));
+              const extraFolders = rawFolders.filter(
+                (f) => !allowedFolderIds.has(f.id),
+              );
+              await Promise.allSettled(
+                extraFolders.map(async (f) => {
+                  const chunk = await (
+                    await fetch(`db/songs/${f.id}.json`, { cache: "no-store" })
+                  ).json();
+                  for (const sid in chunk) {
+                    if (missingIds.has(String(sid))) {
+                      DB.songs[String(sid)] = chunk[sid];
+                    }
+                  }
+                }),
+              );
+            }
+          }
+
+          for (const sid of Object.keys(mapSets)) {
+            if (DB.songs[sid]) {
+              DB.songPlaylists[sid] = mapSets[sid].join(" ");
+            }
+          }
+
+          allowedPlaylists.forEach((p) => {
+            const arr = DB.playlistCache[p.id] || [];
+            p.count = arr.filter((sid) => DB.songs[sid]).length;
+          });
+
           DB.songIds = Object.keys(DB.songs);
+          if (currentSongId && !DB.songs[currentSongId]) {
+            resetPlayerPlaybackUi();
+          }
+
           rebuildSearchIndex();
           renderNav();
           showAll(false);
           restoreLastTrack();
-          await preloadPlaylistsForSearch();
 
-          // Save complete library + playlists to IndexedDB
+          // Cache filtered library + accessSig in IndexedDB
           try {
             await idbSet("library", {
+              accessSig,
               index: DB.index,
               songs: DB.songs,
               folderNames: DB.folderNames,
@@ -4778,7 +4953,7 @@
       }
 
       function restoreLastTrack() {
-        if (currentSongId) return;
+        if (currentSongId && DB.songs[currentSongId]) return;
         let targetId =
           playerSettings.autoResume && initialState.songId
             ? String(initialState.songId)
@@ -4786,7 +4961,10 @@
         if (!targetId || !DB.songs[targetId]) {
           targetId = queue[0] || null;
         }
-        if (!targetId) return;
+        if (!targetId) {
+          resetPlayerPlaybackUi();
+          return;
+        }
 
         const foundIdx = queueIdxMap.has(targetId)
           ? queueIdxMap.get(targetId)
@@ -4994,7 +5172,12 @@
         if (!queue.length) {
           const li = document.createElement("li");
           li.className = "track-empty";
-          li.textContent = "No tracks found";
+          li.textContent =
+            !userAccess.fullAccess &&
+            !DB.songIds.length &&
+            !$("searchBox").value.trim()
+              ? "No folders or playlists assigned to your account"
+              : "No tracks found";
           trackListEl.appendChild(li);
           return;
         }
@@ -6990,6 +7173,9 @@
               document.documentElement.classList.remove("auth-locked");
               closeLoginModal(true);
               armIdleTimer();
+              if (playerBooted) {
+                loadDb(false);
+              }
               return;
             }
 
@@ -7133,7 +7319,15 @@
 
         async function logout() {
           clearIdleTimer();
-          if (!audio.paused) politePause();
+          resetPlayerPlaybackUi();
+          DB.index = null;
+          DB.songs = {};
+          DB.songIds = [];
+          DB.folderNames = {};
+          DB.playlistCache = {};
+          DB.songPlaylists = {};
+          lastLoadedUserKey = "";
+          $("searchBox").value = "";
           try {
             await fetch("/api/auth/logout?scope=player", { method: "POST" });
           } catch {}
@@ -7203,6 +7397,7 @@
         });
         sendClientHeartbeat(true);
 
+        playerBooted = true;
         loadDb();
       }
 

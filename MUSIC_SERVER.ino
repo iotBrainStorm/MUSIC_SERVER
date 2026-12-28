@@ -5293,55 +5293,6 @@ void setupWebServer() {
     }
   });
 
-  // GET /api/access — Returns all saved users + /db/access.json rules (for sdCard.html)
-  server.on("/api/access", ASYNC_GET, [](AsyncWebServerRequest *req) {
-    if (!isConfigAccessAuthorized(req)) {
-      req->send(401, "application/json", "{\"ok\":false,\"error\":\"Login required\",\"sessionExpired\":true}");
-      return;
-    }
-    if (!sdReady) {
-      req->send(503, "application/json", "{\"ok\":false,\"error\":\"SD card not mounted\"}");
-      return;
-    }
-
-    JsonDocument out(&psramAllocator);
-    out["ok"] = true;
-
-    // 1. Read saved users from Flash /config.json (releases fsMutex before touching SD)
-    JsonArray usersList = out["usersList"].to<JsonArray>();
-    populateUsersListFromConfig(usersList);
-
-    // 2. Read /db/access.json from SD card (auto-creates if missing)
-    JsonDocument accessDoc(&psramAllocator);
-    bool loadedAccess = false;
-    if (xSemaphoreTake(sdMutex, pdMS_TO_TICKS(1500)) == pdTRUE) {
-      ensureSdDirLocked(SD_DIR_DB);
-      if (!SD_MMC.exists(SD_ACCESS_PATH)) {
-        writeDefaultAccessJsonLocked();
-      }
-      File af = SD_MMC.open(SD_ACCESS_PATH, FILE_READ);
-      if (af) {
-        loadedAccess = (!deserializeJson(accessDoc, af) && accessDoc.is<JsonObject>());
-        af.close();
-      }
-      xSemaphoreGive(sdMutex);
-    }
-
-    if (loadedAccess && accessDoc["users"].is<JsonObject>()) {
-      out["access"].set(accessDoc.as<JsonObjectConst>());
-    } else {
-      JsonObject acc = out["access"].to<JsonObject>();
-      acc["schema"] = 1;
-      acc["updated"] = 0;
-      acc["users"].to<JsonObject>();
-    }
-
-    AsyncResponseStream *res = req->beginResponseStream("application/json");
-    res->addHeader("Cache-Control", "no-store");
-    serializeJson(out, *res);
-    req->send(res);
-  });
-
   // GET /api/access/me — Returns effective permissions for logged-in Player user (ready for player.html)
   server.on("/api/access/me", ASYNC_GET, [](AsyncWebServerRequest *req) {
     JsonDocument out(&psramAllocator);
@@ -5424,6 +5375,55 @@ void setupWebServer() {
     req->send(res);
   });
 
+  // GET /api/access — Returns all saved users + /db/access.json rules (for sdCard.html)
+  server.on("/api/access", ASYNC_GET, [](AsyncWebServerRequest *req) {
+    if (!isConfigAccessAuthorized(req)) {
+      req->send(401, "application/json", "{\"ok\":false,\"error\":\"Login required\",\"sessionExpired\":true}");
+      return;
+    }
+    if (!sdReady) {
+      req->send(503, "application/json", "{\"ok\":false,\"error\":\"SD card not mounted\"}");
+      return;
+    }
+
+    JsonDocument out(&psramAllocator);
+    out["ok"] = true;
+
+    // 1. Read saved users from Flash /config.json (releases fsMutex before touching SD)
+    JsonArray usersList = out["usersList"].to<JsonArray>();
+    populateUsersListFromConfig(usersList);
+
+    // 2. Read /db/access.json from SD card (auto-creates if missing)
+    JsonDocument accessDoc(&psramAllocator);
+    bool loadedAccess = false;
+    if (xSemaphoreTake(sdMutex, pdMS_TO_TICKS(1500)) == pdTRUE) {
+      ensureSdDirLocked(SD_DIR_DB);
+      if (!SD_MMC.exists(SD_ACCESS_PATH)) {
+        writeDefaultAccessJsonLocked();
+      }
+      File af = SD_MMC.open(SD_ACCESS_PATH, FILE_READ);
+      if (af) {
+        loadedAccess = (!deserializeJson(accessDoc, af) && accessDoc.is<JsonObject>());
+        af.close();
+      }
+      xSemaphoreGive(sdMutex);
+    }
+
+    if (loadedAccess && accessDoc["users"].is<JsonObject>()) {
+      out["access"].set(accessDoc.as<JsonObjectConst>());
+    } else {
+      JsonObject acc = out["access"].to<JsonObject>();
+      acc["schema"] = 1;
+      acc["updated"] = 0;
+      acc["users"].to<JsonObject>();
+    }
+
+    AsyncResponseStream *res = req->beginResponseStream("application/json");
+    res->addHeader("Cache-Control", "no-store");
+    serializeJson(out, *res);
+    req->send(res);
+  });
+
   // ==========================================================================
   // D. SYSTEM, NETWORK, CONFIG, TIME & RESET ROUTES
   // ==========================================================================
@@ -5439,6 +5439,23 @@ void setupWebServer() {
     res->addHeader("Cache-Control", "no-store");
     serializeJson(d, *res);
     req->send(res);
+  });
+
+  // Admin-verified full backup export (includes passHash, never plaintext)
+  server.on("/api/config/export", ASYNC_GET, [](AsyncWebServerRequest *req) {
+    if (!isConfigAccessAuthorized(req)) {
+      req->send(401, "application/json", "{\"ok\":false,\"error\":\"Login required\",\"sessionExpired\":true}");
+      return;
+    }
+    if (!isAdminVerifyAuthorized(req, true)) {
+      req->send(403, "application/json", "{\"ok\":false,\"error\":\"Admin verification required\",\"needAdminVerify\":true}");
+      return;
+    }
+    if (hubFS && hubFS->exists(CONFIG_PATH)) {
+      sendStoredFlashJson(req, CONFIG_PATH, "{}");
+      return;
+    }
+    req->send(200, "application/json", "{}");
   });
 
   server.on("/api/config", ASYNC_GET, [](AsyncWebServerRequest *req) {
@@ -5496,23 +5513,6 @@ void setupWebServer() {
     res->addHeader("Cache-Control", "no-store");
     serializeJson(d, *res);
     req->send(res);
-  });
-
-  // Admin-verified full backup export (includes passHash, never plaintext)
-  server.on("/api/config/export", ASYNC_GET, [](AsyncWebServerRequest *req) {
-    if (!isConfigAccessAuthorized(req)) {
-      req->send(401, "application/json", "{\"ok\":false,\"error\":\"Login required\",\"sessionExpired\":true}");
-      return;
-    }
-    if (!isAdminVerifyAuthorized(req, true)) {
-      req->send(403, "application/json", "{\"ok\":false,\"error\":\"Admin verification required\",\"needAdminVerify\":true}");
-      return;
-    }
-    if (hubFS && hubFS->exists(CONFIG_PATH)) {
-      sendStoredFlashJson(req, CONFIG_PATH, "{}");
-      return;
-    }
-    req->send(200, "application/json", "{}");
   });
 
   server.on(

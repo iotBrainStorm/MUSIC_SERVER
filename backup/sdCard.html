@@ -1752,6 +1752,174 @@
         border-color: var(--glass-border-strong);
       }
 
+      /* === Access Control 3-Column Panel === */
+      #btnOpenAccess.is-active {
+        background: rgba(255, 255, 255, 0.2);
+        border-color: var(--glass-border-strong);
+      }
+
+      .ac-topbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 10px 16px;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+        flex-shrink: 0;
+      }
+
+      .ac-topbar-left {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        min-width: 0;
+      }
+
+      .ac-selected-label {
+        font-size: 0.84rem;
+        font-weight: 600;
+        color: var(--text-primary);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .ac-topbar-actions {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        flex-shrink: 0;
+      }
+
+      .ac-topbar-actions .glass-btn {
+        height: 30px;
+        padding: 0 11px;
+        font-size: 0.76rem;
+      }
+
+      .ac-grid {
+        flex: 1;
+        min-height: 0;
+        display: grid;
+        grid-template-columns: minmax(215px, 0.92fr) minmax(0, 1fr) minmax(
+            0,
+            1fr
+          );
+        gap: 12px;
+        padding: 12px 14px 14px;
+      }
+
+      .ac-col {
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+        border-radius: 16px;
+        background: rgba(255, 255, 255, 0.04);
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        overflow: hidden;
+      }
+
+      .ac-col-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 10px 12px;
+        background: rgba(255, 255, 255, 0.06);
+        border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+        flex-shrink: 0;
+      }
+
+      .ac-col-title-wrap {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+      }
+
+      .ac-list {
+        list-style: none;
+        flex: 1;
+        min-height: 0;
+        overflow-y: auto;
+        padding: 8px;
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+        scrollbar-width: none;
+        -ms-overflow-style: none;
+      }
+
+      .ac-list::-webkit-scrollbar {
+        display: none;
+        width: 0;
+        height: 0;
+      }
+
+      .ac-user-item,
+      .ac-check-item {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 9px 10px;
+        border-radius: 12px;
+        border: 1px solid transparent;
+        background: rgba(255, 255, 255, 0.04);
+        cursor: pointer;
+        user-select: none;
+        transition:
+          background 0.14s,
+          border-color 0.14s;
+      }
+
+      .ac-user-item:hover,
+      .ac-check-item:hover {
+        background: var(--glass-card-hover);
+        border-color: rgba(255, 255, 255, 0.12);
+      }
+
+      .ac-user-item.is-active {
+        background: rgba(255, 255, 255, 0.15);
+        border-color: var(--glass-border-strong);
+      }
+
+      .ac-check-item.is-checked {
+        background: rgba(255, 255, 255, 0.11);
+        border-color: rgba(255, 255, 255, 0.2);
+      }
+
+      .ac-item-main {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+        flex: 1;
+      }
+
+      .ac-item-main svg {
+        width: 15px;
+        height: 15px;
+        flex-shrink: 0;
+        color: var(--text-secondary);
+      }
+
+      .ac-item-name {
+        font-size: 0.84rem;
+        font-weight: 500;
+        color: var(--text-primary);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .ac-item-meta {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        flex-shrink: 0;
+      }
+
       /* === Desktop-Only Guard === */
       .desktop-only-guard {
         display: none;
@@ -2361,6 +2529,41 @@
                   </button>
                 </div>
               </div>
+
+              <!-- Tool 3: Access Control -->
+              <div class="tool-card">
+                <div class="tool-card-head">
+                  <span class="tool-card-title">3. Access Control</span>
+                  <span id="acUserCountBadge" class="section-count"
+                    >0 users</span
+                  >
+                </div>
+                <p class="tool-card-desc">
+                  Folders &amp; Playlists user access
+                  <code>db/access.json</code>
+                </p>
+                <button
+                  id="btnOpenAccess"
+                  class="glass-btn"
+                  type="button"
+                  style="width: 100%"
+                >
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path
+                      d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"
+                    ></path>
+                    <path d="M9 12l2 2 4-4"></path>
+                  </svg>
+                  <span>Manage Access</span>
+                </button>
+              </div>
             </div>
           </section>
 
@@ -2523,6 +2726,25 @@
                   <polyline points="8 6 2 12 8 18"></polyline>
                 </svg>
                 <span>JSON</span>
+              </button>
+              <button
+                class="view-tab-btn"
+                data-pane="access"
+                type="button"
+                role="tab"
+                aria-selected="false"
+              >
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+                </svg>
+                <span>Access</span>
               </button>
             </div>
             <div class="panel-header-right">
@@ -2817,6 +3039,85 @@
                   autocapitalize="off"
                   placeholder="Select a JSON file to inspect or edit..."
                 ></textarea>
+              </div>
+            </div>
+          </div>
+
+          <!-- Pane 3: Access Control -->
+          <div id="paneAccess" class="pane">
+            <div class="ac-topbar">
+              <div class="ac-topbar-left">
+                <span id="acSelectedInfo" class="ac-selected-label"
+                  >Select a user</span
+                >
+                <span id="acModeBadge" class="tag-pill info" hidden></span>
+              </div>
+              <div class="ac-topbar-actions">
+                <button
+                  id="btnAcGrantAll"
+                  class="glass-btn"
+                  type="button"
+                  disabled
+                >
+                  Allow All
+                </button>
+                <button
+                  id="btnAcRevokeAll"
+                  class="glass-btn danger"
+                  type="button"
+                  disabled
+                >
+                  Clear All
+                </button>
+              </div>
+            </div>
+
+            <div class="ac-grid">
+              <!-- Left Column: Saved Users -->
+              <div class="ac-col">
+                <div class="ac-col-head">
+                  <div class="ac-col-title-wrap">
+                    <span class="section-label">Users</span>
+                  </div>
+                  <span id="acUsersCount" class="section-count">0</span>
+                </div>
+                <ul id="acUsersList" class="ac-list"></ul>
+              </div>
+
+              <!-- Middle Column: Folders -->
+              <div class="ac-col">
+                <div class="ac-col-head">
+                  <div class="ac-col-title-wrap">
+                    <input
+                      id="chkAcAllFolders"
+                      class="glass-chk"
+                      type="checkbox"
+                      title="Allow / Deny All Folders"
+                      aria-label="Allow or Deny All Folders"
+                    />
+                    <span class="section-label">Folders</span>
+                  </div>
+                  <span id="acFoldersCount" class="section-count">0/0</span>
+                </div>
+                <ul id="acFoldersList" class="ac-list"></ul>
+              </div>
+
+              <!-- Right Column: Playlists -->
+              <div class="ac-col">
+                <div class="ac-col-head">
+                  <div class="ac-col-title-wrap">
+                    <input
+                      id="chkAcAllPlaylists"
+                      class="glass-chk"
+                      type="checkbox"
+                      title="Allow / Deny All Playlists"
+                      aria-label="Allow or Deny All Playlists"
+                    />
+                    <span class="section-label">Playlists</span>
+                  </div>
+                  <span id="acPlaylistsCount" class="section-count">0/0</span>
+                </div>
+                <ul id="acPlaylistsList" class="ac-list"></ul>
               </div>
             </div>
           </div>
@@ -3180,6 +3481,12 @@
         playlists: [],
       });
 
+      const EMPTY_ACCESS = () => ({
+        schema: 1,
+        updated: nowSec(),
+        users: {},
+      });
+
       const DEFAULT_SETTINGS = {
         deviceName: "MusicBox",
         mdns: "music.local",
@@ -3232,6 +3539,20 @@
       const elModalInput = $("modalInput");
       const elModalExtra = $("modalExtra");
       const elModalOk = $("modalOk");
+      const elBtnOpenAccess = $("btnOpenAccess");
+      const elAcUserCountBadge = $("acUserCountBadge");
+      const elAcSelectedInfo = $("acSelectedInfo");
+      const elAcModeBadge = $("acModeBadge");
+      const elBtnAcGrantAll = $("btnAcGrantAll");
+      const elBtnAcRevokeAll = $("btnAcRevokeAll");
+      const elAcUsersCount = $("acUsersCount");
+      const elAcUsersList = $("acUsersList");
+      const elChkAcAllFolders = $("chkAcAllFolders");
+      const elAcFoldersCount = $("acFoldersCount");
+      const elAcFoldersList = $("acFoldersList");
+      const elChkAcAllPlaylists = $("chkAcAllPlaylists");
+      const elAcPlaylistsCount = $("acPlaylistsCount");
+      const elAcPlaylistsList = $("acPlaylistsList");
 
       // === Unified Encrypted Session Guard & Admin Verification Bridge ===
       const HUB_AUTH_SALT = "esp32_nvs_hub_v1_secret";
@@ -3696,10 +4017,17 @@
       let draftFolderSongs = {};
       let draftPlaylistData = {};
 
+      // Access Control state (saved users from /config.json + rules from /db/access.json)
+      let savedUsersList = [];
+      let savedAccess = EMPTY_ACCESS();
+      let draftAccess = EMPTY_ACCESS();
+      let selectedAccessUser = "";
+      let accessDirtyUsers = new Set();
+
       let selectedFolders = new Set();
       let selectedPlaylists = new Set();
       let loadedFolders = new Set();
-      let selectedJsonTypes = new Set(["songs", "playlists"]);
+      let selectedJsonTypes = new Set(["songs", "playlists", "access"]);
       let playingId = null;
       let playReqToken = 0;
       let fsOps = [];
@@ -4091,6 +4419,8 @@
         activePane = pane;
         $("paneSongs").classList.toggle("active", pane === "songs");
         $("paneJson").classList.toggle("active", pane === "json");
+        $("paneAccess").classList.toggle("active", pane === "access");
+        elBtnOpenAccess.classList.toggle("is-active", pane === "access");
         viewTabBtns.forEach((b) => {
           const isAct = b.dataset.pane === pane;
           b.classList.toggle("active", isAct);
@@ -4102,10 +4432,14 @@
           elJsonPicker.value !== jsonPaneLoadedPath
         ) {
           showJsonFromSaved();
+        } else if (pane === "access") {
+          renderAccessControl();
         }
         updatePanelMeta();
         syncBulkUI();
       }
+
+      elBtnOpenAccess.onclick = () => setPane("access");
 
       viewTabBtns.forEach((btn) => {
         btn.onclick = () => setPane(btn.dataset.pane);
@@ -4507,10 +4841,10 @@
         );
       }
 
-      function markJsonDirty(path, deferUI = false) {
+      function markJsonDirty(path, deferUI = false, touchIndex = true) {
         deletedJson.delete(path);
         dirtyJson.add(path);
-        indexDirty = true;
+        if (touchIndex) indexDirty = true;
         if (!deferUI) updatePendingUI();
       }
 
@@ -4544,6 +4878,7 @@
         jsonEditorDirty = false;
         pendingSongTags = {};
         selectedSongs.clear();
+        accessDirtyUsers.clear();
         updatePendingUI();
       }
 
@@ -5065,6 +5400,62 @@
         }
       }
 
+      function normalizeAccessDoc(raw) {
+        const out = EMPTY_ACCESS();
+        if (raw && typeof raw === "object") {
+          out.schema = raw.schema || 1;
+          out.updated = raw.updated || 0;
+          if (
+            raw.users &&
+            typeof raw.users === "object" &&
+            !Array.isArray(raw.users)
+          ) {
+            for (const k in raw.users) {
+              const key = String(k).trim().toLowerCase();
+              const val = raw.users[k];
+              if (!key || !val || typeof val !== "object") continue;
+              out.users[key] = {
+                folders: Array.isArray(val.folders)
+                  ? [...new Set(val.folders.map(String))]
+                  : [],
+                playlists: Array.isArray(val.playlists)
+                  ? [...new Set(val.playlists.map(String))]
+                  : [],
+              };
+            }
+          }
+        }
+        return out;
+      }
+
+      async function loadAccessFromServer() {
+        try {
+          const res = await fetch(`/api/access?t=${Date.now()}`, {
+            cache: "no-store",
+            headers: pinHdr(),
+          });
+          if (res.status === 401) {
+            SDAuth.redirectToConfigLogin();
+            return;
+          }
+          if (!res.ok) return;
+          const data = await res.json();
+          if (Array.isArray(data.usersList)) {
+            savedUsersList = data.usersList
+              .filter((u) => u && u.username)
+              .map((u) => ({
+                username: String(u.username).trim(),
+                key: String(u.username).trim().toLowerCase(),
+                role:
+                  String(u.role || "standard").toLowerCase() === "admin"
+                    ? "admin"
+                    : "standard",
+              }));
+          }
+          savedAccess = normalizeAccessDoc(data.access);
+        } catch {}
+      }
+
       async function loadFromRoot(keepSelection = false) {
         const epoch = ++loadEpoch;
         elBtnRefresh.classList.add("spinning");
@@ -5075,6 +5466,7 @@
 
         try {
           try {
+            await loadAccessFromServer();
             savedIndex = await readJsonFromSource("db/index.json");
           } catch {
             if (epoch !== loadEpoch) return;
@@ -5085,6 +5477,7 @@
             draftIndex = clone(savedIndex);
             draftFolderSongs = {};
             draftPlaylistData = {};
+            draftAccess = clone(savedAccess);
             selectedFolders = new Set();
             selectedPlaylists = new Set();
             jsonPaneLoadedPath = null;
@@ -5153,6 +5546,7 @@
           draftIndex = clone(savedIndex);
           draftFolderSongs = clone(savedFolderSongs);
           draftPlaylistData = clone(savedPlaylistData);
+          draftAccess = clone(savedAccess);
           jsonPaneLoadedPath = null;
           invalidatePlaylistMap();
 
@@ -5243,6 +5637,7 @@
 
       // === SVG Icons & Pre-Parsed Song Row Template ===
       const SVG_FOLDER = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>`;
+      const SVG_USER = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>`;
       const SVG_PLAYLIST = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"></line><line x1="8" y1="12" x2="21" y2="12"></line><line x1="8" y1="18" x2="21" y2="18"></line><line x1="3" y1="6" x2="3.01" y2="6"></line><line x1="3" y1="12" x2="3.01" y2="12"></line><line x1="3" y1="18" x2="3.01" y2="18"></line></svg>`;
       const SVG_EDIT = `<svg><use href="#sym-edit"></use></svg>`;
       const SVG_TRASH = `<svg><use href="#sym-trash"></use></svg>`;
@@ -5268,6 +5663,9 @@
       function updatePanelMeta() {
         if (activePane === "songs") {
           elPanelMeta.textContent = `${lastVisibleSongCount} ${lastVisibleSongCount === 1 ? "song" : "songs"}`;
+        } else if (activePane === "access") {
+          const cnt = savedUsersList.length;
+          elPanelMeta.textContent = `${cnt} ${cnt === 1 ? "user" : "users"}`;
         } else {
           elPanelMeta.textContent = elJsonPicker.value || "No file";
         }
@@ -5280,7 +5678,508 @@
         renderSongs();
         renderJsonFilters();
         renderJsonPicker(keepJsonPath);
+        renderAccessControl();
       }
+
+      // === Access Control Engine (Users | Folders | Playlists) ===
+      function getAccessUserObj(key) {
+        return savedUsersList.find((u) => u.key === key) || null;
+      }
+
+      function getEffectiveAccess(userObj) {
+        if (!userObj) {
+          return {
+            isDefaultAdmin: false,
+            folders: new Set(),
+            playlists: new Set(),
+          };
+        }
+        const rule = draftAccess.users[userObj.key];
+        if (!rule && userObj.role === "admin") {
+          return {
+            isDefaultAdmin: true,
+            folders: new Set(draftIndex.folders.map((f) => f.id)),
+            playlists: new Set(draftIndex.playlists.map((p) => p.id)),
+          };
+        }
+        return {
+          isDefaultAdmin: false,
+          folders: new Set(rule ? rule.folders : []),
+          playlists: new Set(rule ? rule.playlists : []),
+        };
+      }
+
+      function ensureExplicitAccessRule(userObj) {
+        if (!draftAccess.users[userObj.key]) {
+          if (userObj.role === "admin") {
+            draftAccess.users[userObj.key] = {
+              folders: draftIndex.folders.map((f) => f.id),
+              playlists: draftIndex.playlists.map((p) => p.id),
+            };
+          } else {
+            draftAccess.users[userObj.key] = { folders: [], playlists: [] };
+          }
+        }
+        return draftAccess.users[userObj.key];
+      }
+
+      function cleanAccessForSave() {
+        const validFolders = new Set(draftIndex.folders.map((f) => f.id));
+        const validPlaylists = new Set(draftIndex.playlists.map((p) => p.id));
+        const validUsers = new Set(savedUsersList.map((u) => u.key));
+        const outUsers = {};
+
+        for (const key in draftAccess.users) {
+          if (validUsers.size && !validUsers.has(key)) continue;
+          const rule = draftAccess.users[key];
+          if (!rule) continue;
+          outUsers[key] = {
+            folders: [
+              ...new Set(
+                (rule.folders || []).filter((id) => validFolders.has(id)),
+              ),
+            ],
+            playlists: [
+              ...new Set(
+                (rule.playlists || []).filter((id) => validPlaylists.has(id)),
+              ),
+            ],
+          };
+        }
+        return {
+          schema: 1,
+          updated: nowSec(),
+          users: outUsers,
+        };
+      }
+
+      function markAccessChanged(userKey, msg = null) {
+        if (userKey) accessDirtyUsers.add(userKey);
+        if (jsonPaneLoadedPath === "db/access.json") jsonPaneLoadedPath = null;
+        markJsonDirty("db/access.json", false, false);
+        renderAccessControl();
+        if (msg) log(msg, "dirty");
+      }
+
+      function syncAccessFolderRename(oldId, newId) {
+        let touched = false;
+        for (const k in draftAccess.users) {
+          const arr = draftAccess.users[k].folders || [];
+          const idx = arr.indexOf(oldId);
+          if (idx >= 0) {
+            arr[idx] = newId;
+            draftAccess.users[k].folders = [...new Set(arr)];
+            accessDirtyUsers.add(k);
+            touched = true;
+          }
+        }
+        if (touched) markJsonDirty("db/access.json", true, false);
+      }
+
+      function syncAccessFolderDelete(fid) {
+        let touched = false;
+        for (const k in draftAccess.users) {
+          const arr = draftAccess.users[k].folders || [];
+          const next = arr.filter((id) => id !== fid);
+          if (next.length !== arr.length) {
+            draftAccess.users[k].folders = next;
+            accessDirtyUsers.add(k);
+            touched = true;
+          }
+        }
+        if (touched) markJsonDirty("db/access.json", true, false);
+      }
+
+      function syncAccessPlaylistRename(oldId, newId) {
+        let touched = false;
+        for (const k in draftAccess.users) {
+          const arr = draftAccess.users[k].playlists || [];
+          const idx = arr.indexOf(oldId);
+          if (idx >= 0) {
+            arr[idx] = newId;
+            draftAccess.users[k].playlists = [...new Set(arr)];
+            accessDirtyUsers.add(k);
+            touched = true;
+          }
+        }
+        if (touched) markJsonDirty("db/access.json", true, false);
+      }
+
+      function syncAccessPlaylistDelete(pid) {
+        let touched = false;
+        for (const k in draftAccess.users) {
+          const arr = draftAccess.users[k].playlists || [];
+          const next = arr.filter((id) => id !== pid);
+          if (next.length !== arr.length) {
+            draftAccess.users[k].playlists = next;
+            accessDirtyUsers.add(k);
+            touched = true;
+          }
+        }
+        if (touched) markJsonDirty("db/access.json", true, false);
+      }
+
+      function renderAccessControl() {
+        const userCount = savedUsersList.length;
+        elAcUserCountBadge.textContent = `${userCount} ${userCount === 1 ? "user" : "users"}`;
+        elAcUsersCount.textContent = String(userCount);
+
+        // Keep selection valid; auto-pick first standard user (or first user) on open
+        if (!selectedAccessUser || !getAccessUserObj(selectedAccessUser)) {
+          const firstStd = savedUsersList.find((u) => u.role !== "admin");
+          selectedAccessUser = (firstStd || savedUsersList[0] || {}).key || "";
+        }
+
+        const q = activePane === "access" ? searchQuery : "";
+        const selUser = getAccessUserObj(selectedAccessUser);
+        const eff = getEffectiveAccess(selUser);
+
+        // 1. Top Info Bar
+        if (selUser) {
+          elAcSelectedInfo.textContent = `Permissions for: ${selUser.username}`;
+          elAcModeBadge.hidden = false;
+          if (eff.isDefaultAdmin) {
+            elAcModeBadge.textContent = "Admin • Full Access (Default)";
+            elAcModeBadge.className = "tag-pill ok";
+          } else if (selUser.role === "admin") {
+            elAcModeBadge.textContent = "Admin • Custom";
+            elAcModeBadge.className = "tag-pill";
+          } else {
+            elAcModeBadge.textContent = "Standard User";
+            elAcModeBadge.className = "tag-pill info";
+          }
+          elBtnAcGrantAll.disabled = false;
+          elBtnAcRevokeAll.disabled = false;
+        } else {
+          elAcSelectedInfo.textContent = "No saved users found";
+          elAcModeBadge.hidden = true;
+          elBtnAcGrantAll.disabled = true;
+          elBtnAcRevokeAll.disabled = true;
+        }
+
+        // 2. Left Column: Saved Users
+        const uFrag = document.createDocumentFragment();
+        const filteredUsers = q
+          ? savedUsersList.filter((u) =>
+              `${u.username} ${u.role}`.toLowerCase().includes(q),
+            )
+          : savedUsersList;
+
+        if (!filteredUsers.length) {
+          const li = document.createElement("li");
+          li.className = "empty-hint";
+          li.textContent = userCount
+            ? "No matching users"
+            : "No users in config";
+          uFrag.appendChild(li);
+        } else {
+          filteredUsers.forEach((u) => {
+            const uEff = getEffectiveAccess(u);
+            const li = document.createElement("li");
+            li.className = "ac-user-item";
+            if (u.key === selectedAccessUser) li.classList.add("is-active");
+            li.dataset.userKey = u.key;
+
+            const main = document.createElement("div");
+            main.className = "ac-item-main";
+            main.innerHTML = SVG_USER;
+
+            const nm = document.createElement("span");
+            nm.className = "ac-item-name";
+            nm.textContent = u.username;
+            nm.title = u.username;
+            main.appendChild(nm);
+
+            if (accessDirtyUsers.has(u.key)) {
+              const dirtyTag = document.createElement("span");
+              dirtyTag.className = "tag-pill";
+              dirtyTag.textContent = "Edited";
+              main.appendChild(dirtyTag);
+            }
+
+            const meta = document.createElement("div");
+            meta.className = "ac-item-meta";
+
+            if (u.role === "admin") {
+              const rolePill = document.createElement("span");
+              rolePill.className = "tag-pill info";
+              rolePill.textContent = "Admin";
+              meta.appendChild(rolePill);
+            }
+
+            const sumPill = document.createElement("span");
+            sumPill.className = "count-pill";
+            sumPill.textContent = uEff.isDefaultAdmin
+              ? "All"
+              : `${uEff.folders.size}F · ${uEff.playlists.size}P`;
+            meta.appendChild(sumPill);
+
+            li.append(main, meta);
+            uFrag.appendChild(li);
+          });
+        }
+        elAcUsersList.replaceChildren(uFrag);
+
+        // 3. Middle Column: Folders
+        const folders = q
+          ? draftIndex.folders.filter((f) =>
+              `${f.name} ${f.id}`.toLowerCase().includes(q),
+            )
+          : draftIndex.folders;
+        const checkedFolders = draftIndex.folders.filter((f) =>
+          eff.folders.has(f.id),
+        ).length;
+        elAcFoldersCount.textContent = `${checkedFolders}/${draftIndex.folders.length}`;
+        elChkAcAllFolders.disabled = !selUser || !draftIndex.folders.length;
+        elChkAcAllFolders.checked =
+          Boolean(selUser) &&
+          draftIndex.folders.length > 0 &&
+          checkedFolders === draftIndex.folders.length;
+        elChkAcAllFolders.indeterminate =
+          Boolean(selUser) &&
+          checkedFolders > 0 &&
+          checkedFolders < draftIndex.folders.length;
+
+        const fFrag = document.createDocumentFragment();
+        if (!selUser) {
+          const li = document.createElement("li");
+          li.className = "empty-hint";
+          li.textContent = "Select a user on the left";
+          fFrag.appendChild(li);
+        } else if (!folders.length) {
+          const li = document.createElement("li");
+          li.className = "empty-hint";
+          li.textContent = draftIndex.folders.length
+            ? "No matching folders"
+            : "No folders available";
+          fFrag.appendChild(li);
+        } else {
+          folders.forEach((f) => {
+            const isChk = eff.folders.has(f.id);
+            const li = document.createElement("li");
+            li.className = "ac-check-item";
+            if (isChk) li.classList.add("is-checked");
+            li.dataset.folderId = f.id;
+
+            const main = document.createElement("div");
+            main.className = "ac-item-main";
+
+            const chk = document.createElement("input");
+            chk.type = "checkbox";
+            chk.className = "glass-chk ac-folder-chk";
+            chk.checked = isChk;
+            chk.setAttribute("aria-label", `Allow folder ${f.name}`);
+
+            const iconWrap = document.createElement("span");
+            iconWrap.style.display = "contents";
+            iconWrap.innerHTML = SVG_FOLDER;
+
+            const nm = document.createElement("span");
+            nm.className = "ac-item-name";
+            nm.textContent = f.name;
+            nm.title = f.name;
+
+            main.append(chk, iconWrap, nm);
+
+            const pill = document.createElement("span");
+            pill.className = "count-pill";
+            pill.textContent = String(f.count);
+
+            li.append(main, pill);
+            fFrag.appendChild(li);
+          });
+        }
+        elAcFoldersList.replaceChildren(fFrag);
+
+        // 4. Right Column: Playlists
+        const playlists = q
+          ? draftIndex.playlists.filter((p) =>
+              `${p.name} ${p.id}`.toLowerCase().includes(q),
+            )
+          : draftIndex.playlists;
+        const checkedPlaylists = draftIndex.playlists.filter((p) =>
+          eff.playlists.has(p.id),
+        ).length;
+        elAcPlaylistsCount.textContent = `${checkedPlaylists}/${draftIndex.playlists.length}`;
+        elChkAcAllPlaylists.disabled = !selUser || !draftIndex.playlists.length;
+        elChkAcAllPlaylists.checked =
+          Boolean(selUser) &&
+          draftIndex.playlists.length > 0 &&
+          checkedPlaylists === draftIndex.playlists.length;
+        elChkAcAllPlaylists.indeterminate =
+          Boolean(selUser) &&
+          checkedPlaylists > 0 &&
+          checkedPlaylists < draftIndex.playlists.length;
+
+        const pFrag = document.createDocumentFragment();
+        if (!selUser) {
+          const li = document.createElement("li");
+          li.className = "empty-hint";
+          li.textContent = "Select a user on the left";
+          pFrag.appendChild(li);
+        } else if (!playlists.length) {
+          const li = document.createElement("li");
+          li.className = "empty-hint";
+          li.textContent = draftIndex.playlists.length
+            ? "No matching playlists"
+            : "No playlists available";
+          pFrag.appendChild(li);
+        } else {
+          playlists.forEach((p) => {
+            const isChk = eff.playlists.has(p.id);
+            const li = document.createElement("li");
+            li.className = "ac-check-item";
+            if (isChk) li.classList.add("is-checked");
+            li.dataset.plId = p.id;
+
+            const main = document.createElement("div");
+            main.className = "ac-item-main";
+
+            const chk = document.createElement("input");
+            chk.type = "checkbox";
+            chk.className = "glass-chk ac-pl-chk";
+            chk.checked = isChk;
+            chk.setAttribute("aria-label", `Allow playlist ${p.name}`);
+
+            const iconWrap = document.createElement("span");
+            iconWrap.style.display = "contents";
+            iconWrap.innerHTML = SVG_PLAYLIST;
+
+            const nm = document.createElement("span");
+            nm.className = "ac-item-name";
+            nm.textContent = p.name;
+            nm.title = p.name;
+
+            main.append(chk, iconWrap, nm);
+
+            const pill = document.createElement("span");
+            pill.className = "count-pill";
+            pill.textContent = String(p.count);
+
+            li.append(main, pill);
+            pFrag.appendChild(li);
+          });
+        }
+        elAcPlaylistsList.replaceChildren(pFrag);
+      }
+
+      function toggleAccessFolder(fid, checked) {
+        const u = getAccessUserObj(selectedAccessUser);
+        if (!u) return;
+        const rule = ensureExplicitAccessRule(u);
+        const set = new Set(rule.folders || []);
+        if (checked) set.add(fid);
+        else set.delete(fid);
+        rule.folders = [...set];
+        markAccessChanged(
+          u.key,
+          `Updated folder access for "${u.username}". Click Save All to apply.`,
+        );
+      }
+
+      function toggleAccessPlaylist(pid, checked) {
+        const u = getAccessUserObj(selectedAccessUser);
+        if (!u) return;
+        const rule = ensureExplicitAccessRule(u);
+        const set = new Set(rule.playlists || []);
+        if (checked) set.add(pid);
+        else set.delete(pid);
+        rule.playlists = [...set];
+        markAccessChanged(
+          u.key,
+          `Updated playlist access for "${u.username}". Click Save All to apply.`,
+        );
+      }
+
+      elAcUsersList.addEventListener("click", (e) => {
+        const li = e.target.closest("li[data-user-key]");
+        if (!li) return;
+        selectedAccessUser = li.dataset.userKey;
+        renderAccessControl();
+      });
+
+      elAcFoldersList.addEventListener("change", (e) => {
+        const chk = e.target.closest(".ac-folder-chk");
+        if (!chk) return;
+        const li = chk.closest("li[data-folder-id]");
+        if (li) toggleAccessFolder(li.dataset.folderId, chk.checked);
+      });
+
+      elAcFoldersList.addEventListener("click", (e) => {
+        if (e.target.closest(".ac-folder-chk")) return;
+        const li = e.target.closest("li[data-folder-id]");
+        if (!li) return;
+        const chk = li.querySelector(".ac-folder-chk");
+        if (chk) toggleAccessFolder(li.dataset.folderId, !chk.checked);
+      });
+
+      elAcPlaylistsList.addEventListener("change", (e) => {
+        const chk = e.target.closest(".ac-pl-chk");
+        if (!chk) return;
+        const li = chk.closest("li[data-pl-id]");
+        if (li) toggleAccessPlaylist(li.dataset.plId, chk.checked);
+      });
+
+      elAcPlaylistsList.addEventListener("click", (e) => {
+        if (e.target.closest(".ac-pl-chk")) return;
+        const li = e.target.closest("li[data-pl-id]");
+        if (!li) return;
+        const chk = li.querySelector(".ac-pl-chk");
+        if (chk) toggleAccessPlaylist(li.dataset.plId, !chk.checked);
+      });
+
+      elChkAcAllFolders.onchange = (e) => {
+        const u = getAccessUserObj(selectedAccessUser);
+        if (!u) return;
+        const rule = ensureExplicitAccessRule(u);
+        rule.folders = e.target.checked
+          ? draftIndex.folders.map((f) => f.id)
+          : [];
+        markAccessChanged(
+          u.key,
+          `Updated all folder permissions for "${u.username}". Click Save All to apply.`,
+        );
+      };
+
+      elChkAcAllPlaylists.onchange = (e) => {
+        const u = getAccessUserObj(selectedAccessUser);
+        if (!u) return;
+        const rule = ensureExplicitAccessRule(u);
+        rule.playlists = e.target.checked
+          ? draftIndex.playlists.map((p) => p.id)
+          : [];
+        markAccessChanged(
+          u.key,
+          `Updated all playlist permissions for "${u.username}". Click Save All to apply.`,
+        );
+      };
+
+      elBtnAcGrantAll.onclick = () => {
+        const u = getAccessUserObj(selectedAccessUser);
+        if (!u) return;
+        if (u.role === "admin") {
+          delete draftAccess.users[u.key];
+        } else {
+          draftAccess.users[u.key] = {
+            folders: draftIndex.folders.map((f) => f.id),
+            playlists: draftIndex.playlists.map((p) => p.id),
+          };
+        }
+        markAccessChanged(
+          u.key,
+          `Granted full access to "${u.username}". Click Save All to apply.`,
+        );
+      };
+
+      elBtnAcRevokeAll.onclick = () => {
+        const u = getAccessUserObj(selectedAccessUser);
+        if (!u) return;
+        draftAccess.users[u.key] = { folders: [], playlists: [] };
+        markAccessChanged(
+          u.key,
+          `Cleared all access for "${u.username}". Click Save All to apply.`,
+        );
+      };
 
       function renderFmtTargets() {
         const sel = $("fmtTarget");
@@ -6204,6 +7103,7 @@
         const types = [
           { id: "songs", label: "Songs" },
           { id: "playlists", label: "Playlists" },
+          { id: "access", label: "Access" },
         ];
         const allChecked = types.every((t) => selectedJsonTypes.has(t.id));
         const someChecked = types.some((t) => selectedJsonTypes.has(t.id));
@@ -6215,7 +7115,7 @@
             !allChecked && someChecked,
             (isChecked) => {
               selectedJsonTypes = isChecked
-                ? new Set(["songs", "playlists"])
+                ? new Set(["songs", "playlists", "access"])
                 : new Set();
               renderJsonFilters();
               renderJsonPicker();
@@ -6252,6 +7152,9 @@
           files.push(
             ...savedIndex.playlists.map((p) => `db/playlists/${p.id}.json`),
           );
+        }
+        if (selectedJsonTypes.has("access")) {
+          files.push("db/access.json");
         }
 
         const frag = document.createDocumentFragment();
@@ -6408,6 +7311,10 @@
             : savedPlaylistData[pid];
           jsonPaneLoadedPath = p;
           setJsonEditorValue(JSON.stringify(data || [], null, 2));
+        } else if (p === "db/access.json") {
+          const data = dirtyJson.has(p) ? draftAccess : savedAccess;
+          jsonPaneLoadedPath = p;
+          setJsonEditorValue(JSON.stringify(data || EMPTY_ACCESS(), null, 2));
         }
         validateJsonBadge();
         updatePendingUI();
@@ -6436,6 +7343,7 @@
         fsOps.push({ op: "mkdir", path: `songs/${fid}` });
         markJsonDirty(`db/songs/${fid}.json`);
         renderFolders();
+        if (activePane === "access") renderAccessControl();
         log(`Queued folder "${name}". Click Save All to apply.`, "dirty");
       }
 
@@ -6488,6 +7396,7 @@
             to: `songs/${newId}`,
           });
           markJsonDeleted(`db/songs/${oldId}.json`, true);
+          syncAccessFolderRename(oldId, newId);
         }
 
         draftFolderSongs[newId] = updatedSongs;
@@ -6496,6 +7405,7 @@
         f._tag = f._tag === "Unsaved" ? "Unsaved" : "Pending Rename";
         markJsonDirty(`db/songs/${newId}.json`);
         renderFolders();
+        if (activePane === "access") renderAccessControl();
         renderSongs();
         log(`Queued rename to "${f.name}". Click Save All to apply.`, "dirty");
       }
@@ -6534,10 +7444,12 @@
           selectedTrackId = null;
         }
 
+        syncAccessFolderDelete(f.id);
         updatePendingUI();
         syncDraftCounts();
         renderFolders();
         renderPlaylists();
+        if (activePane === "access") renderAccessControl();
         if (wasSelected || selectedPlaylists.size > 0) renderSongs();
         log(
           `Queued delete folder "${f.name}". Click Save All to apply.`,
@@ -6567,6 +7479,7 @@
         invalidatePlaylistMap();
         markJsonDirty(`db/playlists/${pid}.json`);
         renderPlaylists();
+        if (activePane === "access") renderAccessControl();
         log(`Queued playlist "${name}". Click Save All to apply.`, "dirty");
       }
 
@@ -6601,6 +7514,7 @@
             selectedPlaylists.delete(oldId);
             selectedPlaylists.add(newId);
           }
+          syncAccessPlaylistRename(oldId, newId);
         }
         p.id = newId;
         p.name = newName.trim();
@@ -6608,6 +7522,7 @@
         invalidatePlaylistMap();
         markJsonDirty(`db/playlists/${newId}.json`);
         renderPlaylists();
+        if (activePane === "access") renderAccessControl();
         if (selectedFolders.size > 0 || selectedPlaylists.size > 0) {
           renderSongs();
         }
@@ -6627,8 +7542,10 @@
           (x) => x.id !== p.id,
         );
         invalidatePlaylistMap();
+        syncAccessPlaylistDelete(p.id);
         markJsonDeleted(`db/playlists/${p.id}.json`);
         renderPlaylists();
+        if (activePane === "access") renderAccessControl();
         if (selectedPlaylists.delete(p.id)) {
           pruneSongSelectionForPlaylists();
           renderSongs();
@@ -6861,9 +7778,26 @@
             return false;
           }
           draftPlaylistData[p.slice(13, -5)] = parsed;
+        } else if (p === "db/access.json") {
+          if (
+            !parsed ||
+            typeof parsed !== "object" ||
+            Array.isArray(parsed) ||
+            !parsed.users ||
+            typeof parsed.users !== "object" ||
+            Array.isArray(parsed.users)
+          ) {
+            log(
+              `Invalid format in ${p}: expected { "users": { ... } }.`,
+              "err",
+            );
+            return false;
+          }
+          draftAccess = normalizeAccessDoc(parsed);
+          renderAccessControl();
         }
         jsonEditorDirty = false;
-        markJsonDirty(p);
+        markJsonDirty(p, false, p !== "db/access.json");
         syncDraftCounts();
         renderFolders();
         renderPlaylists();
@@ -6886,6 +7820,7 @@
         draftIndex = clone(savedIndex);
         draftFolderSongs = clone(savedFolderSongs);
         draftPlaylistData = clone(savedPlaylistData);
+        draftAccess = clone(savedAccess);
         jsonPaneLoadedPath = null;
         selectedTrackId = null;
         invalidatePlaylistMap();
@@ -6906,6 +7841,7 @@
 
       // === Save All -> Commit to Root -> Re-Fetch Live ===
       function getDraftJsonPayload(path) {
+        if (path === "db/access.json") return cleanAccessForSave();
         if (path.startsWith("db/songs/"))
           return draftFolderSongs[path.slice(9, -5)] || {};
         if (path.startsWith("db/playlists/"))
@@ -7009,6 +7945,10 @@
           const nextQuery = val.trim().toLowerCase();
           if (nextQuery === searchQuery) return;
           searchQuery = nextQuery;
+          if (activePane === "access") {
+            renderAccessControl();
+            return;
+          }
           if (searchQuery && activePane !== "songs") {
             setPane("songs");
           }

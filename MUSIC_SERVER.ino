@@ -103,6 +103,7 @@ static const char *SD_DIR_DB_PL = "/db/playlists";
 static const char *SD_DIR_SONGS = "/songs";
 static const char *SD_SETTINGS_PATH = "/db/settings.json";
 static const char *SD_INDEX_PATH = "/db/index.json";
+static const char *SD_ACCESS_PATH = "/db/access.json";
 
 static const uint32_t MIN_FREE_HEAP_FOR_FILES = 16000;
 static const uint32_t MIN_FREE_HEAP_FOR_UPLOAD = 20000;
@@ -652,6 +653,7 @@ bool readCurrentLocalTime(struct tm *ti);
 bool getSavedWifiCredentials(String &ssid, String &pass);
 void loadPlayerSettingsFromSd();
 bool isAuthLockedNow(uint32_t &remainingSecOut, bool &permanentOut);
+bool isAdminRoleEntry(JsonObjectConst u);
 
 // ============================================================================
 // 9. CRASH GUARD, RGB LED, TRAFFIC LEDS, BUZZER & THROUGHPUT MONITOR
@@ -1576,6 +1578,47 @@ bool removeSdDirRecursiveLocked(const String &dirPath) {
   return SD_MMC.rmdir(dirPath.c_str());
 }
 
+// Creates default empty /db/access.json (MUST hold sdMutex)
+bool writeDefaultAccessJsonLocked() {
+  File af = SD_MMC.open(SD_ACCESS_PATH, FILE_WRITE);
+  if (!af) return false;
+  af.print("{\n  \"schema\": 1,\n  \"updated\": 0,\n  \"users\": {}\n}\n");
+  af.close();
+  return true;
+}
+
+// Populates saved users list from flash /config.json (never exposes hashes/passwords)
+void populateUsersListFromConfig(JsonArray outUsers) {
+  bool addedAny = false;
+  if (hubFS && fsMutex && xSemaphoreTake(fsMutex, pdMS_TO_TICKS(1000)) == pdTRUE) {
+    if (hubFS->exists(CONFIG_PATH)) {
+      File f = hubFS->open(CONFIG_PATH, "r");
+      if (f) {
+        JsonDocument filter(&psramAllocator);
+        filter["admin"]["users"] = true;
+        JsonDocument cfgDoc(&psramAllocator);
+        if (!deserializeJson(cfgDoc, f, DeserializationOption::Filter(filter)) && cfgDoc["admin"]["users"].is<JsonArrayConst>()) {
+          for (JsonObjectConst u : cfgDoc["admin"]["users"].as<JsonArrayConst>()) {
+            const char *uName = u["username"] | "";
+            if (uName[0] == '\0') continue;
+            JsonObject item = outUsers.add<JsonObject>();
+            item["username"] = String(uName);
+            item["role"] = isAdminRoleEntry(u) ? "admin" : "standard";
+            addedAny = true;
+          }
+        }
+        f.close();
+      }
+    }
+    xSemaphoreGive(fsMutex);
+  }
+  if (!addedAny) {
+    JsonObject defAdm = outUsers.add<JsonObject>();
+    defAdm["username"] = UPLOAD_DEFAULT_ADMIN_USER;
+    defAdm["role"] = "admin";
+  }
+}
+
 void setSdFmtProgress(uint8_t state, const char *phase, const char *curFile,
                       uint32_t deleted, uint32_t total, uint8_t pct, const char *err = "") {
   if (!asyncReqMutex || xSemaphoreTake(asyncReqMutex, pdMS_TO_TICKS(100)) != pdTRUE) return;
@@ -1715,6 +1758,7 @@ void sdFormatWorkerTask(void *param) {
           "}\n");
         sf.close();
       }
+      writeDefaultAccessJsonLocked();
       readSdSpaceLocked(sdTotalBytesCached, sdUsedBytesCached);
       lastSdStatsRefreshMs = millis();
       xSemaphoreGive(sdMutex);
@@ -1836,6 +1880,11 @@ bool initSdCard() {
       inf.print("{\n  \"schema\": 2,\n  \"nextId\": 1,\n  \"updated\": 0,\n  \"folders\": [],\n  \"playlists\": []\n}\n");
       inf.close();
     }
+  }
+
+  // Create default empty /db/access.json if missing
+  if (!SD_MMC.exists(SD_ACCESS_PATH)) {
+    writeDefaultAccessJsonLocked();
   }
 
   // Remove any leftover .part files from interrupted uploads
@@ -3863,9 +3912,7 @@ void finalizeFlashStreamUpload(AsyncWebServerRequest *req) {
           JsonArray newUsers = newDoc["admin"]["users"].as<JsonArray>();
           if (!hasOldUsers) {
             // First save on blank flash: unchanged only if it is solely the default admin "esp"
-            if (newUsers.size() != 1 ||
-                strcasecmp(newUsers[0]["username"] | "", UPLOAD_DEFAULT_ADMIN_USER) != 0 ||
-                !isAdminRoleEntry(newUsers[0])) {
+            if (newUsers.size() != 1 || strcasecmp(newUsers[0]["username"] | "", UPLOAD_DEFAULT_ADMIN_USER) != 0 || !isAdminRoleEntry(newUsers[0])) {
               usersChanged = true;
             }
           } else if (oldUsers.size() != newUsers.size()) {
@@ -3874,9 +3921,7 @@ void finalizeFlashStreamUpload(AsyncWebServerRequest *req) {
             for (size_t i = 0; i < newUsers.size(); i++) {
               JsonObject ou = oldUsers[i];
               JsonObject nu = newUsers[i];
-              if (strcasecmp(ou["username"] | "", nu["username"] | "") != 0 ||
-                  isAdminRoleEntry(ou) != isAdminRoleEntry(nu) ||
-                  strcmp(ou["passHash"] | "", nu["passHash"] | "") != 0) {
+              if (strcasecmp(ou["username"] | "", nu["username"] | "") != 0 || isAdminRoleEntry(ou) != isAdminRoleEntry(nu) || strcmp(ou["passHash"] | "", nu["passHash"] | "") != 0) {
                 usersChanged = true;
                 break;
               }
@@ -3896,14 +3941,7 @@ void finalizeFlashStreamUpload(AsyncWebServerRequest *req) {
           uint8_t oldMax = (uint8_t)(oldDoc["admin"]["policy"]["maxLoginAttempts"] | 5);
           uint16_t oldLock = (uint16_t)(oldDoc["admin"]["policy"]["lockoutMin"] | 10);
 
-          if ((np["requireLoginPlayer"] | false) != oldReqP ||
-              (np["requireLoginConfig"] | false) != oldReqC ||
-              (uint32_t)(np["playerSessionTimeoutMin"] | 60) != oldToP ||
-              (uint32_t)(np["configSessionTimeoutMin"] | 60) != oldToC ||
-              strcasecmp(np["userVerificationPlayer"] | "standard", oldVp) != 0 ||
-              strcasecmp(np["userVerificationConfig"] | "admin", oldVc) != 0 ||
-              (uint8_t)(np["maxLoginAttempts"] | 5) != oldMax ||
-              (uint16_t)(np["lockoutMin"] | 10) != oldLock) {
+          if ((np["requireLoginPlayer"] | false) != oldReqP || (np["requireLoginConfig"] | false) != oldReqC || (uint32_t)(np["playerSessionTimeoutMin"] | 60) != oldToP || (uint32_t)(np["configSessionTimeoutMin"] | 60) != oldToC || strcasecmp(np["userVerificationPlayer"] | "standard", oldVp) != 0 || strcasecmp(np["userVerificationConfig"] | "admin", oldVc) != 0 || (uint8_t)(np["maxLoginAttempts"] | 5) != oldMax || (uint16_t)(np["lockoutMin"] | 10) != oldLock) {
             policyChanged = true;
           }
         }
@@ -4704,9 +4742,7 @@ void setupWebServer() {
     if (xSemaphoreTake(asyncReqMutex, pdMS_TO_TICKS(200)) == pdTRUE) {
       for (uint8_t i = 0; i < MAX_AUTH_SESSIONS; i++) {
         if (!authSessions[i].active) continue;
-        bool match = (!tokHdr.isEmpty() && secureEquals(authSessions[i].token, tokHdr.c_str())) ||
-                     ((scopeStr.isEmpty() || scopeStr == "config") && !cfgCk.isEmpty() && secureEquals(authSessions[i].token, cfgCk.c_str())) ||
-                     ((scopeStr.isEmpty() || scopeStr == "player") && !plyCk.isEmpty() && secureEquals(authSessions[i].token, plyCk.c_str()));
+        bool match = (!tokHdr.isEmpty() && secureEquals(authSessions[i].token, tokHdr.c_str())) || ((scopeStr.isEmpty() || scopeStr == "config") && !cfgCk.isEmpty() && secureEquals(authSessions[i].token, cfgCk.c_str())) || ((scopeStr.isEmpty() || scopeStr == "player") && !plyCk.isEmpty() && secureEquals(authSessions[i].token, plyCk.c_str()));
         if (match) {
           authSessions[i].active = false;
           memset(authSessions[i].token, 0, sizeof(authSessions[i].token));
@@ -5257,6 +5293,137 @@ void setupWebServer() {
     }
   });
 
+  // GET /api/access — Returns all saved users + /db/access.json rules (for sdCard.html)
+  server.on("/api/access", ASYNC_GET, [](AsyncWebServerRequest *req) {
+    if (!isConfigAccessAuthorized(req)) {
+      req->send(401, "application/json", "{\"ok\":false,\"error\":\"Login required\",\"sessionExpired\":true}");
+      return;
+    }
+    if (!sdReady) {
+      req->send(503, "application/json", "{\"ok\":false,\"error\":\"SD card not mounted\"}");
+      return;
+    }
+
+    JsonDocument out(&psramAllocator);
+    out["ok"] = true;
+
+    // 1. Read saved users from Flash /config.json (releases fsMutex before touching SD)
+    JsonArray usersList = out["usersList"].to<JsonArray>();
+    populateUsersListFromConfig(usersList);
+
+    // 2. Read /db/access.json from SD card (auto-creates if missing)
+    JsonDocument accessDoc(&psramAllocator);
+    bool loadedAccess = false;
+    if (xSemaphoreTake(sdMutex, pdMS_TO_TICKS(1500)) == pdTRUE) {
+      ensureSdDirLocked(SD_DIR_DB);
+      if (!SD_MMC.exists(SD_ACCESS_PATH)) {
+        writeDefaultAccessJsonLocked();
+      }
+      File af = SD_MMC.open(SD_ACCESS_PATH, FILE_READ);
+      if (af) {
+        loadedAccess = (!deserializeJson(accessDoc, af) && accessDoc.is<JsonObject>());
+        af.close();
+      }
+      xSemaphoreGive(sdMutex);
+    }
+
+    if (loadedAccess && accessDoc["users"].is<JsonObject>()) {
+      out["access"].set(accessDoc.as<JsonObjectConst>());
+    } else {
+      JsonObject acc = out["access"].to<JsonObject>();
+      acc["schema"] = 1;
+      acc["updated"] = 0;
+      acc["users"].to<JsonObject>();
+    }
+
+    AsyncResponseStream *res = req->beginResponseStream("application/json");
+    res->addHeader("Cache-Control", "no-store");
+    serializeJson(out, *res);
+    req->send(res);
+  });
+
+  // GET /api/access/me — Returns effective permissions for logged-in Player user (ready for player.html)
+  server.on("/api/access/me", ASYNC_GET, [](AsyncWebServerRequest *req) {
+    JsonDocument out(&psramAllocator);
+
+    if (!authPolicy.requireLoginPlayer) {
+      out["ok"] = true;
+      out["loginRequired"] = false;
+      out["fullAccess"] = true;
+      out["username"] = "";
+      out["role"] = "";
+      AsyncResponseStream *res = req->beginResponseStream("application/json");
+      res->addHeader("Cache-Control", "no-store");
+      serializeJson(out, *res);
+      req->send(res);
+      return;
+    }
+
+    String authedUser;
+    bool authedAdmin = false;
+    if (!checkSessionForScope(req, SCOPE_PLAYER, &authedUser, &authedAdmin)) {
+      req->send(401, "application/json", "{\"ok\":false,\"error\":\"Login required\",\"sessionExpired\":true}");
+      return;
+    }
+
+    out["ok"] = true;
+    out["loginRequired"] = true;
+    out["username"] = authedUser;
+    out["role"] = authedAdmin ? "admin" : "standard";
+
+    String keyLower = authedUser;
+    keyLower.trim();
+    keyLower.toLowerCase();
+
+    bool hasRule = false;
+    JsonDocument accessDoc(&psramAllocator);
+    if (sdReady && xSemaphoreTake(sdMutex, pdMS_TO_TICKS(1500)) == pdTRUE) {
+      if (SD_MMC.exists(SD_ACCESS_PATH)) {
+        File af = SD_MMC.open(SD_ACCESS_PATH, FILE_READ);
+        if (af) {
+          if (!deserializeJson(accessDoc, af) && accessDoc["users"].is<JsonObject>()) {
+            JsonObject usersObj = accessDoc["users"].as<JsonObject>();
+            for (JsonPair kv : usersObj) {
+              if (strcasecmp(kv.key().c_str(), keyLower.c_str()) == 0 && kv.value().is<JsonObject>()) {
+                JsonObject rule = kv.value().as<JsonObject>();
+                out["fullAccess"] = false;
+                JsonArray fArr = out["folders"].to<JsonArray>();
+                if (rule["folders"].is<JsonArray>()) {
+                  for (JsonVariant v : rule["folders"].as<JsonArray>()) {
+                    if (v.is<const char *>()) fArr.add(v.as<const char *>());
+                  }
+                }
+                JsonArray pArr = out["playlists"].to<JsonArray>();
+                if (rule["playlists"].is<JsonArray>()) {
+                  for (JsonVariant v : rule["playlists"].as<JsonArray>()) {
+                    if (v.is<const char *>()) pArr.add(v.as<const char *>());
+                  }
+                }
+                hasRule = true;
+                break;
+              }
+            }
+          }
+          af.close();
+        }
+      }
+      xSemaphoreGive(sdMutex);
+    }
+
+    if (!hasRule) {
+      out["fullAccess"] = authedAdmin;
+      if (!authedAdmin) {
+        out["folders"].to<JsonArray>();
+        out["playlists"].to<JsonArray>();
+      }
+    }
+
+    AsyncResponseStream *res = req->beginResponseStream("application/json");
+    res->addHeader("Cache-Control", "no-store");
+    serializeJson(out, *res);
+    req->send(res);
+  });
+
   // ==========================================================================
   // D. SYSTEM, NETWORK, CONFIG, TIME & RESET ROUTES
   // ==========================================================================
@@ -5358,9 +5525,9 @@ void setupWebServer() {
   server.on(
     "/api/time/sync", ASYNC_POST, [](AsyncWebServerRequest *req) {
       if (!isConfigAccessAuthorized(req)) {
-      req->send(401, "application/json", "{\"ok\":false,\"error\":\"Login required\",\"sessionExpired\":true}");
-      return;
-    }
+        req->send(401, "application/json", "{\"ok\":false,\"error\":\"Login required\",\"sessionExpired\":true}");
+        return;
+      }
       JsonDocument doc(&psramAllocator);
       if (parseAndFreeSmallJson(req, doc)) {
         String srv1 = String(doc["ntpServer"] | (const char *)ntpServerBuf);
@@ -5397,13 +5564,13 @@ void setupWebServer() {
   server.on(
     "/api/users", ASYNC_POST, [](AsyncWebServerRequest *req) {
       if (!isConfigAccessAuthorized(req)) {
-      req->send(401, "application/json", "{\"ok\":false,\"error\":\"Login required\",\"sessionExpired\":true}");
-      return;
-    }
-    if (!isAdminVerifyAuthorized(req, true)) {
-      req->send(403, "application/json", "{\"ok\":false,\"error\":\"Admin verification required\",\"needAdminVerify\":true}");
-      return;
-    }
+        req->send(401, "application/json", "{\"ok\":false,\"error\":\"Login required\",\"sessionExpired\":true}");
+        return;
+      }
+      if (!isAdminVerifyAuthorized(req, true)) {
+        req->send(403, "application/json", "{\"ok\":false,\"error\":\"Admin verification required\",\"needAdminVerify\":true}");
+        return;
+      }
       JsonDocument in(&psramAllocator);
       if (!parseAndFreeSmallJson(req, in)) {
         req->send(400, "application/json", "{\"ok\":false,\"error\":\"Invalid JSON\"}");
@@ -5539,9 +5706,9 @@ void setupWebServer() {
     "/api/wifi/portal", ASYNC_POST,
     [](AsyncWebServerRequest *req) {
       if (!isConfigAccessAuthorized(req)) {
-      req->send(401, "application/json", "{\"ok\":false,\"error\":\"Login required\",\"sessionExpired\":true}");
-      return;
-    }
+        req->send(401, "application/json", "{\"ok\":false,\"error\":\"Login required\",\"sessionExpired\":true}");
+        return;
+      }
       bool forget = false;
       SmallJsonBody *buf = static_cast<SmallJsonBody *>(req->_tempObject);
       if (buf && !buf->overflow && buf->len > 0) {
@@ -5571,9 +5738,9 @@ void setupWebServer() {
   server.on(
     "/api/wifi/connect", ASYNC_POST, [](AsyncWebServerRequest *req) {
       if (!isConfigAccessAuthorized(req)) {
-      req->send(401, "application/json", "{\"ok\":false,\"error\":\"Login required\",\"sessionExpired\":true}");
-      return;
-    }
+        req->send(401, "application/json", "{\"ok\":false,\"error\":\"Login required\",\"sessionExpired\":true}");
+        return;
+      }
       JsonDocument doc(&psramAllocator);
       if (!parseAndFreeSmallJson(req, doc)) {
         req->send(400, "application/json", "{\"ok\":false,\"error\":\"Invalid JSON\"}");
@@ -5605,9 +5772,9 @@ void setupWebServer() {
   server.on(
     "/api/wifi/forget", ASYNC_POST, [](AsyncWebServerRequest *req) {
       if (!isConfigAccessAuthorized(req)) {
-      req->send(401, "application/json", "{\"ok\":false,\"error\":\"Login required\",\"sessionExpired\":true}");
-      return;
-    }
+        req->send(401, "application/json", "{\"ok\":false,\"error\":\"Login required\",\"sessionExpired\":true}");
+        return;
+      }
       JsonDocument doc(&psramAllocator);
       parseAndFreeSmallJson(req, doc);  // free body if present
       clearSavedWifiCredentials();
@@ -5622,7 +5789,8 @@ void setupWebServer() {
       req->send(401, "application/json", "{\"ok\":false,\"error\":\"Login required\",\"sessionExpired\":true}");
       return;
     }
-    uint32_t lr = 0; bool pl = false;
+    uint32_t lr = 0;
+    bool pl = false;
     if (isAuthLockedNow(lr, pl)) {
       req->send(423, "application/json", "{\"ok\":false,\"error\":\"Locked - physical restart required\"}");
       return;
@@ -5642,7 +5810,8 @@ void setupWebServer() {
       req->send(403, "application/json", "{\"ok\":false,\"error\":\"Admin verification required\",\"needAdminVerify\":true}");
       return;
     }
-    uint32_t lr = 0; bool pl = false;
+    uint32_t lr = 0;
+    bool pl = false;
     if (isAuthLockedNow(lr, pl)) {
       req->send(423, "application/json", "{\"ok\":false,\"error\":\"Locked - wait for timer or restart ESP32\"}");
       return;
@@ -5759,7 +5928,8 @@ void setupWebServer() {
       req->send(401, "application/json", "{\"ok\":false,\"error\":\"Login required\",\"sessionExpired\":true}");
       return;
     }
-    uint32_t lr = 0; bool pl = false;
+    uint32_t lr = 0;
+    bool pl = false;
     if (isAuthLockedNow(lr, pl)) {
       req->send(423, "application/json", "{\"ok\":false,\"error\":\"Locked - physical restart required\"}");
       return;
@@ -5834,6 +6004,7 @@ void setupWebServer() {
         inf.close();
         ok = true;
       }
+      writeDefaultAccessJsonLocked();
       readSdSpaceLocked(sdTotalBytesCached, sdUsedBytesCached);
       xSemaphoreGive(sdMutex);
     }

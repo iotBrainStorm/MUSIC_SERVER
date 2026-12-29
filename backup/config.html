@@ -7913,15 +7913,16 @@
         const selectedMs = Number($("perfInterval").value) || 0;
         if (!selectedMs) return;
 
-        // Full speed on Performance tab; gentle 15s refresh on other tabs (and skip spamming when offline)
-        const intervalMs =
-          activePane === "performance"
-            ? selectedMs
-            : Math.max(selectedMs, 15000);
+        // Full speed on Performance & Storage tabs; gentle 15s refresh on other tabs
+        const isLivePane =
+          activePane === "performance" || activePane === "storage";
+        const intervalMs = isLivePane
+          ? selectedMs
+          : Math.max(selectedMs, 15000);
 
         perfTimer = setInterval(() => {
           if (document.hidden) return;
-          if (!espOnline && activePane !== "performance") return;
+          if (!espOnline && !isLivePane) return;
           fetchTelemetry();
         }, intervalMs);
       }

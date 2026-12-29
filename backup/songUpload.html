@@ -6096,6 +6096,19 @@
       };
 
       // === Commit Upload: MP3(s) -> Folder Shard JSON -> Playlist JSONs -> index.json ===
+      let lastOledPushMs = 0;
+
+      function pushOledUpload(payload, force = false) {
+        const now = Date.now();
+        if (!force && now - lastOledPushMs < 400) return;
+        lastOledPushMs = now;
+        fetch("/api/oled/upload-progress", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...pinHdr() },
+          body: JSON.stringify(payload),
+        }).catch(() => {});
+      }
+
       async function cleanupUploadedFiles(paths) {
         const headers = pinHdr();
         if (activeVerifyToken && activeVerifyToken !== "offline_ok") {
@@ -6232,6 +6245,21 @@
               `Uploading (${i + 1}/${total}) ${useTurboPort ? "[Turbo :81] " : ""}${songPath}...`,
             );
 
+            const oledName = songPath.split("/").pop() || item.file.name;
+            pushOledUpload(
+              {
+                state: "progress",
+                name: oledName,
+                index: i + 1,
+                totalFiles: total,
+                songDone: 0,
+                songTotal: fileSize,
+                batchDone: uploadedBytes,
+                batchTotal: totalBatchBytes,
+              },
+              true,
+            );
+
             const resMp3 = await xhrUpload(
               songPath,
               item.file,
@@ -6245,6 +6273,17 @@
                 }
                 const currentBytes = uploadedBytes + fileSize * pClamped;
                 pushTotalProgress((currentBytes / totalBatchBytes) * 100);
+
+                pushOledUpload({
+                  state: "progress",
+                  name: oledName,
+                  index: i + 1,
+                  totalFiles: total,
+                  songDone: Math.round(fileSize * pClamped),
+                  songTotal: fileSize,
+                  batchDone: Math.round(currentBytes),
+                  batchTotal: totalBatchBytes,
+                });
 
                 const nowMs = performance.now();
                 if (nowMs - lastUiMs < 200 && p < 1) return;
@@ -6267,6 +6306,10 @@
             if (resMp3.aborted || uploadAborted) break;
 
             if (!resMp3.ok) {
+              pushOledUpload(
+                { state: "error", error: "MP3 upload failed" },
+                true,
+              );
               hideAllProgress();
               return log(
                 "Upload failed — check ESP32 connection or Admin verification.",
@@ -6277,6 +6320,20 @@
             uploadedPaths.push(songPath);
             uploadedMp3Bytes += fileSize;
             uploadedBytes += fileSize;
+
+            pushOledUpload(
+              {
+                state: "progress",
+                name: oledName,
+                index: i + 1,
+                totalFiles: total,
+                songDone: fileSize,
+                songTotal: fileSize,
+                batchDone: uploadedBytes,
+                batchTotal: totalBatchBytes,
+              },
+              true,
+            );
 
             if (multiMode) {
               setItemProgress(100, true, `${i + 1}/${total}`, true, true);
@@ -6298,6 +6355,7 @@
               );
               await cleanupUploadedFiles(uploadedPaths);
             }
+            pushOledUpload({ state: "cancel" }, true);
             hideAllProgress();
             log("Upload discarded. Queue preserved.", "dirty");
             return;
@@ -6341,6 +6399,7 @@
           }
 
           if (uploadAborted) {
+            pushOledUpload({ state: "cancel" }, true);
             hideAllProgress();
             log("Upload discarded during DB update.", "dirty");
             return;
@@ -6349,6 +6408,7 @@
           if (allJsonOk) {
             completedOk = true;
             pushTotalProgress(100, true, true);
+            pushOledUpload({ state: "done", uploaded: total, failed: 0 }, true);
             await new Promise((r) => setTimeout(r, 200));
 
             resetPendingModal(); // Close Discard modal if it was left open
@@ -6359,9 +6419,20 @@
               "ok",
             );
           } else {
+            pushOledUpload(
+              { state: "error", error: "DB JSON update failed" },
+              true,
+            );
             log("MP3(s) uploaded, but one or more JSON updates failed.", "err");
           }
         } catch (err) {
+          pushOledUpload(
+            {
+              state: "error",
+              error: String(err.message || "Upload error").slice(0, 21),
+            },
+            true,
+          );
           log(`Upload error: ${err.message}`, "err");
         } finally {
           await UploadAuth.endAdminVerify(vTok);

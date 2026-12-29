@@ -59,6 +59,7 @@ enum AuthScope : uint8_t {
   SCOPE_CONFIG = 2,
   SCOPE_UPLOAD = 3
 };
+struct OledUploadState;
 
 // ============================================================================
 // 1. HARDWARE PINS (ESP32-S3 N16R8 CAM) & SYSTEM LIMITS
@@ -266,6 +267,58 @@ uint64_t sdTotalBytesCached = 0;
 uint64_t sdUsedBytesCached = 0;
 unsigned long lastSdStatsRefreshMs = 0;
 
+// Shared 1-second RAM / PSRAM snapshot (used by OLED, /api/status, and WebSocket)
+uint32_t memHeapTotalCached = 0;
+uint32_t memHeapUsedCached = 0;
+uint32_t memHeapMinFreeCached = 0;
+uint32_t memPsramTotalCached = 0;
+uint32_t memPsramUsedCached = 0;
+unsigned long lastMemSampleMs = 0;
+portMUX_TYPE memMux = portMUX_INITIALIZER_UNLOCKED;
+
+uint8_t calcRoundedPct(uint64_t used, uint64_t total) {
+  if (total == 0) return 0;
+  long pct = lround(((double)used * 100.0) / (double)total);
+  if (pct < 0L) return 0;
+  if (pct > 100L) return 100;
+  return (uint8_t)pct;
+}
+
+void sampleMemoryStats() {
+  unsigned long now = millis();
+  if (memHeapTotalCached > 0 && (now - lastMemSampleMs < 1000UL)) return;
+  lastMemSampleMs = now;
+
+  uint32_t hTot = ESP.getHeapSize();
+  uint32_t hFree = ESP.getFreeHeap();
+  uint32_t hUsed = (hTot > hFree) ? (hTot - hFree) : 0;
+  uint32_t hMin = ESP.getMinFreeHeap();
+
+  uint32_t pTot = hasPsram ? ESP.getPsramSize() : 0;
+  uint32_t pFree = hasPsram ? ESP.getFreePsram() : 0;
+  uint32_t pUsed = (pTot > pFree) ? (pTot - pFree) : 0;
+
+  portENTER_CRITICAL(&memMux);
+  memHeapTotalCached = hTot;
+  memHeapUsedCached = hUsed;
+  memHeapMinFreeCached = hMin;
+  memPsramTotalCached = pTot;
+  memPsramUsedCached = pUsed;
+  portEXIT_CRITICAL(&memMux);
+}
+
+void readCachedMemory(uint32_t &hTot, uint32_t &hUsed, uint32_t &hMin,
+                      uint32_t &pTot, uint32_t &pUsed) {
+  if (memHeapTotalCached == 0) sampleMemoryStats();
+  portENTER_CRITICAL(&memMux);
+  hTot = memHeapTotalCached;
+  hUsed = memHeapUsedCached;
+  hMin = memHeapMinFreeCached;
+  pTot = memPsramTotalCached;
+  pUsed = memPsramUsedCached;
+  portEXIT_CRITICAL(&memMux);
+}
+
 // Active Playback / Stream Slot Table (protects playing files from overwrite/delete/rename)
 struct ActiveStreamSlot {
   bool inUse = false;
@@ -295,9 +348,26 @@ struct OledAlertState {
 OledAlertState oledAlert;
 volatile bool oledForceRedraw = false;
 unsigned long lastOledDrawMs = 0;
-uint8_t oledDashPage = 0;
-unsigned long lastOledPageFlipMs = 0;
 static char oledBootLog[3][22] = { "", "", "" };
+
+// Live Upload Progress State (drives dual-bar OLED Upload Screen)
+struct OledUploadState {
+  bool active = false;
+  bool batchManaged = false;
+  char songName[32] = "";
+  uint16_t fileIndex = 1;
+  uint16_t fileTotal = 1;
+  uint64_t songDone = 0;
+  uint64_t songTotal = 0;
+  uint64_t batchDone = 0;
+  uint64_t batchTotal = 0;
+  unsigned long lastUpdateMs = 0;
+};
+OledUploadState oledUpload;
+
+// Alert cooldown timers (prevents repeated alert spam)
+unsigned long lastTempAlertMs = 0;
+unsigned long lastHeapAlertMs = 0;
 
 // Unique per-boot token
 static char bootIdStr[12] = "00000000";
@@ -1031,24 +1101,271 @@ void drawOledAlertBox(const char *title, const char *l1, const char *l2, const c
   display.display();
 }
 
+// Compact speed formatter: "700.6K" or "1.2M" (never exceeds 6 chars)
+void formatCompactSpeed(uint32_t bps, char *buf, size_t sz) {
+  float kb = bps / 1024.0f;
+  if (kb >= 999.95f) {
+    snprintf(buf, sz, "%.1fM", bps / 1048576.0f);
+  } else {
+    snprintf(buf, sz, "%.1fK", kb);
+  }
+}
+
+// Compact size formatter for Upload Screen: "3.2M", "512K", "1.4G"
+void formatCompactSize(uint64_t bytes, char *buf, size_t sz) {
+  if (bytes >= 1073741824ULL) {
+    snprintf(buf, sz, "%.1fG", bytes / 1073741824.0f);
+  } else if (bytes >= 1048576ULL) {
+    snprintf(buf, sz, "%.1fM", bytes / 1048576.0f);
+  } else {
+    snprintf(buf, sz, "%luK", (unsigned long)(bytes / 1024ULL));
+  }
+}
+
+// Counts active clients (tracked HTTP/Turbo clients in last 3 min, WS, or active streams)
+uint8_t getActiveClientCount() {
+  uint8_t tracked = 0;
+  unsigned long now = millis();
+  if (asyncReqMutex && xSemaphoreTake(asyncReqMutex, pdMS_TO_TICKS(20)) == pdTRUE) {
+    for (int i = 0; i < MAX_TRACKED_CLIENTS; i++) {
+      if (!trackedClients[i].active) continue;
+      if (now - trackedClients[i].lastSeenMs > 180000UL) {
+        trackedClients[i].active = false;
+        continue;
+      }
+      tracked++;
+    }
+    xSemaphoreGive(asyncReqMutex);
+  }
+  uint8_t wsCnt = (uint8_t)ws.count();
+  uint8_t stCnt = (uint8_t)activeStreamCount;
+  uint8_t best = (tracked > wsCnt) ? tracked : wsCnt;
+  return (best > stCnt) ? best : stCnt;
+}
+
+// Updates OLED upload progress safely (non-blocking 5ms lock so upload speed is never slowed)
+void updateOledUploadProgress(const char *filePathOrName,
+                              uint16_t fileIdx, uint16_t fileTot,
+                              uint64_t sDone, uint64_t sTotal,
+                              uint64_t bDone, uint64_t bTotal,
+                              bool fromFrontend = false) {
+  if (!asyncReqMutex || xSemaphoreTake(asyncReqMutex, pdMS_TO_TICKS(5)) != pdTRUE) return;
+
+  oledUpload.active = true;
+  if (fromFrontend) oledUpload.batchManaged = true;
+  if (filePathOrName && filePathOrName[0]) {
+    const char *slash = strrchr(filePathOrName, '/');
+    const char *base = slash ? (slash + 1) : filePathOrName;
+    strncpy(oledUpload.songName, base, sizeof(oledUpload.songName) - 1);
+    oledUpload.songName[sizeof(oledUpload.songName) - 1] = '\0';
+  }
+  oledUpload.fileIndex = (fileIdx > 0) ? fileIdx : 1;
+  oledUpload.fileTotal = (fileTot >= oledUpload.fileIndex) ? fileTot : oledUpload.fileIndex;
+  oledUpload.songDone = sDone;
+  oledUpload.songTotal = sTotal;
+  oledUpload.batchDone = (bTotal > 0) ? bDone : sDone;
+  oledUpload.batchTotal = (bTotal > 0) ? bTotal : sTotal;
+  oledUpload.lastUpdateMs = millis();
+  oledForceRedraw = true;
+
+  xSemaphoreGive(asyncReqMutex);
+}
+
+void clearOledUploadProgress() {
+  if (!asyncReqMutex || xSemaphoreTake(asyncReqMutex, pdMS_TO_TICKS(50)) != pdTRUE) return;
+  oledUpload.active = false;
+  oledUpload.batchManaged = false;
+  oledUpload.songName[0] = '\0';
+  oledForceRedraw = true;
+  xSemaphoreGive(asyncReqMutex);
+}
+
+// Sleek Dual-Bar Upload Screen (Current Song bar + Total Batch bar)
+void drawOledUploadScreen(const OledUploadState &up) {
+  display.clearDisplay();
+  display.setTextSize(1);
+
+  // 1. Inverted Top Header: Up-arrow icon + "UP 3/12" + live speed right-aligned
+  display.fillRect(0, 0, 128, 12, SSD1306_WHITE);
+  // Crisp 5x5 upload arrow icon in black
+  display.fillTriangle(4, 2, 1, 6, 7, 6, SSD1306_BLACK);
+  display.fillRect(3, 6, 3, 4, SSD1306_BLACK);
+
+  display.setTextColor(SSD1306_BLACK);
+  display.setCursor(11, 2);
+  if (up.active) {
+    display.printf("UP %u/%u", (unsigned)up.fileIndex, (unsigned)up.fileTotal);
+  } else {
+    display.print("UPLOADING");
+  }
+
+  char spdBuf[10];
+  formatCompactSpeed(currentUploadBps, spdBuf, sizeof(spdBuf));
+  int spdX = 126 - (int)strlen(spdBuf) * 6;
+  display.setCursor(spdX, 2);
+  display.print(spdBuf);
+
+  display.setTextColor(SSD1306_WHITE);
+
+  // 2. Current Song Name (max 21 chars)
+  display.setCursor(0, 15);
+  if (up.songName[0] != '\0') {
+    char nameBuf[22];
+    strncpy(nameBuf, up.songName, 21);
+    nameBuf[21] = '\0';
+    display.print(nameBuf);
+  } else {
+    display.print("Receiving file...");
+  }
+
+  // Calculate percentages
+  uint8_t songPct = 0;
+  if (up.songTotal > 0) {
+    songPct = (uint8_t)((up.songDone * 100ULL) / up.songTotal);
+    if (songPct > 100) songPct = 100;
+  }
+  uint8_t totalPct = 0;
+  if (up.batchTotal > 0) {
+    totalPct = (uint8_t)((up.batchDone * 100ULL) / up.batchTotal);
+    if (totalPct > 100) totalPct = 100;
+  } else {
+    totalPct = songPct;
+  }
+
+  // 3. Bar 1: Current Song Progress
+  char sDoneStr[8], sTotStr[8], pctBuf[6];
+  formatCompactSize(up.songDone, sDoneStr, sizeof(sDoneStr));
+  formatCompactSize(up.songTotal, sTotStr, sizeof(sTotStr));
+
+  display.setCursor(0, 26);
+  if (up.songTotal > 0) {
+    display.printf("SONG %s/%s", sDoneStr, sTotStr);
+  } else {
+    display.print("SONG");
+  }
+  snprintf(pctBuf, sizeof(pctBuf), "%u%%", (unsigned)songPct);
+  display.setCursor(128 - (int)strlen(pctBuf) * 6, 26);
+  display.print(pctBuf);
+
+  display.drawRoundRect(0, 35, 128, 7, 2, SSD1306_WHITE);
+  if (up.songTotal > 0) {
+    int fillW = (int)((124UL * songPct) / 100UL);
+    if (fillW > 0) display.fillRect(2, 37, fillW, 3, SSD1306_WHITE);
+  } else {
+    // Animated bar fallback if size unknown (e.g. raw Port 81 upload without frontend metadata)
+    int pos = (int)((millis() / 40UL) % 96UL);
+    display.fillRect(2 + pos, 37, 28, 3, SSD1306_WHITE);
+  }
+
+  // 4. Bar 2: Total Batch Progress (slightly taller for visual hierarchy)
+  char bDoneStr[8], bTotStr[8];
+  formatCompactSize(up.batchDone, bDoneStr, sizeof(bDoneStr));
+  formatCompactSize(up.batchTotal, bTotStr, sizeof(bTotStr));
+
+  display.setCursor(0, 45);
+  if (up.batchTotal > 0) {
+    display.printf("ALL  %s/%s", bDoneStr, bTotStr);
+  } else {
+    display.print("TOTAL");
+  }
+  snprintf(pctBuf, sizeof(pctBuf), "%u%%", (unsigned)totalPct);
+  display.setCursor(128 - (int)strlen(pctBuf) * 6, 45);
+  display.print(pctBuf);
+
+  display.drawRoundRect(0, 54, 128, 9, 2, SSD1306_WHITE);
+  if (up.batchTotal > 0) {
+    int fillW = (int)((124UL * totalPct) / 100UL);
+    if (fillW > 0) display.fillRect(2, 56, fillW, 5, SSD1306_WHITE);
+  } else {
+    int pos = (int)((millis() / 60UL) % 96UL);
+    display.fillRect(2 + pos, 56, 28, 5, SSD1306_WHITE);
+  }
+
+  display.display();
+}
+
+// Live progress screen while cleaning SD card
+void drawOledSdFormatScreen() {
+  SdFormatProgress localFmt;
+  if (asyncReqMutex && xSemaphoreTake(asyncReqMutex, pdMS_TO_TICKS(30)) == pdTRUE) {
+    localFmt = sdFmtProg;
+    xSemaphoreGive(asyncReqMutex);
+  }
+
+  display.clearDisplay();
+  display.fillRect(0, 0, 128, 12, SSD1306_WHITE);
+  display.setTextSize(1);
+  display.setTextColor(SSD1306_BLACK);
+  display.setCursor(16, 2);
+  display.print("! CLEANING SD !");
+
+  display.setTextColor(SSD1306_WHITE);
+  display.setCursor(0, 17);
+  display.print(String(localFmt.phase).substring(0, 21));
+
+  display.setCursor(0, 30);
+  display.printf("Files: %lu / %lu", (unsigned long)localFmt.deleted, (unsigned long)localFmt.total);
+
+  char pctBuf[6];
+  snprintf(pctBuf, sizeof(pctBuf), "%u%%", (unsigned)localFmt.percent);
+  display.setCursor(128 - (int)strlen(pctBuf) * 6, 41);
+  display.print(pctBuf);
+
+  display.drawRoundRect(0, 51, 128, 10, 2, SSD1306_WHITE);
+  int w = (int)((124UL * localFmt.percent) / 100UL);
+  if (w > 0) display.fillRect(2, 53, w, 6, SSD1306_WHITE);
+  display.display();
+}
+
 void serviceOledDisplay() {
   if (!oledReady) return;
   unsigned long now = millis();
 
-  if (now - lastOledPageFlipMs >= 5000UL) {
-    lastOledPageFlipMs = now;
-    oledDashPage = (oledDashPage + 1) % 2;
-    oledForceRedraw = true;
+  // Check if an upload is active (with 6s safety auto-expire if browser disconnects)
+  OledUploadState localUp;
+  bool showUploadScreen = false;
+  if (asyncReqMutex && xSemaphoreTake(asyncReqMutex, pdMS_TO_TICKS(20)) == pdTRUE) {
+    if (oledUpload.active) {
+      if (!sdUploadSession.active && !turboUploadActive && (now - oledUpload.lastUpdateMs > 6000UL)) {
+        oledUpload.active = false;
+        oledUpload.batchManaged = false;
+      } else {
+        localUp = oledUpload;
+        showUploadScreen = true;
+      }
+    }
+    xSemaphoreGive(asyncReqMutex);
+  }
+  if (!showUploadScreen && (sdUploadSession.active || turboUploadActive)) {
+    showUploadScreen = true;  // Fallback if upload started without metadata
   }
 
-  bool transferBusy = (sdUploadSession.active || turboUploadActive || activeStreamCount > 0);
-  unsigned long refreshPeriod = (ufState == UF_WAIT_PRESS || ufState == UF_HOLDING) ? 200UL
-                                                                                    : (transferBusy ? 2500UL : 1000UL);
+  // Smooth refresh rate: fast during BOOT hold / Upload / SD Format, gentle during audio streaming
+  unsigned long refreshPeriod = 1000UL;
+  if (ufState == UF_WAIT_PRESS || ufState == UF_HOLDING) refreshPeriod = 200UL;
+  else if (showUploadScreen || sdFormatInProgress) refreshPeriod = 450UL;
+  else if (activeStreamCount > 0) refreshPeriod = 2000UL;
+
   if (!oledForceRedraw && (now - lastOledDrawMs < refreshPeriod)) return;
   oledForceRedraw = false;
   lastOledDrawMs = now;
 
-  // Priority 1: Explicit Alert
+  // Background health checks -> trigger important alerts automatically
+  float cpuTemp = temperatureRead();
+  if (cpuTemp >= 78.0f && (now - lastTempAlertMs >= 30000UL)) {
+    lastTempAlertMs = now;
+    char tBuf[22];
+    snprintf(tBuf, sizeof(tBuf), "CPU Temp: %.1f C", cpuTemp);
+    oledPostAlert("!! HIGH TEMP !!", tBuf, "Check cooling / airflow", "", 3500, true);
+  }
+  if (ESP.getFreeHeap() < 25000UL && ESP.getFreeHeap() >= CRITICAL_LOW_HEAP_BYTES && (now - lastHeapAlertMs >= 30000UL)) {
+    lastHeapAlertMs = now;
+    char hBuf[22];
+    snprintf(hBuf, sizeof(hBuf), "Free RAM: %lu KB", (unsigned long)(ESP.getFreeHeap() / 1024UL));
+    oledPostAlert("! LOW MEMORY !", hBuf, "Close extra tabs", "", 3000, true);
+  }
+
+  // Priority 1: Explicit Alert (Reboot, Upload Fail/Done, Temp, Low RAM, Auth Fail, etc.)
   OledAlertState localAlert;
   bool showLocalAlert = false;
   if (asyncReqMutex && xSemaphoreTake(asyncReqMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
@@ -1100,7 +1417,7 @@ void serviceOledDisplay() {
     return;
   }
 
-  // Priority 3: Critical Conditions
+  // Priority 3: Critical Conditions (Auth Lock, Flash Error, WiFi Disconnected)
   {
     uint32_t lockRemSec = 0;
     bool permLock = false;
@@ -1130,7 +1447,19 @@ void serviceOledDisplay() {
     return;
   }
 
-  // Priority 4: Normal Dashboard (Cycles Page 0: Network/Traffic <-> Page 1: RAM/PSRAM/SD)
+  // Priority 4: SD Clean / Format Progress Screen
+  if (sdFormatInProgress) {
+    drawOledSdFormatScreen();
+    return;
+  }
+
+  // Priority 5: Dual-Bar Upload Screen
+  if (showUploadScreen) {
+    drawOledUploadScreen(localUp);
+    return;
+  }
+
+  // Priority 6: Clean Single-Screen Main Dashboard
   display.clearDisplay();
   display.setTextSize(1);
   display.setTextColor(SSD1306_WHITE);
@@ -1140,67 +1469,82 @@ void serviceOledDisplay() {
   if (readCurrentLocalTime(&ti)) {
     static const char *MON[12] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun",
                                    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
-    display.setCursor(0, 3);
+    display.setCursor(0, 2);
     display.printf("%02d:%02d:%02d", ti.tm_hour, ti.tm_min, ti.tm_sec);
-    display.setCursor(55, 3);
+    display.setCursor(55, 2);
     display.printf("%02d %s", ti.tm_mday, MON[ti.tm_mon % 12]);
   } else {
-    display.setCursor(0, 3);
+    display.setCursor(0, 2);
     display.print("--:--:-- NTP WAIT");
   }
-  drawWifiSignalBars(112, 2, WiFi.RSSI());
-  display.drawFastHLine(0, 15, 128, SSD1306_WHITE);
+  drawWifiSignalBars(112, 1, WiFi.RSSI());
+  display.drawFastHLine(0, 13, 128, SSD1306_WHITE);
 
-  if (oledDashPage == 0) {
-    // Page 0: IP, mDNS, Live Upload/Download Speed & Clients
-    display.setCursor(0, 19);
-    display.print("IP: ");
-    display.print(WiFi.localIP().toString());
+  // 1st Line => RAM: 44%    PSR: 2%
+  uint32_t heapTot, heapUsed, heapMin, psrTot, psrUsed;
+  readCachedMemory(heapTot, heapUsed, heapMin, psrTot, psrUsed);
+  (void)heapMin;
+  uint8_t ramPct = calcRoundedPct(heapUsed, heapTot);
 
-    display.setCursor(0, 31);
-    display.print("MD: ");
-    if (netCfg.mdnsEnabled && mdnsRunning) {
-      String md = netCfg.mdnsHost + ".local";
-      display.print(md.substring(0, 17));
-    } else {
-      display.print("Disabled");
-    }
-    display.drawFastHLine(0, 43, 128, SSD1306_WHITE);
+  display.setCursor(0, 17);
+  display.printf("RAM: %u%%", (unsigned)ramPct);
 
-    uint32_t upK = currentUploadBps / 1024UL;
-    uint32_t dnK = currentDownloadBps / 1024UL;
-    display.setCursor(0, 48);
-    display.printf("U:%luK D:%luK", (unsigned long)upK, (unsigned long)dnK);
-    display.setCursor(86, 48);
-    display.printf("W:%u S:%u", (unsigned)ws.count(), (unsigned)activeStreamCount);
+  display.setCursor(72, 17);
+  if (hasPsram && psrTot > 0) {
+    uint8_t psrPct = calcRoundedPct(psrUsed, psrTot);
+    display.printf("PSR: %u%%", (unsigned)psrPct);
   } else {
-    // Page 1: RAM, PSRAM & SD Card Usage
-    uint32_t ramTotalK = ESP.getHeapSize() / 1024UL;
-    uint32_t ramUsedK = (ESP.getHeapSize() - ESP.getFreeHeap()) / 1024UL;
-    float psrTotalM = hasPsram ? (ESP.getPsramSize() / 1048576.0f) : 0.0f;
-    float psrUsedM = hasPsram ? ((ESP.getPsramSize() - ESP.getFreePsram()) / 1048576.0f) : 0.0f;
-
-    display.setCursor(0, 19);
-    display.printf("RAM:%lu/%luK", (unsigned long)ramUsedK, (unsigned long)ramTotalK);
-
-    display.setCursor(0, 30);
-    if (hasPsram) display.printf("PSR:%.1f/%.1fM WS:%u", psrUsedM, psrTotalM, (unsigned)ws.count());
-    else display.printf("PSR:OFF      WS:%u", (unsigned)ws.count());
-
-    display.setCursor(0, 41);
-    if (sdReady && sdTotalBytesCached > 0) {
-      float sdUsedG = sdUsedBytesCached / 1073741824.0f;
-      float sdTotalG = sdTotalBytesCached / 1073741824.0f;
-      display.printf("SD :%.1f/%.1fGB", sdUsedG, sdTotalG);
-      int pct = (int)((sdUsedBytesCached * 100ULL) / sdTotalBytesCached);
-      if (pct > 100) pct = 100;
-      display.drawRect(0, 53, 128, 9, SSD1306_WHITE);
-      int w = (124 * pct) / 100;
-      if (w > 0) display.fillRect(2, 55, w, 5, SSD1306_WHITE);
-    } else {
-      display.print("SD : NOT MOUNTED");
-    }
+    display.print("PSR: OFF");
   }
+
+  // 2nd Line => SD: 1.4/59.5GB  2%
+  if (sdReady && sdTotalBytesCached > 0) {
+    float sdUsedG = sdUsedBytesCached / 1073741824.0f;
+    float sdTotalG = sdTotalBytesCached / 1073741824.0f;
+    uint8_t sdPct = calcRoundedPct(sdUsedBytesCached, sdTotalBytesCached);
+
+    display.setCursor(0, 29);
+    display.printf("SD: %.1f/%.1fGB", sdUsedG, sdTotalG);
+
+    char sdPctBuf[8];
+    snprintf(sdPctBuf, sizeof(sdPctBuf), sdPct >= 95 ? "!%u%%" : "%u%%", (unsigned)sdPct);
+    display.setCursor(128 - (int)strlen(sdPctBuf) * 6, 29);
+    display.print(sdPctBuf);
+  } else {
+    // Highlighted alert bar on SD row (keeps IP visible below!)
+    display.fillRoundRect(0, 27, 128, 11, 2, SSD1306_WHITE);
+    display.setTextColor(SSD1306_BLACK);
+    display.setCursor(14, 29);
+    display.print("! SD NOT MOUNTED !");
+    display.setTextColor(SSD1306_WHITE);
+  }
+
+  // 3rd Line => U:700.6K  D:900.6K  [3] (active clients highlighted)
+  char upStr[10], dnStr[10];
+  formatCompactSpeed(currentUploadBps, upStr, sizeof(upStr));
+  formatCompactSpeed(currentDownloadBps, dnStr, sizeof(dnStr));
+
+  display.setCursor(0, 41);
+  display.printf("U:%s", upStr);
+  display.setCursor(54, 41);
+  display.printf("D:%s", dnStr);
+
+  uint8_t clients = getActiveClientCount();
+  char cliBuf[5];
+  snprintf(cliBuf, sizeof(cliBuf), "%u", (unsigned)clients);
+  int textW = (int)strlen(cliBuf) * 6;
+  int badgeW = (textW + 6 < 13) ? 13 : (textW + 6);
+  int badgeX = 128 - badgeW;
+  display.fillRoundRect(badgeX, 39, badgeW, 11, 2, SSD1306_WHITE);
+  display.setTextColor(SSD1306_BLACK);
+  display.setCursor(badgeX + (badgeW - textW) / 2, 41);
+  display.print(cliBuf);
+  display.setTextColor(SSD1306_WHITE);
+
+  // 4th Line => IP: 192.168.0.241
+  display.setCursor(0, 54);
+  display.print("IP: ");
+  display.print(WiFi.localIP().toString());
 
   display.display();
 }
@@ -1717,7 +2061,7 @@ bool wipeSdDirContentsRealtime(const String &dirPath, const char *phaseLabel,
 
 void sdFormatWorkerTask(void *param) {
   (void)param;
-  oledPostAlert("CLEANING SD", "Scanning /songs & /db", "FAT32 kept intact", "", 0, true);
+  oledForceRedraw = true;
   setSdFmtProgress(SDFMT_RUNNING, "Scanning /songs and /db...", "", 0, 0, 2);
 
   uint32_t totalFiles = countSdEntriesInDir(SD_DIR_SONGS) + countSdEntriesInDir(SD_DIR_DB);
@@ -3349,6 +3693,7 @@ void abortSdUploadIfOwner(AsyncWebServerRequest *req) {
   sdUploadSession.active = false;
   sdUploadSession.owner = nullptr;
   freeFastSdUploadBuffers();
+  clearOledUploadProgress();
   Serial.printf("[SD-UP] Aborted & cleaned: %s\n", sdUploadSession.tmpPath);
 }
 
@@ -3462,7 +3807,11 @@ void handleSdRawUploadBody(AsyncWebServerRequest *req, uint8_t *data, size_t len
       strncpy(sdUploadSession.errorMsg, "Failed to start SD writer task", sizeof(sdUploadSession.errorMsg) - 1);
       return;
     }
+
     sdUploadSession.taskStarted = true;
+    if (!oledUpload.batchManaged && strncmp(sdUploadSession.finalPath, "/songs/", 7) == 0) {
+      updateOledUploadProgress(sdUploadSession.finalPath, 1, 1, 0, total, 0, total, false);
+    }
   }
 
   if (len == 0 || !sdUploadSession.active || sdUploadSession.owner != req || sdUploadSession.failed || sdUploadSession.aborted) {
@@ -3511,6 +3860,17 @@ void handleSdRawUploadBody(AsyncWebServerRequest *req, uint8_t *data, size_t len
     }
     off += chunk;
     sdUploadSession.bytesReceived += chunk;
+  }
+
+  if (!oledUpload.batchManaged && strncmp(sdUploadSession.finalPath, "/songs/", 7) == 0) {
+    static unsigned long lastUpOledTick = 0;
+    unsigned long nowTick = millis();
+    if (nowTick - lastUpOledTick >= 250UL) {
+      lastUpOledTick = nowTick;
+      updateOledUploadProgress(sdUploadSession.finalPath, 1, 1,
+                               sdUploadSession.bytesReceived, sdUploadSession.expectedTotal,
+                               sdUploadSession.bytesReceived, sdUploadSession.expectedTotal, false);
+    }
   }
 }
 
@@ -3592,10 +3952,21 @@ void finalizeSdRawUpload(AsyncWebServerRequest *req) {
       loadPlayerSettingsFromSd();
     }
     notifyStorage();
+    if (!oledUpload.batchManaged && finalPath.startsWith("/songs/")) {
+      clearOledUploadProgress();
+      oledPostAlert("UPLOAD COMPLETE", "Saved to SD card",
+                    String(finalPath.substring(finalPath.lastIndexOf('/') + 1)).substring(0, 21).c_str(),
+                    "", 2500, false);
+    }
     out["path"] = finalPath;
     out["bytes"] = (uint32_t)bytes;
   } else {
     Serial.printf("[SD-UP] FAIL (%d) %s -> %s\n", errCode, finalPath.c_str(), errMsg.c_str());
+    clearOledUploadProgress();
+    oledPostAlert("! UPLOAD FAILED !",
+                  errMsg.substring(0, 21).c_str(),
+                  String(finalPath.substring(finalPath.lastIndexOf('/') + 1)).substring(0, 21).c_str(),
+                  "", 4000, true);
     out["error"] = errMsg.isEmpty() ? "SD upload failed" : errMsg;
   }
 
@@ -4252,12 +4623,8 @@ void onWsEvent(AsyncWebSocket *srv, AsyncWebSocketClient *client,
 
 void buildTelemetryJson(JsonDocument &d) {
   bool connected = (WiFi.status() == WL_CONNECTED);
-  uint32_t totalHeap = ESP.getHeapSize();
-  uint32_t freeHeap = ESP.getFreeHeap();
-  uint32_t usedHeap = (totalHeap > freeHeap) ? (totalHeap - freeHeap) : 0;
-  uint32_t psramTotal = hasPsram ? ESP.getPsramSize() : 0;
-  uint32_t psramFree = hasPsram ? ESP.getFreePsram() : 0;
-  uint32_t psramUsed = (psramTotal > psramFree) ? (psramTotal - psramFree) : 0;
+  uint32_t totalHeap, usedHeap, minFreeHeap, psramTotal, psramUsed;
+  readCachedMemory(totalHeap, usedHeap, minFreeHeap, psramTotal, psramUsed);
   int rssi = connected ? WiFi.RSSI() : -100;
   int sigPct = !connected ? 0 : (rssi <= -100 ? 0 : (rssi >= -50 ? 100 : 2 * (rssi + 100)));
 
@@ -4296,7 +4663,7 @@ void buildTelemetryJson(JsonDocument &d) {
   // Memory & Storage in BYTES (config.html runs fmtBytes() on these)
   d["ramUsed"] = usedHeap;
   d["ramTotal"] = totalHeap;
-  d["ramMinFree"] = ESP.getMinFreeHeap();
+  d["ramMinFree"] = minFreeHeap;
   d["psramUsed"] = psramUsed;
   d["psramTotal"] = psramTotal;
   d["spiffsUsed"] = fsUsedBytes();
@@ -4344,10 +4711,13 @@ void serviceWebSocketTelemetry() {
   d["downloadBps"] = (uint32_t)currentDownloadBps;
   d["uploadKbps"] = roundf((currentUploadBps / 1024.0f) * 10.0f) / 10.0f;
   d["downloadKbps"] = roundf((currentDownloadBps / 1024.0f) * 10.0f) / 10.0f;
-  d["ramUsedKb"] = (ESP.getHeapSize() - ESP.getFreeHeap()) / 1024;
-  d["ramTotalKb"] = ESP.getHeapSize() / 1024;
-  d["psramUsedKb"] = hasPsram ? ((ESP.getPsramSize() - ESP.getFreePsram()) / 1024) : 0;
-  d["psramTotalKb"] = hasPsram ? (ESP.getPsramSize() / 1024) : 0;
+  uint32_t heapTot, heapUsed, heapMin, psrTot, psrUsed;
+  readCachedMemory(heapTot, heapUsed, heapMin, psrTot, psrUsed);
+  (void)heapMin;
+  d["ramUsedKb"] = heapUsed / 1024;
+  d["ramTotalKb"] = heapTot / 1024;
+  d["psramUsedKb"] = psrUsed / 1024;
+  d["psramTotalKb"] = psrTot / 1024;
   d["sdOk"] = sdReady;
   d["sdUsedMb"] = roundf((sdUsedBytesCached / 1048576.0f) * 10.0f) / 10.0f;
   d["sdTotalMb"] = roundf((sdTotalBytesCached / 1048576.0f) * 10.0f) / 10.0f;
@@ -4598,6 +4968,15 @@ void setupWebServer() {
           rem = (authPolicy.maxAttempts == 0) ? 99
                                               : ((authFailedAttempts >= authPolicy.maxAttempts) ? 0 : (authPolicy.maxAttempts - authFailedAttempts));
           xSemaphoreGive(asyncReqMutex);
+        }
+        if (!nowLocked && !roleDenied) {
+          char l2[22];
+          if (authPolicy.maxAttempts == 0) {
+            snprintf(l2, sizeof(l2), "Invalid credentials");
+          } else {
+            snprintf(l2, sizeof(l2), "Left: %u attempts", (unsigned)rem);
+          }
+          oledPostAlert("! LOGIN FAILED !", user.substring(0, 21).c_str(), l2, "", 2500, true);
         }
         out["ok"] = false;
         out["locked"] = nowLocked;
@@ -5135,6 +5514,49 @@ void setupWebServer() {
     },
     nullptr,
     handleSdRawUploadBody);
+
+  // POST /api/oled/upload-progress — Drives dual-bar Upload UI (Port 80 & Port 81 Turbo)
+  server.on(
+    "/api/oled/upload-progress", ASYNC_POST,
+    [](AsyncWebServerRequest *req) {
+      if (!isConfigAccessAuthorized(req)) {
+        req->send(401, "application/json", "{\"ok\":false}");
+        return;
+      }
+      JsonDocument in(&psramAllocator);
+      if (!parseAndFreeSmallJson(req, in)) {
+        req->send(400, "application/json", "{\"ok\":false}");
+        return;
+      }
+
+      const char *state = in["state"] | "progress";
+      if (strcmp(state, "done") == 0) {
+        clearOledUploadProgress();
+        uint16_t okCnt = in["uploaded"] | 0;
+        uint16_t failCnt = in["failed"] | 0;
+        char l1[22], l2[22];
+        snprintf(l1, sizeof(l1), "Uploaded: %u files", (unsigned)okCnt);
+        snprintf(l2, sizeof(l2), failCnt > 0 ? "Failed: %u" : "All saved to SD", (unsigned)failCnt);
+        oledPostAlert(failCnt > 0 ? "UPLOAD FINISHED" : "UPLOAD COMPLETE", l1, l2, "", 3500, failCnt > 0);
+      } else if (strcmp(state, "error") == 0) {
+        clearOledUploadProgress();
+        oledPostAlert("! UPLOAD ERROR !", in["error"] | "Transfer stopped", "", "", 4000, true);
+      } else if (strcmp(state, "cancel") == 0) {
+        clearOledUploadProgress();
+      } else {
+        updateOledUploadProgress(
+          in["name"] | "",
+          in["index"] | 1,
+          in["totalFiles"] | 1,
+          in["songDone"] | 0ULL,
+          in["songTotal"] | 0ULL,
+          in["batchDone"] | 0ULL,
+          in["batchTotal"] | 0ULL,
+          true);
+      }
+      req->send(200, "application/json", "{\"ok\":true}");
+    },
+    nullptr, handleSmallJsonBody);
 
   // POST /api/mkdir?path=songs/<folder>
   server.on("/api/mkdir", ASYNC_POST, [](AsyncWebServerRequest *req) {
@@ -6307,6 +6729,7 @@ void loop() {
   serviceNotifyStorage();
   serviceTrafficAndLeds();
   serviceUploadForgetButton();
+  sampleMemoryStats();
   serviceWebSocketTelemetry();
   serviceOledDisplay();
 

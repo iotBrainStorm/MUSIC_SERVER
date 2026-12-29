@@ -1207,12 +1207,19 @@ void drawOledUploadScreen(const OledUploadState &up) {
 
   display.setTextColor(SSD1306_WHITE);
 
-  // 2. Current Song Name (max 21 chars)
+  // 2. Current Song Name (max 21 chars, trailing ".." when too long)
   display.setCursor(0, 15);
   if (up.songName[0] != '\0') {
     char nameBuf[22];
-    strncpy(nameBuf, up.songName, 21);
-    nameBuf[21] = '\0';
+    size_t nameLen = strlen(up.songName);
+    if (nameLen > 21) {
+      memcpy(nameBuf, up.songName, 19);
+      nameBuf[19] = '.';
+      nameBuf[20] = '.';
+      nameBuf[21] = '\0';
+    } else {
+      memcpy(nameBuf, up.songName, nameLen + 1);
+    }
     display.print(nameBuf);
   } else {
     display.print("Receiving file...");
@@ -1239,7 +1246,7 @@ void drawOledUploadScreen(const OledUploadState &up) {
 
   display.setCursor(0, 26);
   if (up.songTotal > 0) {
-    display.printf("SONG %s/%s", sDoneStr, sTotStr);
+    display.printf("%s/%s", sDoneStr, sTotStr);
   } else {
     display.print("SONG");
   }
@@ -1264,7 +1271,7 @@ void drawOledUploadScreen(const OledUploadState &up) {
 
   display.setCursor(0, 45);
   if (up.batchTotal > 0) {
-    display.printf("ALL  %s/%s", bDoneStr, bTotStr);
+    display.printf("%s/%s", bDoneStr, bTotStr);
   } else {
     display.print("TOTAL");
   }
@@ -1480,7 +1487,7 @@ void serviceOledDisplay() {
   drawWifiSignalBars(112, 1, WiFi.RSSI());
   display.drawFastHLine(0, 13, 128, SSD1306_WHITE);
 
-  // 1st Line => RAM: 44%    PSR: 2%
+  // 1st Line => RAM: 44%            PSR: 2% (right-aligned like SD %)
   uint32_t heapTot, heapUsed, heapMin, psrTot, psrUsed;
   readCachedMemory(heapTot, heapUsed, heapMin, psrTot, psrUsed);
   (void)heapMin;
@@ -1489,13 +1496,15 @@ void serviceOledDisplay() {
   display.setCursor(0, 17);
   display.printf("RAM: %u%%", (unsigned)ramPct);
 
-  display.setCursor(72, 17);
+  char psrBuf[12];
   if (hasPsram && psrTot > 0) {
     uint8_t psrPct = calcRoundedPct(psrUsed, psrTot);
-    display.printf("PSR: %u%%", (unsigned)psrPct);
+    snprintf(psrBuf, sizeof(psrBuf), "PSR: %u%%", (unsigned)psrPct);
   } else {
-    display.print("PSR: OFF");
+    snprintf(psrBuf, sizeof(psrBuf), "PSR: OFF");
   }
+  display.setCursor(128 - (int)strlen(psrBuf) * 6, 17);
+  display.print(psrBuf);
 
   // 2nd Line => SD: 1.4/59.5GB  2%
   if (sdReady && sdTotalBytesCached > 0) {
@@ -1519,15 +1528,12 @@ void serviceOledDisplay() {
     display.setTextColor(SSD1306_WHITE);
   }
 
-  // 3rd Line => U:700.6K  D:900.6K  [3] (active clients highlighted)
-  char upStr[10], dnStr[10];
-  formatCompactSpeed(currentUploadBps, upStr, sizeof(upStr));
+  // 3rd Line => D: 900.6K/s             [3] (download speed only)
+  char dnStr[10];
   formatCompactSpeed(currentDownloadBps, dnStr, sizeof(dnStr));
 
   display.setCursor(0, 41);
-  display.printf("U:%s", upStr);
-  display.setCursor(54, 41);
-  display.printf("D:%s", dnStr);
+  display.printf("DL: %s/s", dnStr);
 
   uint8_t clients = getActiveClientCount();
   char cliBuf[5];
@@ -5032,10 +5038,8 @@ void setupWebServer() {
       String nonce = String(in["nonce"] | "");
       String proof = String(in["proof"] | "");
       String proofLegacy = String(in["proofLegacy"] | "");
-      String reqRole = String(in["requiredRole"] | "admin");
       user.trim();
-      reqRole.toLowerCase();
-      bool needAdmin = (reqRole != "standard");
+      bool needAdmin = true;  // Verify tokens grant admin actions; always require admin role
 
       if (!consumeAuthNonce(nonce.c_str())) {
         req->send(400, "application/json", "{\"ok\":false,\"error\":\"Challenge expired. Please retry.\"}");

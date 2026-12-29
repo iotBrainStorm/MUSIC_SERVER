@@ -260,12 +260,27 @@ uint64_t rxDownloadBytesAccum = 0;
 volatile uint32_t currentUploadBps = 0;
 volatile uint32_t currentDownloadBps = 0;
 
-// SD Card Runtime State
+// SD Card Runtime State (64-bit values protected by sdStatMux against torn reads across cores)
 bool sdReady = false;
 const char *sdCardTypeStr = "NONE";
 uint64_t sdTotalBytesCached = 0;
 uint64_t sdUsedBytesCached = 0;
 unsigned long lastSdStatsRefreshMs = 0;
+portMUX_TYPE sdStatMux = portMUX_INITIALIZER_UNLOCKED;
+
+void updateCachedSdStats(uint64_t totalB, uint64_t usedB) {
+  portENTER_CRITICAL(&sdStatMux);
+  sdTotalBytesCached = totalB;
+  sdUsedBytesCached = usedB;
+  portEXIT_CRITICAL(&sdStatMux);
+}
+
+void readCachedSdStats(uint64_t &totalOut, uint64_t &usedOut) {
+  portENTER_CRITICAL(&sdStatMux);
+  totalOut = sdTotalBytesCached;
+  usedOut = sdUsedBytesCached;
+  portEXIT_CRITICAL(&sdStatMux);
+}
 
 // Shared 1-second RAM / PSRAM snapshot (used by OLED, /api/status, and WebSocket)
 uint32_t memHeapTotalCached = 0;
@@ -369,6 +384,9 @@ OledUploadState oledUpload;
 unsigned long lastTempAlertMs = 0;
 unsigned long lastHeapAlertMs = 0;
 
+// Cached saved WiFi SSID (avoids opening NVS every second on OLED when disconnected)
+static char savedSsidCache[33] = "";
+
 // Unique per-boot token
 static char bootIdStr[12] = "00000000";
 
@@ -405,6 +423,7 @@ static char tzIanaBuf[40] = "Asia/Kolkata";
 float tzOffsetHours = 5.5f;
 long gmtOffsetSec = 19800L;
 String lastSyncTimeStr = "Never";
+bool sntpConfigured = false;
 
 // ============================================================================
 // 7. VOLATILE FLAGS & NON-BLOCKING STATE MACHINES
@@ -506,16 +525,16 @@ struct FsFileUploadSession {
 };
 FsFileUploadSession fsUploadSession;
 
-// High-Speed Async SD Upload Session (512 KB PSRAM Ring Buffer + Core 1 DMA Writer)
+// High-Speed Async SD Upload Session (Persistent 512 KB PSRAM Ring Buffer + Core 1 DMA Writer)
 static constexpr size_t SD_UP_RING_SIZE = 512 * 1024;  // 512 KB PSRAM buffer (power of 2)
 static constexpr size_t SD_UP_DMA_CHUNK = 32768;       // 32 KB aligned internal DMA write block
 
 struct FastSdUpload {
-  bool active = false;
+  volatile bool active = false;
   AsyncWebServerRequest *owner = nullptr;
 
-  uint8_t *ringBuf = nullptr;  // Persistent 512 KB PSRAM ring buffer
-  uint8_t *dmaBuf = nullptr;   // Persistent 32 KB internal DMA buffer
+  uint8_t *ringBuf = nullptr;  // Persistent 512 KB PSRAM ring buffer (allocated once)
+  uint8_t *dmaBuf = nullptr;   // Persistent 32 KB internal DMA buffer (allocated once)
   portMUX_TYPE ringMux = portMUX_INITIALIZER_UNLOCKED;
   volatile size_t head = 0;
   volatile size_t tail = 0;
@@ -524,7 +543,8 @@ struct FastSdUpload {
   volatile bool finished = false;
   volatile bool aborted = false;
   volatile bool failed = false;
-  bool taskStarted = false;
+  volatile bool taskStarted = false;
+  volatile bool cleanupPending = false;
   int errorCode = 200;
   char errorMsg[80] = "";
 
@@ -540,11 +560,11 @@ struct FastSdUpload {
 };
 FastSdUpload sdUploadSession;
 
-// Lightweight fixed buffer for tiny JSON POSTs
+// Lightweight fixed buffer for tiny JSON POSTs (allocated via malloc/free for ESPAsyncWebServer compatibility)
 struct SmallJsonBody {
   char data[MAX_SMALL_JSON_BYTES + 1];
-  size_t len = 0;
-  bool overflow = false;
+  size_t len;
+  bool overflow;
 };
 
 // ============================================================================
@@ -717,13 +737,14 @@ void touchClientActivity(AsyncWebServerRequest *req, const char *activity) {
 // 8. FORWARD DECLARATIONS
 // ============================================================================
 void setupWebServer();
-bool syncTime();
+bool syncTime(bool forceReconfig = false);
 void startOrRefreshMdns();
 bool readCurrentLocalTime(struct tm *ti);
 bool getSavedWifiCredentials(String &ssid, String &pass);
 void loadPlayerSettingsFromSd();
 bool isAuthLockedNow(uint32_t &remainingSecOut, bool &permanentOut);
 bool isAdminRoleEntry(JsonObjectConst u);
+void serviceSdUploadCleanup();
 
 // ============================================================================
 // 9. CRASH GUARD, RGB LED, TRAFFIC LEDS, BUZZER & THROUGHPUT MONITOR
@@ -835,8 +856,6 @@ void beepShort(uint8_t count = 1) {
 }
 
 // Maps live throughput (bytes/sec) to LED half-period in ms.
-// fastMode=true (Blue download/transmit): 15 ms (rapid flicker) to 110 ms
-// fastMode=false (Upload):                20 ms (rapid flicker) to 160 ms
 uint16_t speedToBlinkIntervalMs(uint32_t bps, bool fastMode = false) {
   if (bps == 0) return 0;
   const uint32_t maxBps = 524288UL;  // 512 KB/s ceiling for maximum blink speed
@@ -849,11 +868,7 @@ uint16_t speedToBlinkIntervalMs(uint32_t bps, bool fastMode = false) {
   return (uint16_t)((float)maxMs - ratio * (float)(maxMs - minMs));
 }
 
-// Samples throughput every 100 ms & drives external LEDs + onboard RGB LED:
-//   - Upload speed color: Yellow (<100 KB/s) -> Orange (100-300 KB/s) -> Magenta (>300 KB/s)
-//   - Download / data transmit: Fast Bright Blue
-//   - Both simultaneously: Fast Cyan
-//   - Song saved confirmation: Green pulse (handled by serviceNotifyStorage)
+// Samples throughput every 100 ms & drives external LEDs + onboard RGB LED
 void serviceTrafficAndLeds() {
   if (portalActive) return;
   unsigned long now = millis();
@@ -920,7 +935,6 @@ void serviceTrafficAndLeds() {
   if (notifyStorageOffAt != 0 || ufState == UF_HOLDING) return;
 
   bool uploading = (upPeriod > 0);
-  // bool downloading = (dnPeriod > 0);
   bool downloading = false;  // Only GPIO 2 small blue LED blinks during streaming
 
   if (!uploading && !downloading) {
@@ -962,7 +976,9 @@ void serviceTrafficAndLeds() {
 void oledShowBoot(const char *msg, uint8_t progressPct = 0) {
   if (!oledReady) return;
   strncpy(oledBootLog[0], oledBootLog[1], sizeof(oledBootLog[0]) - 1);
+  oledBootLog[0][sizeof(oledBootLog[0]) - 1] = '\0';
   strncpy(oledBootLog[1], oledBootLog[2], sizeof(oledBootLog[1]) - 1);
+  oledBootLog[1][sizeof(oledBootLog[1]) - 1] = '\0';
   strncpy(oledBootLog[2], msg, sizeof(oledBootLog[2]) - 1);
   oledBootLog[2][sizeof(oledBootLog[2]) - 1] = '\0';
 
@@ -1018,12 +1034,10 @@ void oledShowApMode() {
   display.print("!! AP SETUP MODE !!");
   display.setTextColor(SSD1306_WHITE);
   display.setCursor(0, 18);
-  display.print("SSID: ");
-  display.print(netCfg.apName.substring(0, 15));
+  display.printf("SSID: %.15s", netCfg.apName.c_str());
   display.setCursor(0, 29);
-  display.print("PASS: ");
-  if (netCfg.apPass.length() >= 8) display.print(netCfg.apPass.substring(0, 15));
-  else display.print("(OPEN)");
+  if (netCfg.apPass.length() >= 8) display.printf("PASS: %.15s", netCfg.apPass.c_str());
+  else display.print("PASS: (OPEN)");
   display.setCursor(0, 41);
   display.print("OPEN: 192.168.4.1");
   display.setCursor(0, 53);
@@ -1187,7 +1201,6 @@ void drawOledUploadScreen(const OledUploadState &up) {
 
   // 1. Inverted Top Header: Up-arrow icon + "UP 3/12" + live speed right-aligned
   display.fillRect(0, 0, 128, 12, SSD1306_WHITE);
-  // Crisp 5x5 upload arrow icon in black
   display.fillTriangle(4, 2, 1, 6, 7, 6, SSD1306_BLACK);
   display.fillRect(3, 6, 3, 4, SSD1306_BLACK);
 
@@ -1259,7 +1272,6 @@ void drawOledUploadScreen(const OledUploadState &up) {
     int fillW = (int)((124UL * songPct) / 100UL);
     if (fillW > 0) display.fillRect(2, 37, fillW, 3, SSD1306_WHITE);
   } else {
-    // Animated bar fallback if size unknown (e.g. raw Port 81 upload without frontend metadata)
     int pos = (int)((millis() / 40UL) % 96UL);
     display.fillRect(2 + pos, 37, 28, 3, SSD1306_WHITE);
   }
@@ -1308,7 +1320,7 @@ void drawOledSdFormatScreen() {
 
   display.setTextColor(SSD1306_WHITE);
   display.setCursor(0, 17);
-  display.print(String(localFmt.phase).substring(0, 21));
+  display.printf("%.21s", localFmt.phase);
 
   display.setCursor(0, 30);
   display.printf("Files: %lu / %lu", (unsigned long)localFmt.deleted, (unsigned long)localFmt.total);
@@ -1365,10 +1377,11 @@ void serviceOledDisplay() {
     snprintf(tBuf, sizeof(tBuf), "CPU Temp: %.1f C", cpuTemp);
     oledPostAlert("!! HIGH TEMP !!", tBuf, "Check cooling / airflow", "", 3500, true);
   }
-  if (ESP.getFreeHeap() < 25000UL && ESP.getFreeHeap() >= CRITICAL_LOW_HEAP_BYTES && (now - lastHeapAlertMs >= 30000UL)) {
+  uint32_t freeHeap = ESP.getFreeHeap();
+  if (freeHeap < 25000UL && freeHeap >= CRITICAL_LOW_HEAP_BYTES && (now - lastHeapAlertMs >= 30000UL)) {
     lastHeapAlertMs = now;
     char hBuf[22];
-    snprintf(hBuf, sizeof(hBuf), "Free RAM: %lu KB", (unsigned long)(ESP.getFreeHeap() / 1024UL));
+    snprintf(hBuf, sizeof(hBuf), "Free RAM: %lu KB", (unsigned long)(freeHeap / 1024UL));
     oledPostAlert("! LOW MEMORY !", hBuf, "Close extra tabs", "", 3000, true);
   }
 
@@ -1445,10 +1458,9 @@ void serviceOledDisplay() {
     return;
   }
   if (WiFi.status() != WL_CONNECTED) {
-    String ssid, pass;
     char l2[22] = "No saved WiFi";
-    if (getSavedWifiCredentials(ssid, pass)) {
-      snprintf(l2, sizeof(l2), "SSID: %.15s", ssid.c_str());
+    if (savedSsidCache[0] != '\0') {
+      snprintf(l2, sizeof(l2), "SSID: %.15s", savedSsidCache);
     }
     drawOledAlertBox("! WIFI DISCONNECTED !", "Reconnecting...", l2, "Retry every 15s", true);
     return;
@@ -1507,10 +1519,12 @@ void serviceOledDisplay() {
   display.print(psrBuf);
 
   // 2nd Line => SD: 1.4/59.5GB  2%
-  if (sdReady && sdTotalBytesCached > 0) {
-    float sdUsedG = sdUsedBytesCached / 1073741824.0f;
-    float sdTotalG = sdTotalBytesCached / 1073741824.0f;
-    uint8_t sdPct = calcRoundedPct(sdUsedBytesCached, sdTotalBytesCached);
+  uint64_t sdTot = 0, sdUsed = 0;
+  readCachedSdStats(sdTot, sdUsed);
+  if (sdReady && sdTot > 0) {
+    float sdUsedG = sdUsed / 1073741824.0f;
+    float sdTotalG = sdTot / 1073741824.0f;
+    uint8_t sdPct = calcRoundedPct(sdUsed, sdTot);
 
     display.setCursor(0, 29);
     display.printf("SD: %.1f/%.1fGB", sdUsedG, sdTotalG);
@@ -1528,7 +1542,7 @@ void serviceOledDisplay() {
     display.setTextColor(SSD1306_WHITE);
   }
 
-  // 3rd Line => D: 900.6K/s             [3] (download speed only)
+  // 3rd Line => DL: 900.6K/s             [3] (download speed only)
   char dnStr[10];
   formatCompactSpeed(currentDownloadBps, dnStr, sizeof(dnStr));
 
@@ -1547,10 +1561,10 @@ void serviceOledDisplay() {
   display.print(cliBuf);
   display.setTextColor(SSD1306_WHITE);
 
-  // 4th Line => IP: 192.168.0.241
+  // 4th Line => IP: 192.168.0.241 (zero heap allocation)
+  IPAddress ip = WiFi.localIP();
   display.setCursor(0, 54);
-  display.print("IP: ");
-  display.print(WiFi.localIP().toString());
+  display.printf("IP: %u.%u.%u.%u", ip[0], ip[1], ip[2], ip[3]);
 
   display.display();
 }
@@ -1764,13 +1778,18 @@ const char *getResetReasonStr() {
   }
 }
 
-bool syncTime() {
+bool syncTime(bool forceReconfig) {
   if (WiFi.status() != WL_CONNECTED) return false;
   lastNtpSyncAttemptMs = millis();
-  sntp_set_time_sync_notification_cb(sntpTimeAvailableCallback);
-  configTzTime(ianaToPosixTz(tzIanaBuf), ntpServerBuf,
-               ntpServer2Buf[0] ? ntpServer2Buf : "time.google.com",
-               "time.nist.gov");
+  if (!sntpConfigured || forceReconfig) {
+    sntp_set_time_sync_notification_cb(sntpTimeAvailableCallback);
+    configTzTime(ianaToPosixTz(tzIanaBuf), ntpServerBuf,
+                 ntpServer2Buf[0] ? ntpServer2Buf : "time.google.com",
+                 "time.nist.gov");
+    sntpConfigured = true;
+  } else {
+    sntp_restart();
+  }
   return true;
 }
 
@@ -1865,11 +1884,13 @@ void readSdSpaceLocked(uint64_t &totalOut, uint64_t &usedOut) {
   usedOut = 0;
 }
 
-// Refresh cached SD card stats safely under sdMutex
+// Refresh cached SD card stats safely under sdMutex + sdStatMux
 void refreshSdStats() {
   if (!sdReady || !sdMutex) return;
   if (xSemaphoreTake(sdMutex, pdMS_TO_TICKS(150)) == pdTRUE) {
-    readSdSpaceLocked(sdTotalBytesCached, sdUsedBytesCached);
+    uint64_t tot = 0, used = 0;
+    readSdSpaceLocked(tot, used);
+    updateCachedSdStats(tot, used);
     lastSdStatsRefreshMs = millis();
     xSemaphoreGive(sdMutex);
   }
@@ -2109,7 +2130,9 @@ void sdFormatWorkerTask(void *param) {
         sf.close();
       }
       writeDefaultAccessJsonLocked();
-      readSdSpaceLocked(sdTotalBytesCached, sdUsedBytesCached);
+      uint64_t tot = 0, used = 0;
+      readSdSpaceLocked(tot, used);
+      updateCachedSdStats(tot, used);
       lastSdStatsRefreshMs = millis();
       xSemaphoreGive(sdMutex);
     }
@@ -2195,7 +2218,9 @@ bool initSdCard() {
   else sdCardTypeStr = "UNKNOWN";
 
   sdReady = true;
-  readSdSpaceLocked(sdTotalBytesCached, sdUsedBytesCached);
+  uint64_t tot = 0, used = 0;
+  readSdSpaceLocked(tot, used);
+  updateCachedSdStats(tot, used);
   lastSdStatsRefreshMs = millis();
 
   // Auto-create mandatory root directories: /db, /db/songs, /db/playlists, /songs
@@ -2243,8 +2268,8 @@ bool initSdCard() {
 
   Serial.printf("[SD] Mounted %s: %.2f GB used / %.2f GB total\n",
                 sdCardTypeStr,
-                sdUsedBytesCached / 1073741824.0,
-                sdTotalBytesCached / 1073741824.0);
+                used / 1073741824.0,
+                tot / 1073741824.0);
   xSemaphoreGive(sdMutex);
   return true;
 }
@@ -2262,7 +2287,7 @@ private:
 
   void closeHandleAndUnlock() {
     if (_fd >= 0) {
-      if (sdMutex && xSemaphoreTake(sdMutex, pdMS_TO_TICKS(500)) == pdTRUE) {
+      if (sdMutex && xSemaphoreTake(sdMutex, pdMS_TO_TICKS(2000)) == pdTRUE) {
         ::close(_fd);
         xSemaphoreGive(sdMutex);
       } else {
@@ -2647,6 +2672,8 @@ bool getSavedWifiCredentials(String &ssid, String &pass) {
   ssid = p.getString("ssid", "");
   pass = p.getString("pass", "");
   p.end();
+  strncpy(savedSsidCache, ssid.c_str(), sizeof(savedSsidCache) - 1);
+  savedSsidCache[sizeof(savedSsidCache) - 1] = '\0';
   return !ssid.isEmpty();
 }
 
@@ -2658,6 +2685,8 @@ void saveCurrentWifiCredentials() {
   p.putString("ssid", curSsid);
   p.putString("pass", WiFi.psk());
   p.end();
+  strncpy(savedSsidCache, curSsid.c_str(), sizeof(savedSsidCache) - 1);
+  savedSsidCache[sizeof(savedSsidCache) - 1] = '\0';
 }
 
 void clearSavedWifiCredentials() {
@@ -2666,6 +2695,7 @@ void clearSavedWifiCredentials() {
   p.remove("ssid");
   p.remove("pass");
   p.end();
+  savedSsidCache[0] = '\0';
 }
 
 void loadPlayerSettingsFromSd() {
@@ -2683,7 +2713,6 @@ void loadPlayerSettingsFromSd() {
           if (!dn.isEmpty()) playerCfg.deviceName = dn;
         }
         if (doc["requirePin"].is<bool>()) {
-          // playerCfg.requirePin = doc["requirePin"].as<bool>();
           playerCfg.requirePin = false;
         }
         if (doc["pin"].is<const char *>()) {
@@ -2726,7 +2755,6 @@ bool syncRuntimeFromConfigFile(const char *path) {
     if (!dn.isEmpty()) playerCfg.deviceName = dn;
   }
   if (doc["requirePin"].is<bool>()) {
-    // playerCfg.requirePin = doc["requirePin"].as<bool>();
     playerCfg.requirePin = false;
   }
 
@@ -2961,7 +2989,6 @@ bool connectToSavedWiFi() {
   for (int i = 0; i < WIFI_BOOT_MAX_ATTEMPTS; i++) {
     if (WiFi.status() == WL_CONNECTED) {
       esp_wifi_set_ps(WIFI_PS_NONE);
-      // WiFi.setTxPower(WIFI_POWER_19_5dBm);
       Serial.printf("[WIFI] Connected! IP: %s  GW: %s\n",
                     WiFi.localIP().toString().c_str(),
                     WiFi.gatewayIP().toString().c_str());
@@ -3153,8 +3180,6 @@ bool verifyUserChallengeProof(const String &user, const char *nonce,
   String cleanUser = user;
   cleanUser.trim();
   if (cleanUser.isEmpty() || !nonce || !nonce[0]) return false;
-  String userLower = cleanUser;
-  userLower.toLowerCase();
 
   auto checkStoredCred = [&](const char *storedUser, const char *storedHash, const char *storedPlain) -> bool {
     if (!storedUser || !storedUser[0]) return false;
@@ -3427,10 +3452,14 @@ void recordFailedAuthAttemptLocked() {
   if (authPolicy.maxAttempts == 0) return;  // Unlimited attempts
   if (authFailedAttempts < authPolicy.maxAttempts) authFailedAttempts++;
   if (authFailedAttempts >= authPolicy.maxAttempts) {
-    uint16_t mins = (authPolicy.lockoutMin < 1) ? 1 : authPolicy.lockoutMin;
-    authLockedPermanent = false;  // Both timed countdown AND fresh hardware restart unlock the device
-    authLockUntilMs = millis() + (unsigned long)mins * 60000UL;
-    if (authLockUntilMs == 0) authLockUntilMs = 1;
+    if (authPolicy.lockoutMin == 0) {
+      authLockedPermanent = true;  // 0 = Locked until fresh ESP restart
+      authLockUntilMs = 0;
+    } else {
+      authLockedPermanent = false;
+      authLockUntilMs = millis() + (unsigned long)authPolicy.lockoutMin * 60000UL;
+      if (authLockUntilMs == 0) authLockUntilMs = 1;
+    }
     oledForceRedraw = true;
   }
 }
@@ -3516,6 +3545,7 @@ void serviceUploadForgetButton() {
     } else if ((int32_t)(now - ufWindowDeadlineMs) >= 0) {
       ufState = UF_TIMEOUT;
       strncpy(ufStatusMsg, "Timed out: BOOT button was not pressed within 5 seconds.", sizeof(ufStatusMsg) - 1);
+      ufStatusMsg[sizeof(ufStatusMsg) - 1] = '\0';
       oledPostAlert("RESET TIMEOUT", "BOOT not pressed", "within 5 seconds", "", 4000, false);
       setBuiltinLed(false);
     }
@@ -3528,6 +3558,7 @@ void serviceUploadForgetButton() {
       if (now - ufReleaseSinceMs >= UPLOAD_FORGET_DEBOUNCE_MS) {
         ufState = UF_RELEASED_EARLY;
         strncpy(ufStatusMsg, "Cancelled: BOOT button was released before 10 seconds.", sizeof(ufStatusMsg) - 1);
+        ufStatusMsg[sizeof(ufStatusMsg) - 1] = '\0';
         oledPostAlert("RESET CANCELLED", "BOOT released", "before 10 seconds", "", 4000, false);
         setBuiltinLed(false);
         return;
@@ -3542,15 +3573,18 @@ void serviceUploadForgetButton() {
         if (resetAllUsersToDefaultAdmin()) {
           ufState = UF_DONE;
           strncpy(ufStatusMsg, "All users erased. Default admin esp / 456456 created.", sizeof(ufStatusMsg) - 1);
+          ufStatusMsg[sizeof(ufStatusMsg) - 1] = '\0';
           notifyStorage();
           oledPostAlert("RESET COMPLETE", "Default: esp/456456", "", "", 5000, false);
         } else {
           ufState = UF_RELEASED_EARLY;
           strncpy(ufStatusMsg, "Flash write error while resetting users.", sizeof(ufStatusMsg) - 1);
+          ufStatusMsg[sizeof(ufStatusMsg) - 1] = '\0';
         }
       } else {
         ufState = UF_DONE;
         strncpy(ufStatusMsg, "BOOT button verified. Proceeding with reset...", sizeof(ufStatusMsg) - 1);
+        ufStatusMsg[sizeof(ufStatusMsg) - 1] = '\0';
         notifyStorage();
         oledPostAlert("RESET VERIFIED", "BOOT Confirmed OK", "", "", 4000, false);
       }
@@ -3573,6 +3607,7 @@ static bool writeAllPosix(int fd, const uint8_t *buf, size_t len) {
   return true;
 }
 
+// Persistent buffer initialization (allocated once -> zero DMA heap fragmentation & zero UAF)
 void initFastSdUploadBuffers() {
   if (!sdUploadSession.wakeSem) sdUploadSession.wakeSem = xSemaphoreCreateBinary();
   if (!sdUploadSession.doneSem) sdUploadSession.doneSem = xSemaphoreCreateBinary();
@@ -3584,17 +3619,6 @@ void initFastSdUploadBuffers() {
   if (!sdUploadSession.dmaBuf) {
     sdUploadSession.dmaBuf = static_cast<uint8_t *>(
       heap_caps_aligned_alloc(32, SD_UP_DMA_CHUNK, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
-  }
-}
-
-void freeFastSdUploadBuffers() {
-  if (sdUploadSession.ringBuf) {
-    heap_caps_free(sdUploadSession.ringBuf);
-    sdUploadSession.ringBuf = nullptr;
-  }
-  if (sdUploadSession.dmaBuf) {
-    heap_caps_free(sdUploadSession.dmaBuf);
-    sdUploadSession.dmaBuf = nullptr;
   }
 }
 
@@ -3612,6 +3636,7 @@ void sdUploadWriterTask(void *param) {
     sdUploadSession.failed = true;
     sdUploadSession.errorCode = 500;
     strncpy(sdUploadSession.errorMsg, "Failed to open .part file (POSIX)", sizeof(sdUploadSession.errorMsg) - 1);
+    sdUploadSession.errorMsg[sizeof(sdUploadSession.errorMsg) - 1] = '\0';
   }
 
   while (fd >= 0 && !sdUploadSession.failed && !sdUploadSession.aborted) {
@@ -3660,6 +3685,7 @@ void sdUploadWriterTask(void *param) {
         sdUploadSession.failed = true;
         sdUploadSession.errorCode = 507;
         strncpy(sdUploadSession.errorMsg, "SD write failed (full or removed)", sizeof(sdUploadSession.errorMsg) - 1);
+        sdUploadSession.errorMsg[sizeof(sdUploadSession.errorMsg) - 1] = '\0';
         break;
       }
       sdUploadSession.bytesWritten += toPull;
@@ -3668,12 +3694,14 @@ void sdUploadWriterTask(void *param) {
       sdUploadSession.failed = true;
       sdUploadSession.errorCode = 503;
       strncpy(sdUploadSession.errorMsg, "SD mutex timeout during write", sizeof(sdUploadSession.errorMsg) - 1);
+      sdUploadSession.errorMsg[sizeof(sdUploadSession.errorMsg) - 1] = '\0';
       break;
     }
   }
 
+  // Always acquire sdMutex before closing/unlinking on FATFS
   if (fd >= 0) {
-    if (xSemaphoreTake(sdMutex, pdMS_TO_TICKS(2000)) == pdTRUE) {
+    if (sdMutex && xSemaphoreTake(sdMutex, portMAX_DELAY) == pdTRUE) {
       ::close(fd);
       if (sdUploadSession.aborted || sdUploadSession.failed) {
         ::unlink(sdUploadSession.vfsTmpPath);
@@ -3688,36 +3716,75 @@ void sdUploadWriterTask(void *param) {
   vTaskDelete(nullptr);
 }
 
+// Non-blocking disconnect handler: signals writer to stop; loop() finishes cleanup
 void abortSdUploadIfOwner(AsyncWebServerRequest *req) {
-  if (!sdUploadSession.active || sdUploadSession.owner != req) return;
-  sdUploadSession.aborted = true;
+  bool shouldWake = false;
+  portENTER_CRITICAL(&sdUploadSession.ringMux);
+  if (sdUploadSession.active && sdUploadSession.owner == req) {
+    sdUploadSession.aborted = true;
+    sdUploadSession.owner = nullptr;
+    sdUploadSession.cleanupPending = true;
+    shouldWake = sdUploadSession.taskStarted;
+  }
+  portEXIT_CRITICAL(&sdUploadSession.ringMux);
+
+  if (shouldWake && sdUploadSession.wakeSem) {
+    xSemaphoreGive(sdUploadSession.wakeSem);
+  }
+}
+
+// Runs in loop() to cleanly finish aborted/timed-out SD upload sessions without blocking AsyncTCP
+void serviceSdUploadCleanup() {
+  if (!sdUploadSession.cleanupPending) return;
+
   if (sdUploadSession.taskStarted) {
-    if (sdUploadSession.wakeSem) xSemaphoreGive(sdUploadSession.wakeSem);
-    if (sdUploadSession.doneSem) xSemaphoreTake(sdUploadSession.doneSem, pdMS_TO_TICKS(5000));
+    if (!sdUploadSession.doneSem || xSemaphoreTake(sdUploadSession.doneSem, 0) != pdTRUE) {
+      return;  // Writer task is still exiting on Core 1; retry next loop tick
+    }
     sdUploadSession.taskStarted = false;
   }
+
+  if (sdUploadSession.tmpPath[0] != '\0' && sdMutex && xSemaphoreTake(sdMutex, pdMS_TO_TICKS(500)) == pdTRUE) {
+    if (SD_MMC.exists(sdUploadSession.tmpPath)) {
+      SD_MMC.remove(sdUploadSession.tmpPath);
+    }
+    xSemaphoreGive(sdMutex);
+  }
+
+  Serial.printf("[SD-UP] Aborted & cleaned: %s\n", sdUploadSession.tmpPath);
+
+  portENTER_CRITICAL(&sdUploadSession.ringMux);
+  sdUploadSession.cleanupPending = false;
   sdUploadSession.active = false;
   sdUploadSession.owner = nullptr;
-  freeFastSdUploadBuffers();
+  portEXIT_CRITICAL(&sdUploadSession.ringMux);
+
   clearOledUploadProgress();
-  Serial.printf("[SD-UP] Aborted & cleaned: %s\n", sdUploadSession.tmpPath);
 }
 
 void handleSdRawUploadBody(AsyncWebServerRequest *req, uint8_t *data, size_t len,
                            size_t index, size_t total) {
   if (index == 0) {
-    if (sdUploadSession.active) return;
+    bool acquired = false;
+    portENTER_CRITICAL(&sdUploadSession.ringMux);
+    if (!sdUploadSession.active && !sdUploadSession.cleanupPending) {
+      sdUploadSession.active = true;
+      sdUploadSession.owner = req;
+      sdUploadSession.head = 0;
+      sdUploadSession.tail = 0;
+      sdUploadSession.used = 0;
+      sdUploadSession.finished = false;
+      sdUploadSession.aborted = false;
+      sdUploadSession.failed = false;
+      sdUploadSession.taskStarted = false;
+      sdUploadSession.cleanupPending = false;
+      acquired = true;
+    }
+    portEXIT_CRITICAL(&sdUploadSession.ringMux);
+
+    if (!acquired) return;
     initFastSdUploadBuffers();
 
-    sdUploadSession.active = true;
-    sdUploadSession.owner = req;
-    sdUploadSession.head = 0;
-    sdUploadSession.tail = 0;
-    sdUploadSession.used = 0;
-    sdUploadSession.finished = false;
-    sdUploadSession.aborted = false;
-    sdUploadSession.failed = false;
-    sdUploadSession.taskStarted = false;
     sdUploadSession.errorCode = 200;
     sdUploadSession.errorMsg[0] = '\0';
     sdUploadSession.finalPath[0] = '\0';
@@ -3739,30 +3806,35 @@ void handleSdRawUploadBody(AsyncWebServerRequest *req, uint8_t *data, size_t len
       sdUploadSession.failed = true;
       sdUploadSession.errorCode = 503;
       strncpy(sdUploadSession.errorMsg, "Upload buffers unavailable (enable OPI PSRAM)", sizeof(sdUploadSession.errorMsg) - 1);
+      sdUploadSession.errorMsg[sizeof(sdUploadSession.errorMsg) - 1] = '\0';
       return;
     }
     if (!isConfigAccessAuthorized(req)) {
       sdUploadSession.failed = true;
       sdUploadSession.errorCode = 401;
       strncpy(sdUploadSession.errorMsg, "Login required", sizeof(sdUploadSession.errorMsg) - 1);
+      sdUploadSession.errorMsg[sizeof(sdUploadSession.errorMsg) - 1] = '\0';
       return;
     }
     if (!isAdminVerifyAuthorized(req, false)) {
       sdUploadSession.failed = true;
       sdUploadSession.errorCode = 403;
       strncpy(sdUploadSession.errorMsg, "Admin verification required", sizeof(sdUploadSession.errorMsg) - 1);
+      sdUploadSession.errorMsg[sizeof(sdUploadSession.errorMsg) - 1] = '\0';
       return;
     }
     if (!sdReady || sdFormatInProgress) {
       sdUploadSession.failed = true;
       sdUploadSession.errorCode = 503;
       strncpy(sdUploadSession.errorMsg, "SD card not mounted", sizeof(sdUploadSession.errorMsg) - 1);
+      sdUploadSession.errorMsg[sizeof(sdUploadSession.errorMsg) - 1] = '\0';
       return;
     }
     if (!req->hasParam("path")) {
       sdUploadSession.failed = true;
       sdUploadSession.errorCode = 400;
       strncpy(sdUploadSession.errorMsg, "Missing ?path= parameter", sizeof(sdUploadSession.errorMsg) - 1);
+      sdUploadSession.errorMsg[sizeof(sdUploadSession.errorMsg) - 1] = '\0';
       return;
     }
 
@@ -3771,20 +3843,25 @@ void handleSdRawUploadBody(AsyncWebServerRequest *req, uint8_t *data, size_t len
       sdUploadSession.failed = true;
       sdUploadSession.errorCode = 400;
       strncpy(sdUploadSession.errorMsg, "Invalid SD path (must be inside songs/ or db/)", sizeof(sdUploadSession.errorMsg) - 1);
+      sdUploadSession.errorMsg[sizeof(sdUploadSession.errorMsg) - 1] = '\0';
       return;
     }
     if (isPathOrPrefixStreaming(cleanPath.c_str(), false)) {
       sdUploadSession.failed = true;
       sdUploadSession.errorCode = 409;
       strncpy(sdUploadSession.errorMsg, "File is currently being played", sizeof(sdUploadSession.errorMsg) - 1);
+      sdUploadSession.errorMsg[sizeof(sdUploadSession.errorMsg) - 1] = '\0';
       return;
     }
 
-    uint64_t freeB = (sdTotalBytesCached > sdUsedBytesCached) ? (sdTotalBytesCached - sdUsedBytesCached) : 0;
-    if (sdTotalBytesCached > 0 && total > 0 && freeB < ((uint64_t)total + 65536ULL)) {
+    uint64_t sdTot = 0, sdUsed = 0;
+    readCachedSdStats(sdTot, sdUsed);
+    uint64_t freeB = (sdTot > sdUsed) ? (sdTot - sdUsed) : 0;
+    if (sdTot > 0 && total > 0 && freeB < ((uint64_t)total + 65536ULL)) {
       sdUploadSession.failed = true;
       sdUploadSession.errorCode = 507;
       strncpy(sdUploadSession.errorMsg, "Insufficient SD card space", sizeof(sdUploadSession.errorMsg) - 1);
+      sdUploadSession.errorMsg[sizeof(sdUploadSession.errorMsg) - 1] = '\0';
       return;
     }
 
@@ -3797,10 +3874,12 @@ void handleSdRawUploadBody(AsyncWebServerRequest *req, uint8_t *data, size_t len
       sdUploadSession.failed = true;
       sdUploadSession.errorCode = 500;
       strncpy(sdUploadSession.errorMsg, "Failed to create parent folder on SD", sizeof(sdUploadSession.errorMsg) - 1);
+      sdUploadSession.errorMsg[sizeof(sdUploadSession.errorMsg) - 1] = '\0';
       return;
     }
 
     strncpy(sdUploadSession.finalPath, cleanPath.c_str(), sizeof(sdUploadSession.finalPath) - 1);
+    sdUploadSession.finalPath[sizeof(sdUploadSession.finalPath) - 1] = '\0';
     snprintf(sdUploadSession.tmpPath, sizeof(sdUploadSession.tmpPath), "%s.part", sdUploadSession.finalPath);
     snprintf(sdUploadSession.vfsTmpPath, sizeof(sdUploadSession.vfsTmpPath), "/sdcard%s", sdUploadSession.tmpPath);
 
@@ -3811,6 +3890,7 @@ void handleSdRawUploadBody(AsyncWebServerRequest *req, uint8_t *data, size_t len
       sdUploadSession.failed = true;
       sdUploadSession.errorCode = 500;
       strncpy(sdUploadSession.errorMsg, "Failed to start SD writer task", sizeof(sdUploadSession.errorMsg) - 1);
+      sdUploadSession.errorMsg[sizeof(sdUploadSession.errorMsg) - 1] = '\0';
       return;
     }
 
@@ -3840,6 +3920,7 @@ void handleSdRawUploadBody(AsyncWebServerRequest *req, uint8_t *data, size_t len
         sdUploadSession.failed = true;
         sdUploadSession.errorCode = 504;
         strncpy(sdUploadSession.errorMsg, "SD write stalled", sizeof(sdUploadSession.errorMsg) - 1);
+        sdUploadSession.errorMsg[sizeof(sdUploadSession.errorMsg) - 1] = '\0';
         break;
       }
       vTaskDelay(1);
@@ -3881,16 +3962,38 @@ void handleSdRawUploadBody(AsyncWebServerRequest *req, uint8_t *data, size_t len
 }
 
 void finalizeSdRawUpload(AsyncWebServerRequest *req) {
-  if (!sdUploadSession.active || sdUploadSession.owner != req) {
+  bool isOwner = false;
+  portENTER_CRITICAL(&sdUploadSession.ringMux);
+  if (sdUploadSession.active && sdUploadSession.owner == req) {
+    sdUploadSession.owner = nullptr;  // Claim ownership so onDisconnect cannot race
+    sdUploadSession.finished = true;
+    isOwner = true;
+  }
+  portEXIT_CRITICAL(&sdUploadSession.ringMux);
+
+  if (!isOwner) {
     req->send(503, "application/json", "{\"ok\":false,\"error\":\"Another SD upload in progress\"}");
     return;
   }
 
-  sdUploadSession.finished = true;
+  bool writerExited = true;
   if (sdUploadSession.taskStarted) {
     if (sdUploadSession.wakeSem) xSemaphoreGive(sdUploadSession.wakeSem);
-    if (sdUploadSession.doneSem) xSemaphoreTake(sdUploadSession.doneSem, pdMS_TO_TICKS(10000));
-    sdUploadSession.taskStarted = false;
+    if (sdUploadSession.doneSem && xSemaphoreTake(sdUploadSession.doneSem, pdMS_TO_TICKS(10000)) == pdTRUE) {
+      sdUploadSession.taskStarted = false;
+    } else {
+      writerExited = false;
+    }
+  }
+
+  // If writer task did not exit in time, hand cleanup to loop() — never release session early
+  if (!writerExited) {
+    sdUploadSession.aborted = true;
+    sdUploadSession.cleanupPending = true;
+    if (sdUploadSession.wakeSem) xSemaphoreGive(sdUploadSession.wakeSem);
+    clearOledUploadProgress();
+    req->send(504, "application/json", "{\"ok\":false,\"error\":\"SD write timed out\"}");
+    return;
   }
 
   bool ok = !sdUploadSession.failed && !sdUploadSession.aborted;
@@ -3932,11 +4035,13 @@ void finalizeSdRawUpload(AsyncWebServerRequest *req) {
       errMsg = "Failed to finalize .part file rename";
     }
     if (ok) {
+      portENTER_CRITICAL(&sdStatMux);
       if (sdUsedBytesCached >= oldSz) sdUsedBytesCached -= oldSz;
       sdUsedBytesCached += bytes;
       if (sdTotalBytesCached > 0 && sdUsedBytesCached > sdTotalBytesCached) {
         sdUsedBytesCached = sdTotalBytesCached;
       }
+      portEXIT_CRITICAL(&sdStatMux);
     }
     xSemaphoreGive(sdMutex);
   }
@@ -3946,9 +4051,10 @@ void finalizeSdRawUpload(AsyncWebServerRequest *req) {
     xSemaphoreGive(sdMutex);
   }
 
+  portENTER_CRITICAL(&sdUploadSession.ringMux);
   sdUploadSession.active = false;
   sdUploadSession.owner = nullptr;
-  freeFastSdUploadBuffers();
+  portEXIT_CRITICAL(&sdUploadSession.ringMux);
 
   JsonDocument out(&psramAllocator);
   out["ok"] = ok;
@@ -4022,14 +4128,18 @@ void handleFsFileUploadChunk(AsyncWebServerRequest *req, const String &filename,
     String cleanPath = sanitizeFlashUploadPath(filename);
     if (!hubFS) {
       strncpy(fsUploadSession.errorMsg, "Flash FS not mounted", sizeof(fsUploadSession.errorMsg) - 1);
+      fsUploadSession.errorMsg[sizeof(fsUploadSession.errorMsg) - 1] = '\0';
     } else if (cleanPath.isEmpty()) {
       strncpy(fsUploadSession.errorMsg, "Invalid filename", sizeof(fsUploadSession.errorMsg) - 1);
+      fsUploadSession.errorMsg[sizeof(fsUploadSession.errorMsg) - 1] = '\0';
     } else {
       strncpy(fsUploadSession.path, cleanPath.c_str(), sizeof(fsUploadSession.path) - 1);
+      fsUploadSession.path[sizeof(fsUploadSession.path) - 1] = '\0';
       if (hubFS->exists(fsUploadSession.path)) hubFS->remove(fsUploadSession.path);
       fsUploadSession.file = hubFS->open(fsUploadSession.path, "w");
       if (!fsUploadSession.file) {
         strncpy(fsUploadSession.errorMsg, "Failed to create file in flash", sizeof(fsUploadSession.errorMsg) - 1);
+        fsUploadSession.errorMsg[sizeof(fsUploadSession.errorMsg) - 1] = '\0';
       } else {
         fsUploadSession.ok = true;
       }
@@ -4046,6 +4156,7 @@ void handleFsFileUploadChunk(AsyncWebServerRequest *req, const String &filename,
         if (written != len) {
           fsUploadSession.ok = false;
           strncpy(fsUploadSession.errorMsg, "Flash write failed (storage full)", sizeof(fsUploadSession.errorMsg) - 1);
+          fsUploadSession.errorMsg[sizeof(fsUploadSession.errorMsg) - 1] = '\0';
         }
       }
       xSemaphoreGive(fsMutex);
@@ -4116,10 +4227,12 @@ void handleFlashStreamBody(AsyncWebServerRequest *req, uint8_t *data, size_t len
       flashUploadSession.failed = true;
       flashUploadSession.errorCode = 500;
       strncpy(flashUploadSession.errorMsg, "Flash FS not mounted", sizeof(flashUploadSession.errorMsg) - 1);
+      flashUploadSession.errorMsg[sizeof(flashUploadSession.errorMsg) - 1] = '\0';
     } else if (total == 0 || total > MAX_CONFIG_BYTES) {
       flashUploadSession.failed = true;
       flashUploadSession.errorCode = 413;
       strncpy(flashUploadSession.errorMsg, "Payload exceeds limit", sizeof(flashUploadSession.errorMsg) - 1);
+      flashUploadSession.errorMsg[sizeof(flashUploadSession.errorMsg) - 1] = '\0';
     } else {
       if (hubFS->exists(CONFIG_TMP_PATH)) hubFS->remove(CONFIG_TMP_PATH);
       flashUploadSession.file = hubFS->open(CONFIG_TMP_PATH, "w");
@@ -4127,6 +4240,7 @@ void handleFlashStreamBody(AsyncWebServerRequest *req, uint8_t *data, size_t len
         flashUploadSession.failed = true;
         flashUploadSession.errorCode = 500;
         strncpy(flashUploadSession.errorMsg, "Failed to open flash file", sizeof(flashUploadSession.errorMsg) - 1);
+        flashUploadSession.errorMsg[sizeof(flashUploadSession.errorMsg) - 1] = '\0';
       }
     }
     xSemaphoreGive(fsMutex);
@@ -4140,6 +4254,7 @@ void handleFlashStreamBody(AsyncWebServerRequest *req, uint8_t *data, size_t len
       flashUploadSession.failed = true;
       flashUploadSession.errorCode = 413;
       strncpy(flashUploadSession.errorMsg, "Payload exceeds limit", sizeof(flashUploadSession.errorMsg) - 1);
+      flashUploadSession.errorMsg[sizeof(flashUploadSession.errorMsg) - 1] = '\0';
     } else {
       for (size_t i = 0; i < len; i++) {
         char c = (char)data[i];
@@ -4155,6 +4270,7 @@ void handleFlashStreamBody(AsyncWebServerRequest *req, uint8_t *data, size_t len
         flashUploadSession.failed = true;
         flashUploadSession.errorCode = 507;
         strncpy(flashUploadSession.errorMsg, "Flash storage full", sizeof(flashUploadSession.errorMsg) - 1);
+        flashUploadSession.errorMsg[sizeof(flashUploadSession.errorMsg) - 1] = '\0';
       }
     }
   }
@@ -4220,10 +4336,22 @@ void finalizeFlashStreamUpload(AsyncWebServerRequest *req) {
       errCode = 400;
       errMsg = "Invalid configuration JSON";
     } else {
-      // 1. Reconcile users: preserve existing passHash, hash any new plaintext password, never store plaintext
+      bool isImport = req->hasHeader("X-Import-Backup") && req->getHeader("X-Import-Backup")->value() == "1";
+
+      // 1. Preserve existing users/policy if omitted on normal saves (prevents wipe/auth bypass)
       bool hasOldUsers = oldDoc["admin"]["users"].is<JsonArray>();
       JsonArray oldUsers = hasOldUsers ? oldDoc["admin"]["users"].as<JsonArray>() : JsonArray();
 
+      if (!isImport) {
+        if (hasOldUsers && !newDoc["admin"]["users"].is<JsonArray>()) {
+          newDoc["admin"]["users"].set(oldUsers);
+        }
+        if (oldDoc["admin"]["policy"].is<JsonObject>() && !newDoc["admin"]["policy"].is<JsonObject>()) {
+          newDoc["admin"]["policy"].set(oldDoc["admin"]["policy"].as<JsonObjectConst>());
+        }
+      }
+
+      // Reconcile users: preserve existing passHash, hash any new plaintext password, never store plaintext
       if (newDoc["admin"]["users"].is<JsonArray>()) {
         JsonArray newUsers = newDoc["admin"]["users"].as<JsonArray>();
         int adminCount = 0;
@@ -4281,14 +4409,11 @@ void finalizeFlashStreamUpload(AsyncWebServerRequest *req) {
 
       // 2. Semantic diff for Users, Verification/Login Policy, or Import Backup (key-order safe)
       if (ok) {
-        bool isImport = req->hasHeader("X-Import-Backup") && req->getHeader("X-Import-Backup")->value() == "1";
-
         bool usersChanged = false;
         bool hasNewUsers = newDoc["admin"]["users"].is<JsonArray>();
         if (hasNewUsers) {
           JsonArray newUsers = newDoc["admin"]["users"].as<JsonArray>();
           if (!hasOldUsers) {
-            // First save on blank flash: unchanged only if it is solely the default admin "esp"
             if (newUsers.size() != 1 || strcasecmp(newUsers[0]["username"] | "", UPLOAD_DEFAULT_ADMIN_USER) != 0 || !isAdminRoleEntry(newUsers[0])) {
               usersChanged = true;
             }
@@ -4304,6 +4429,8 @@ void finalizeFlashStreamUpload(AsyncWebServerRequest *req) {
               }
             }
           }
+        } else if (hasOldUsers) {
+          usersChanged = true;
         }
 
         bool policyChanged = false;
@@ -4321,6 +4448,8 @@ void finalizeFlashStreamUpload(AsyncWebServerRequest *req) {
           if ((np["requireLoginPlayer"] | false) != oldReqP || (np["requireLoginConfig"] | false) != oldReqC || (uint32_t)(np["playerSessionTimeoutMin"] | 60) != oldToP || (uint32_t)(np["configSessionTimeoutMin"] | 60) != oldToC || strcasecmp(np["userVerificationPlayer"] | "standard", oldVp) != 0 || strcasecmp(np["userVerificationConfig"] | "admin", oldVc) != 0 || (uint8_t)(np["maxLoginAttempts"] | 5) != oldMax || (uint16_t)(np["lockoutMin"] | 10) != oldLock) {
             policyChanged = true;
           }
+        } else if (oldDoc["admin"]["policy"].is<JsonObject>()) {
+          policyChanged = true;
         }
 
         if (isImport || usersChanged || policyChanged) {
@@ -4338,7 +4467,7 @@ void finalizeFlashStreamUpload(AsyncWebServerRequest *req) {
         }
       }
 
-      // 3. Write sanitized/merged JSON back to CONFIG_TMP_PATH & commit atomically
+      // 3. Write sanitized/merged JSON to CONFIG_TMP_PATH, commit atomically, THEN sync runtime
       if (ok) {
         File wf = hubFS->open(CONFIG_TMP_PATH, "w");
         if (!wf) {
@@ -4349,16 +4478,18 @@ void finalizeFlashStreamUpload(AsyncWebServerRequest *req) {
           size_t n = serializeJson(newDoc, wf);
           wf.flush();
           wf.close();
-          if (n == 0 || !syncRuntimeFromConfigFile(CONFIG_TMP_PATH)) {
+          if (n == 0) {
             ok = false;
-            errCode = 400;
-            errMsg = "Invalid configuration JSON";
+            errCode = 500;
+            errMsg = "Failed to write flash config";
           } else {
             if (hubFS->exists(CONFIG_PATH)) hubFS->remove(CONFIG_PATH);
             if (!hubFS->rename(CONFIG_TMP_PATH, CONFIG_PATH)) {
               ok = false;
               errCode = 500;
               errMsg = "Atomic file commit failed";
+            } else {
+              syncRuntimeFromConfigFile(CONFIG_PATH);
             }
           }
         }
@@ -4398,19 +4529,27 @@ void finalizeFlashStreamUpload(AsyncWebServerRequest *req) {
   req->send(res);
 }
 
-// Small JSON body collector
+// Small JSON body collector (uses malloc/free consistently with ESPAsyncWebServer::_tempObject)
+void freeSmallJsonBody(AsyncWebServerRequest *req) {
+  if (req && req->_tempObject) {
+    free(req->_tempObject);
+    req->_tempObject = nullptr;
+  }
+}
+
 void handleSmallJsonBody(AsyncWebServerRequest *req, uint8_t *data, size_t len,
                          size_t index, size_t total) {
   if (index == 0) {
-    SmallJsonBody *buf = new (std::nothrow) SmallJsonBody();
+    SmallJsonBody *buf = static_cast<SmallJsonBody *>(malloc(sizeof(SmallJsonBody)));
+    if (buf) {
+      buf->len = 0;
+      buf->overflow = (total > MAX_SMALL_JSON_BYTES);
+      buf->data[0] = '\0';
+    }
     req->_tempObject = buf;
     req->onDisconnect([req]() {
-      if (req->_tempObject) {
-        delete static_cast<SmallJsonBody *>(req->_tempObject);
-        req->_tempObject = nullptr;
-      }
+      freeSmallJsonBody(req);
     });
-    if (buf && total > MAX_SMALL_JSON_BYTES) buf->overflow = true;
   }
   SmallJsonBody *buf = static_cast<SmallJsonBody *>(req->_tempObject);
   if (!buf || buf->overflow) return;
@@ -4423,13 +4562,13 @@ void handleSmallJsonBody(AsyncWebServerRequest *req, uint8_t *data, size_t len,
   buf->data[buf->len] = '\0';
 }
 
-// Always consumes & deletes req->_tempObject cleanly
+// Always consumes & frees req->_tempObject cleanly
 bool parseAndFreeSmallJson(AsyncWebServerRequest *req, JsonDocument &doc) {
   SmallJsonBody *buf = static_cast<SmallJsonBody *>(req->_tempObject);
   req->_tempObject = nullptr;
   if (!buf) return false;
   bool ok = (!buf->overflow && buf->len > 0 && !deserializeJson(doc, buf->data));
-  delete buf;
+  free(buf);
   return ok;
 }
 
@@ -4567,14 +4706,24 @@ void sendWebFile(AsyncWebServerRequest *req, const char *path,
     }
   }
 
-  // Fallback: direct from flash
+  // Fallback: direct from flash (guarded by fsMutex during open)
   char gzPath[56];
   snprintf(gzPath, sizeof(gzPath), "%s.gz", path);
 
-  if (hubFS->exists(gzPath) || hubFS->exists(path)) {
-    AsyncWebServerResponse *res = req->beginResponse(*hubFS, String(path), contentType, false);
-    res->addHeader("Cache-Control", cacheStatic ? "public, max-age=86400" : "no-store");
-    req->send(res);
+  AsyncWebServerResponse *flashRes = nullptr;
+  if (fsMutex && xSemaphoreTake(fsMutex, pdMS_TO_TICKS(500)) == pdTRUE) {
+    if (hubFS->exists(gzPath) || hubFS->exists(path)) {
+      flashRes = req->beginResponse(*hubFS, String(path), contentType, false);
+    }
+    xSemaphoreGive(fsMutex);
+  } else {
+    req->send(503, "text/plain", "Flash storage busy");
+    return;
+  }
+
+  if (flashRes) {
+    flashRes->addHeader("Cache-Control", cacheStatic ? "public, max-age=86400" : "no-store");
+    req->send(flashRes);
     return;
   }
 
@@ -4589,18 +4738,43 @@ void sendWebFile(AsyncWebServerRequest *req, const char *path,
 }
 
 void sendStoredFlashJson(AsyncWebServerRequest *req, const char *path, const char *emptyFallback) {
-  if (!hubFS) {
+  if (!hubFS || !fsMutex) {
     req->send(500, "application/json", "{\"error\":\"Flash FS not mounted\"}");
     return;
   }
-  if (hubFS->exists(path)) {
-    AsyncWebServerResponse *res = req->beginResponse(*hubFS, path, "application/json");
+  if (xSemaphoreTake(fsMutex, pdMS_TO_TICKS(1000)) != pdTRUE) {
+    req->send(503, "application/json", "{\"error\":\"Flash storage busy\"}");
+    return;
+  }
+
+  bool found = hubFS->exists(path);
+  if (!found) {
+    xSemaphoreGive(fsMutex);
+    AsyncWebServerResponse *res = req->beginResponse(200, "application/json", emptyFallback);
     res->addHeader("Cache-Control", "no-store");
     req->send(res);
     return;
   }
-  AsyncWebServerResponse *res = req->beginResponse(200, "application/json", emptyFallback);
+
+  File f = hubFS->open(path, "r");
+  if (!f) {
+    xSemaphoreGive(fsMutex);
+    AsyncWebServerResponse *res = req->beginResponse(200, "application/json", emptyFallback);
+    res->addHeader("Cache-Control", "no-store");
+    req->send(res);
+    return;
+  }
+
+  AsyncResponseStream *res = req->beginResponseStream("application/json");
   res->addHeader("Cache-Control", "no-store");
+  uint8_t buf[512];
+  while (f.available()) {
+    size_t n = f.read(buf, sizeof(buf));
+    if (n == 0) break;
+    res->write(buf, n);
+  }
+  f.close();
+  xSemaphoreGive(fsMutex);
   req->send(res);
 }
 
@@ -4631,6 +4805,9 @@ void buildTelemetryJson(JsonDocument &d) {
   bool connected = (WiFi.status() == WL_CONNECTED);
   uint32_t totalHeap, usedHeap, minFreeHeap, psramTotal, psramUsed;
   readCachedMemory(totalHeap, usedHeap, minFreeHeap, psramTotal, psramUsed);
+  uint64_t sdTot = 0, sdUsed = 0;
+  readCachedSdStats(sdTot, sdUsed);
+
   int rssi = connected ? WiFi.RSSI() : -100;
   int sigPct = !connected ? 0 : (rssi <= -100 ? 0 : (rssi >= -50 ? 100 : 2 * (rssi + 100)));
 
@@ -4677,10 +4854,10 @@ void buildTelemetryJson(JsonDocument &d) {
   d["sdMounted"] = sdReady;
   d["sdOk"] = sdReady;
   d["sdType"] = sdCardTypeStr;
-  d["sdUsed"] = sdUsedBytesCached;
-  d["sdTotal"] = sdTotalBytesCached;
+  d["sdUsed"] = sdUsed;
+  d["sdTotal"] = sdTot;
 
-  // Connected Clients Table (expires entries idle > 120s)
+  // Connected Clients Table (expires entries idle > 180s)
   JsonArray cArr = d["clients"].to<JsonArray>();
   unsigned long now = millis();
   if (asyncReqMutex && xSemaphoreTake(asyncReqMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
@@ -4720,13 +4897,16 @@ void serviceWebSocketTelemetry() {
   uint32_t heapTot, heapUsed, heapMin, psrTot, psrUsed;
   readCachedMemory(heapTot, heapUsed, heapMin, psrTot, psrUsed);
   (void)heapMin;
+  uint64_t sdTot = 0, sdUsed = 0;
+  readCachedSdStats(sdTot, sdUsed);
+
   d["ramUsedKb"] = heapUsed / 1024;
   d["ramTotalKb"] = heapTot / 1024;
   d["psramUsedKb"] = psrUsed / 1024;
   d["psramTotalKb"] = psrTot / 1024;
   d["sdOk"] = sdReady;
-  d["sdUsedMb"] = roundf((sdUsedBytesCached / 1048576.0f) * 10.0f) / 10.0f;
-  d["sdTotalMb"] = roundf((sdTotalBytesCached / 1048576.0f) * 10.0f) / 10.0f;
+  d["sdUsedMb"] = roundf((sdUsed / 1048576.0f) * 10.0f) / 10.0f;
+  d["sdTotalMb"] = roundf((sdTot / 1048576.0f) * 10.0f) / 10.0f;
   d["rssi"] = (WiFi.status() == WL_CONNECTED) ? WiFi.RSSI() : 0;
   d["cpuTemp"] = roundf(temperatureRead() * 10.0f) / 10.0f;
 
@@ -5039,7 +5219,7 @@ void setupWebServer() {
       String proof = String(in["proof"] | "");
       String proofLegacy = String(in["proofLegacy"] | "");
       user.trim();
-      bool needAdmin = true;  // Verify tokens grant admin actions; always require admin role
+      const bool needAdmin = true;  // Verify tokens unlock admin endpoints; always require admin role
 
       if (!consumeAuthNonce(nonce.c_str())) {
         req->send(400, "application/json", "{\"ok\":false,\"error\":\"Challenge expired. Please retry.\"}");
@@ -5524,6 +5704,7 @@ void setupWebServer() {
     "/api/oled/upload-progress", ASYNC_POST,
     [](AsyncWebServerRequest *req) {
       if (!isConfigAccessAuthorized(req)) {
+        freeSmallJsonBody(req);
         req->send(401, "application/json", "{\"ok\":false}");
         return;
       }
@@ -5667,7 +5848,9 @@ void setupWebServer() {
         ok = SD_MMC.remove(p.c_str());
       }
       if (ok) {
-        readSdSpaceLocked(sdTotalBytesCached, sdUsedBytesCached);
+        uint64_t tot = 0, used = 0;
+        readSdSpaceLocked(tot, used);
+        updateCachedSdStats(tot, used);
       }
       xSemaphoreGive(sdMutex);
     }
@@ -5707,7 +5890,9 @@ void setupWebServer() {
     if (xSemaphoreTake(sdMutex, pdMS_TO_TICKS(3000)) == pdTRUE) {
       ok = !SD_MMC.exists(p.c_str()) || removeSdDirRecursiveLocked(p);
       if (ok) {
-        readSdSpaceLocked(sdTotalBytesCached, sdUsedBytesCached);
+        uint64_t tot = 0, used = 0;
+        readSdSpaceLocked(tot, used);
+        updateCachedSdStats(tot, used);
       }
       xSemaphoreGive(sdMutex);
     }
@@ -5719,7 +5904,7 @@ void setupWebServer() {
     }
   });
 
-  // GET /api/access/me — Returns effective permissions for logged-in Player user (ready for player.html)
+  // GET /api/access/me — Returns effective permissions for logged-in Player user
   server.on("/api/access/me", ASYNC_GET, [](AsyncWebServerRequest *req) {
     JsonDocument out(&psramAllocator);
 
@@ -5877,11 +6062,7 @@ void setupWebServer() {
       req->send(403, "application/json", "{\"ok\":false,\"error\":\"Admin verification required\",\"needAdminVerify\":true}");
       return;
     }
-    if (hubFS && hubFS->exists(CONFIG_PATH)) {
-      sendStoredFlashJson(req, CONFIG_PATH, "{}");
-      return;
-    }
-    req->send(200, "application/json", "{}");
+    sendStoredFlashJson(req, CONFIG_PATH, "{}");
   });
 
   server.on("/api/config", ASYNC_GET, [](AsyncWebServerRequest *req) {
@@ -5951,9 +6132,11 @@ void setupWebServer() {
   server.on(
     "/api/time/sync", ASYNC_POST, [](AsyncWebServerRequest *req) {
       if (!isConfigAccessAuthorized(req)) {
+        freeSmallJsonBody(req);
         req->send(401, "application/json", "{\"ok\":false,\"error\":\"Login required\",\"sessionExpired\":true}");
         return;
       }
+      bool reconfig = false;
       JsonDocument doc(&psramAllocator);
       if (parseAndFreeSmallJson(req, doc)) {
         String srv1 = String(doc["ntpServer"] | (const char *)ntpServerBuf);
@@ -5962,9 +6145,21 @@ void setupWebServer() {
         srv1.trim();
         srv2.trim();
         tz.trim();
-        if (!srv1.isEmpty()) strncpy(ntpServerBuf, srv1.c_str(), sizeof(ntpServerBuf) - 1);
-        if (!srv2.isEmpty()) strncpy(ntpServer2Buf, srv2.c_str(), sizeof(ntpServer2Buf) - 1);
-        if (!tz.isEmpty()) strncpy(tzIanaBuf, tz.c_str(), sizeof(tzIanaBuf) - 1);
+        if (!srv1.isEmpty()) {
+          strncpy(ntpServerBuf, srv1.c_str(), sizeof(ntpServerBuf) - 1);
+          ntpServerBuf[sizeof(ntpServerBuf) - 1] = '\0';
+          reconfig = true;
+        }
+        if (!srv2.isEmpty()) {
+          strncpy(ntpServer2Buf, srv2.c_str(), sizeof(ntpServer2Buf) - 1);
+          ntpServer2Buf[sizeof(ntpServer2Buf) - 1] = '\0';
+          reconfig = true;
+        }
+        if (!tz.isEmpty()) {
+          strncpy(tzIanaBuf, tz.c_str(), sizeof(tzIanaBuf) - 1);
+          tzIanaBuf[sizeof(tzIanaBuf) - 1] = '\0';
+          reconfig = true;
+        }
         saveTimeToNvs();
 
         // Instant fallback seed from browser if NTP hasn't synced yet
@@ -5975,7 +6170,7 @@ void setupWebServer() {
         }
       }
 
-      bool started = syncTime();
+      bool started = syncTime(reconfig);
       JsonDocument out(&psramAllocator);
       out["ok"] = started;
       out["synced"] = timeSynced;
@@ -5990,10 +6185,12 @@ void setupWebServer() {
   server.on(
     "/api/users", ASYNC_POST, [](AsyncWebServerRequest *req) {
       if (!isConfigAccessAuthorized(req)) {
+        freeSmallJsonBody(req);
         req->send(401, "application/json", "{\"ok\":false,\"error\":\"Login required\",\"sessionExpired\":true}");
         return;
       }
       if (!isAdminVerifyAuthorized(req, true)) {
+        freeSmallJsonBody(req);
         req->send(403, "application/json", "{\"ok\":false,\"error\":\"Admin verification required\",\"needAdminVerify\":true}");
         return;
       }
@@ -6132,27 +6329,21 @@ void setupWebServer() {
     "/api/wifi/portal", ASYNC_POST,
     [](AsyncWebServerRequest *req) {
       if (!isConfigAccessAuthorized(req)) {
+        freeSmallJsonBody(req);
         req->send(401, "application/json", "{\"ok\":false,\"error\":\"Login required\",\"sessionExpired\":true}");
         return;
       }
       bool forget = false;
-      SmallJsonBody *buf = static_cast<SmallJsonBody *>(req->_tempObject);
-      if (buf && !buf->overflow && buf->len > 0) {
-        JsonDocument doc(&psramAllocator);
-        if (!deserializeJson(doc, buf->data)) {
-          forget = doc["forget"] | false;
-          String apN = String(doc["apName"] | netCfg.apName.c_str());
-          apN.trim();
-          if (!apN.isEmpty()) netCfg.apName = apN;
-          if (doc["apPass"].is<const char *>()) netCfg.apPass = String(doc["apPass"].as<const char *>());
-          int to = doc["apTimeout"] | netCfg.apTimeout;
-          if (to >= 30 && to <= 600) netCfg.apTimeout = to;
-          saveNetworkToNvs();
-        }
-      }
-      if (buf) {
-        delete buf;
-        req->_tempObject = nullptr;
+      JsonDocument doc(&psramAllocator);
+      if (parseAndFreeSmallJson(req, doc)) {
+        forget = doc["forget"] | false;
+        String apN = String(doc["apName"] | netCfg.apName.c_str());
+        apN.trim();
+        if (!apN.isEmpty()) netCfg.apName = apN;
+        if (doc["apPass"].is<const char *>()) netCfg.apPass = String(doc["apPass"].as<const char *>());
+        int to = doc["apTimeout"] | netCfg.apTimeout;
+        if (to >= 30 && to <= 600) netCfg.apTimeout = to;
+        saveNetworkToNvs();
       }
       req->send(200, "application/json", "{\"ok\":true}");
       portalForgetWifi = forget;
@@ -6164,6 +6355,7 @@ void setupWebServer() {
   server.on(
     "/api/wifi/connect", ASYNC_POST, [](AsyncWebServerRequest *req) {
       if (!isConfigAccessAuthorized(req)) {
+        freeSmallJsonBody(req);
         req->send(401, "application/json", "{\"ok\":false,\"error\":\"Login required\",\"sessionExpired\":true}");
         return;
       }
@@ -6186,8 +6378,13 @@ void setupWebServer() {
       p.putString("pass", pass);
       p.end();
 
+      strncpy(savedSsidCache, ssid.c_str(), sizeof(savedSsidCache) - 1);
+      savedSsidCache[sizeof(savedSsidCache) - 1] = '\0';
+
       strncpy(pendingWifiSsid, ssid.c_str(), sizeof(pendingWifiSsid) - 1);
+      pendingWifiSsid[sizeof(pendingWifiSsid) - 1] = '\0';
       strncpy(pendingWifiPass, pass.c_str(), sizeof(pendingWifiPass) - 1);
+      pendingWifiPass[sizeof(pendingWifiPass) - 1] = '\0';
       pendingWifiConnect = true;
       wifiConnectAt = millis() + 500;
 
@@ -6198,11 +6395,11 @@ void setupWebServer() {
   server.on(
     "/api/wifi/forget", ASYNC_POST, [](AsyncWebServerRequest *req) {
       if (!isConfigAccessAuthorized(req)) {
+        freeSmallJsonBody(req);
         req->send(401, "application/json", "{\"ok\":false,\"error\":\"Login required\",\"sessionExpired\":true}");
         return;
       }
-      JsonDocument doc(&psramAllocator);
-      parseAndFreeSmallJson(req, doc);  // free body if present
+      freeSmallJsonBody(req);
       clearSavedWifiCredentials();
       pendingWifiForget = true;
       wifiForgetAt = millis() + 500;
@@ -6247,6 +6444,11 @@ void setupWebServer() {
     mode.toLowerCase();
 
     if (mode == "settings") {
+      resetAuthPolicyToDefaults();
+      if (asyncReqMutex && xSemaphoreTake(asyncReqMutex, pdMS_TO_TICKS(200)) == pdTRUE) {
+        clearAllAuthSessionsLocked();
+        xSemaphoreGive(asyncReqMutex);
+      }
       bool wasStatic = !netCfg.dhcp;
       Preferences p;
       p.begin("hubnet", false);
@@ -6274,6 +6476,11 @@ void setupWebServer() {
         if (hubFS->exists(CONFIG_PATH)) hubFS->remove(CONFIG_PATH);
         if (hubFS->exists(CONFIG_TMP_PATH)) hubFS->remove(CONFIG_TMP_PATH);
         xSemaphoreGive(fsMutex);
+      }
+      resetAuthPolicyToDefaults();
+      if (asyncReqMutex && xSemaphoreTake(asyncReqMutex, pdMS_TO_TICKS(200)) == pdTRUE) {
+        clearAllAuthSessionsLocked();
+        xSemaphoreGive(asyncReqMutex);
       }
       Preferences p;
       p.begin("hubnet", false);
@@ -6315,7 +6522,7 @@ void setupWebServer() {
       req->send(503, "application/json", "{\"ok\":false,\"error\":\"SD card not mounted\"}");
       return;
     }
-    if (activeStreamCount > 0 || sdUploadSession.active || turboUploadActive) {
+    if (activeStreamCount > 0 || sdUploadSession.active || sdUploadSession.cleanupPending || turboUploadActive) {
       req->send(409, "application/json", "{\"ok\":false,\"error\":\"Stop playback and uploads first\"}");
       return;
     }
@@ -6431,7 +6638,9 @@ void setupWebServer() {
         ok = true;
       }
       writeDefaultAccessJsonLocked();
-      readSdSpaceLocked(sdTotalBytesCached, sdUsedBytesCached);
+      uint64_t tot = 0, used = 0;
+      readSdSpaceLocked(tot, used);
+      updateCachedSdStats(tot, used);
       xSemaphoreGive(sdMutex);
     }
     notifyStorage();
@@ -6568,6 +6777,7 @@ void setup() {
 #endif
 
   hasPsram = psramFound() && (ESP.getPsramSize() > 0);
+  initFastSdUploadBuffers();  // Allocate persistent PSRAM + DMA upload buffers once
 
   Serial.println("\n==========================================");
   Serial.printf("  ESP MusicStation Starting (%s)\n", HUB_BOARD_NAME);
@@ -6607,8 +6817,10 @@ void setup() {
 
   // 2. Mount Built-in SD_MMC Card & Auto-Create /db/ and /songs/
   if (initSdCard()) {
+    uint64_t sdTot = 0, sdUsed = 0;
+    readCachedSdStats(sdTot, sdUsed);
     char sdBuf[22];
-    snprintf(sdBuf, sizeof(sdBuf), "SD OK: %.1fGB", sdTotalBytesCached / 1073741824.0f);
+    snprintf(sdBuf, sizeof(sdBuf), "SD OK: %.1fGB", sdTot / 1073741824.0f);
     oledShowBoot(sdBuf, 48);
   } else {
     oledShowBoot("SD CARD MISSING!", 48);
@@ -6650,7 +6862,7 @@ void setup() {
     WiFi.setSleep(false);
     startOrRefreshMdns();
     oledShowBoot(("mDNS:" + netCfg.mdnsHost).c_str(), 94);
-    syncTime();
+    syncTime(true);
     oledShowBoot("MusicStation Ready!", 100);
     delay(900);
     wifiGotIpFlag = false;
@@ -6676,12 +6888,11 @@ void loop() {
     wifiGotIpFlag = false;
     WiFi.setSleep(false);
     esp_wifi_set_ps(WIFI_PS_NONE);
-    // WiFi.setTxPower(WIFI_POWER_19_5dBm);
     Serial.printf("[WIFI] IP Ready: %s\n", WiFi.localIP().toString().c_str());
     oledPostAlert("WIFI CONNECTED", WiFi.SSID().c_str(), WiFi.localIP().toString().c_str(), "Server & mDNS OK", 3000, false);
     setupWebServer();
     startOrRefreshMdns();
-    syncTime();
+    syncTime(false);
   }
 
   // 2. Apply Updated Static IP / DHCP
@@ -6716,7 +6927,7 @@ void loop() {
   }
   if (pendingNtpResync) {
     pendingNtpResync = false;
-    syncTime();
+    syncTime(true);
   }
   if (syncTimestampPending) {
     syncTimestampPending = false;
@@ -6725,14 +6936,15 @@ void loop() {
   if (WiFi.status() == WL_CONNECTED) {
     unsigned long syncInterval = timeSynced ? NTP_PERIODIC_SYNC_MS : NTP_RETRY_UNSYNCED_MS;
     if (now - lastNtpSyncAttemptMs >= syncInterval) {
-      syncTime();
+      syncTime(false);
     }
   }
 
-  // 5. Hardware Feedback, Dynamic Upload/Download LEDs, BOOT Forget, WS & OLED
+  // 5. Hardware Feedback, Dynamic LEDs, BOOT Forget, SD Upload Cleanup, WS & OLED
   serviceNotifyStorage();
   serviceTrafficAndLeds();
   serviceUploadForgetButton();
+  serviceSdUploadCleanup();
   sampleMemoryStats();
   serviceWebSocketTelemetry();
   serviceOledDisplay();
@@ -6755,9 +6967,9 @@ void loop() {
   }
 
   // Safe Folder Wipe for Already-Mounted Card (from config.html /api/sd/format)
-  if (pendingSdFormat && activeStreamCount == 0 && !sdUploadSession.active && !turboUploadActive) {
+  if (pendingSdFormat && activeStreamCount == 0 && !sdUploadSession.active && !sdUploadSession.cleanupPending && !turboUploadActive) {
     pendingSdFormat = false;
-    if (xTaskCreatePinnedToCore(sdFormatWorkerTask, "sdFmtTask", 6144, nullptr, 1, nullptr, 1) != pdPASS) {
+    if (xTaskCreatePinnedToCore(sdFormatWorkerTask, "sdFmtTask", 10240, nullptr, 1, nullptr, 1) != pdPASS) {
       setSdFmtProgress(SDFMT_FAILED, "Failed to start task", "", 0, 0, 0, "Low memory");
       sdFormatInProgress = false;
     }

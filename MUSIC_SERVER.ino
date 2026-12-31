@@ -1506,7 +1506,7 @@ void serviceOledDisplay() {
   uint8_t ramPct = calcRoundedPct(heapUsed, heapTot);
 
   display.setCursor(0, 17);
-  display.printf("RAM: %u%%", (unsigned)ramPct);
+  display.printf("RM: %u%%", (unsigned)ramPct);
 
   char psrBuf[12];
   if (hasPsram && psrTot > 0) {

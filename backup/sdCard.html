@@ -5075,11 +5075,7 @@
             }
           }
 
-          let plFiles = (scan.existingPlaylists || []).slice().sort();
-          if (!plFiles.length) {
-            plFiles = ["pl_favorites.json"];
-            await writeJsonTarget("db/playlists/pl_favorites.json", []);
-          }
+          const plFiles = (scan.existingPlaylists || []).slice().sort();
 
           const existingPlNames = {};
           (savedIndex.playlists || []).forEach(

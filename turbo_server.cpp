@@ -81,6 +81,7 @@ struct TurboWriteJob {
   volatile bool aborted = false;
   volatile bool failed = false;
   volatile size_t bytesWritten = 0;
+  size_t expectedTotal = 0;
   char vfsTmpPath[216] = "";
   char errMsg[80] = "";
   int errCode = 200;
@@ -121,6 +122,40 @@ static void freeTurboBuffers() {
   if (gWriteDmaBuf) {
     heap_caps_free(gWriteDmaBuf);
     gWriteDmaBuf = nullptr;
+  }
+}
+
+static esp_timer_handle_t gIdleFreeTimer = nullptr;
+static volatile int64_t gLastTurboActivityUs = 0;
+static constexpr uint64_t TURBO_IDLE_FREE_US = 5000000ULL;  // Free buffers 5s after idle
+
+static void turboIdleFreeWork(void *arg) {
+  (void)arg;
+  if (turboUploadActive) return;
+  if ((esp_timer_get_time() - gLastTurboActivityUs) >= (int64_t)(TURBO_IDLE_FREE_US - 250000ULL)) {
+    freeTurboBuffers();
+  }
+}
+
+static void turboIdleTimerCb(void *arg) {
+  (void)arg;
+  if (gTurboServer) {
+    httpd_queue_work(gTurboServer, turboIdleFreeWork, nullptr);
+  }
+}
+
+static void cancelIdleBufferFree() {
+  gLastTurboActivityUs = esp_timer_get_time();
+  if (gIdleFreeTimer) {
+    esp_timer_stop(gIdleFreeTimer);
+  }
+}
+
+static void scheduleIdleBufferFree() {
+  gLastTurboActivityUs = esp_timer_get_time();
+  if (gIdleFreeTimer) {
+    esp_timer_stop(gIdleFreeTimer);
+    esp_timer_start_once(gIdleFreeTimer, TURBO_IDLE_FREE_US);
   }
 }
 
@@ -197,7 +232,13 @@ static void turboSdWriterTask(void *param) {
 
   if (xSemaphoreTake(*gHooks.sdMutex, pdMS_TO_TICKS(3000)) == pdTRUE) {
     ::unlink(gJob.vfsTmpPath);
-    fd = ::open(gJob.vfsTmpPath, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    bool preallocOk = false;
+#if defined(ESP_IDF_VERSION) && (ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 3, 0))
+    if (gJob.expectedTotal > 0) {
+      preallocOk = (esp_vfs_fat_create_contiguous_file("/sdcard", gJob.vfsTmpPath, gJob.expectedTotal, true) == ESP_OK);
+    }
+#endif
+    fd = ::open(gJob.vfsTmpPath, O_WRONLY | O_CREAT | (preallocOk ? 0 : O_TRUNC), 0666);
     xSemaphoreGive(*gHooks.sdMutex);
   }
 
@@ -341,6 +382,7 @@ static esp_err_t handleTurboUpload(httpd_req_t *req) {
   snprintf(vfsFinalPath, sizeof(vfsFinalPath), "/sdcard%s", cleanPath);
   snprintf(vfsTmpPath, sizeof(vfsTmpPath), "/sdcard%s.part", cleanPath);
 
+  cancelIdleBufferFree();
   allocTurboBuffers(true);
   if (!gRxBuf || !gWriteDmaBuf) {
     freeTurboBuffers();
@@ -418,6 +460,7 @@ static esp_err_t handleTurboUpload(httpd_req_t *req) {
     gJob.aborted = false;
     gJob.failed = false;
     gJob.bytesWritten = 0;
+    gJob.expectedTotal = total;
     gJob.errCode = 200;
     gJob.errMsg[0] = '\0';
     strncpy(gJob.vfsTmpPath, vfsTmpPath, sizeof(gJob.vfsTmpPath) - 1);
@@ -541,7 +584,7 @@ static esp_err_t handleTurboUpload(httpd_req_t *req) {
   }
 
   turboUploadActive = false;
-  freeTurboBuffers();
+  scheduleIdleBufferFree();
 
   if (ok) {
     double secs = (esp_timer_get_time() - tStartUs) / 1000000.0;
@@ -689,6 +732,7 @@ static esp_err_t handleTurboDownload(httpd_req_t *req) {
                       isSong ? "public, max-age=3600" : "no-store");
   }
 
+  cancelIdleBufferFree();
   allocTurboBuffers(false);
   if (!gWriteDmaBuf) {
     if (xSemaphoreTake(*gHooks.sdMutex, pdMS_TO_TICKS(500)) == pdTRUE) {
@@ -698,6 +742,7 @@ static esp_err_t handleTurboDownload(httpd_req_t *req) {
       ::close(fd);
     }
     if (slotIdx >= 0 && gHooks.releaseSlot) gHooks.releaseSlot(slotIdx);
+    freeTurboBuffers();
     return sendJsonStatus(req, "503 Service Unavailable", "{\"ok\":false,\"error\":\"Low memory\"}");
   }
 
@@ -730,7 +775,7 @@ static esp_err_t handleTurboDownload(httpd_req_t *req) {
     ::close(fd);
   }
   if (slotIdx >= 0 && gHooks.releaseSlot) gHooks.releaseSlot(slotIdx);
-  freeTurboBuffers();
+  scheduleIdleBufferFree();
 
   return ok ? ESP_OK : ESP_FAIL;
 }
@@ -765,6 +810,7 @@ static esp_err_t handleTurboBench(httpd_req_t *req) {
   if (!*gHooks.sdReady) {
     return sendJsonStatus(req, "503 Service Unavailable", "{\"ok\":false,\"error\":\"SD not ready\"}");
   }
+  cancelIdleBufferFree();
   allocTurboBuffers(false);
   if (!gWriteDmaBuf) {
     return sendJsonStatus(req, "503 Service Unavailable", "{\"ok\":false,\"error\":\"Low memory\"}");
@@ -863,11 +909,23 @@ bool startTurboServer(const TurboHooks &hooks, uint16_t port) {
   httpd_register_uri_handler(gTurboServer, &dbUri);
   httpd_register_uri_handler(gTurboServer, &bnchUri);
 
+  if (!gIdleFreeTimer) {
+    esp_timer_create_args_t tArgs = {};
+    tArgs.callback = turboIdleTimerCb;
+    tArgs.name = "turboIdleFree";
+    esp_timer_create(&tArgs, &gIdleFreeTimer);
+  }
+
   Serial.printf("[TURBO] High-speed server listening on port %u (/api/upload, /songs/*, /api/bench)\n", port);
   return true;
 }
 
 void stopTurboServer() {
+  if (gIdleFreeTimer) {
+    esp_timer_stop(gIdleFreeTimer);
+    esp_timer_delete(gIdleFreeTimer);
+    gIdleFreeTimer = nullptr;
+  }
   if (gTurboServer) {
     httpd_stop(gTurboServer);
     gTurboServer = nullptr;

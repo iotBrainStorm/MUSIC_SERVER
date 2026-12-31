@@ -4611,6 +4611,7 @@
       }
 
       let useTurboPort = location.protocol === "http:";
+      let turboFailCount = 0;
 
       function getTurboBase() {
         return useTurboPort ? `http://${location.hostname}:81` : "";
@@ -4677,8 +4678,12 @@
             onProgress,
           );
           if (res.aborted || uploadAborted) return { ok: false, aborted: true };
-          if (res.status !== 0) return { ok: res.ok, aborted: false };
-          useTurboPort = false;
+          if (res.status !== 0) {
+            turboFailCount = 0;
+            return { ok: res.ok, aborted: false };
+          }
+          turboFailCount++;
+          if (turboFailCount >= 3) useTurboPort = false;
         }
 
         if (uploadAborted) return { ok: false, aborted: true };
@@ -6100,7 +6105,7 @@
 
       function pushOledUpload(payload, force = false) {
         const now = Date.now();
-        if (!force && now - lastOledPushMs < 400) return;
+        if (!force && now - lastOledPushMs < 1000) return;
         lastOledPushMs = now;
         fetch("/api/oled/upload-progress", {
           method: "POST",

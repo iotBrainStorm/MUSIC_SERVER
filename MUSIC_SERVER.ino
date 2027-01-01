@@ -2955,20 +2955,11 @@ bool runWifiConfigPortal(bool forgetBeforeStart = false, bool restartOnSuccess =
     return true;
   }
 
-  Serial.println("[WIFI] Portal closed/timed out - restoring Station & Server");
+  Serial.println("[WIFI] Portal closed/timed out - restarting for fresh setup");
+  oledPostAlert("AP PORTAL CLOSED", "Restarting ESP32", "Fresh boot...", "", 0, true);
   WiFi.softAPdisconnect(true);
-  WiFi.mode(WIFI_STA);
-  delay(150);
-
-  String ssid, pass;
-  if (getSavedWifiCredentials(ssid, pass)) {
-    applyStationIpConfig();
-    WiFi.setAutoReconnect(true);
-    WiFi.begin(ssid.c_str(), pass.c_str());
-  }
-  setupWebServer();
-  portalActive = false;
-  oledForceRedraw = true;
+  delay(400);
+  ESP.restart();
   return false;
 }
 
@@ -4453,7 +4444,9 @@ void finalizeFlashStreamUpload(AsyncWebServerRequest *req) {
         }
 
         if (isImport || usersChanged || policyChanged) {
-          if (!isAdminVerifyAuthorized(req, true, &verifiedAdminName)) {
+          // Keep token valid during backup import so SD folders/playlists/access can be restored right after;
+          // config.html revokes it via /api/auth/verify-end when finished.
+          if (!isAdminVerifyAuthorized(req, !isImport, &verifiedAdminName)) {
             ok = false;
             errCode = 403;
             errMsg = "Admin verification required";
@@ -4822,6 +4815,8 @@ void buildTelemetryJson(JsonDocument &d) {
   d["mdns"] = netCfg.mdnsHost + ".local";
   d["mdnsEnabled"] = netCfg.mdnsEnabled;
   d["apSsid"] = netCfg.apName;
+  d["apIp"] = "192.168.4.1";
+  d["apTimeout"] = netCfg.apTimeout;
   d["wifiMode"] = "STA_AP_FALLBACK";
   d["ipMode"] = netCfg.dhcp ? "dhcp" : "static";
 
@@ -6333,6 +6328,11 @@ void setupWebServer() {
         req->send(401, "application/json", "{\"ok\":false,\"error\":\"Login required\",\"sessionExpired\":true}");
         return;
       }
+      if (!isAdminVerifyAuthorized(req, true)) {
+        freeSmallJsonBody(req);
+        req->send(403, "application/json", "{\"ok\":false,\"error\":\"Admin verification required\",\"needAdminVerify\":true}");
+        return;
+      }
       bool forget = false;
       JsonDocument doc(&psramAllocator);
       if (parseAndFreeSmallJson(req, doc)) {
@@ -6345,9 +6345,20 @@ void setupWebServer() {
         if (to >= 30 && to <= 600) netCfg.apTimeout = to;
         saveNetworkToNvs();
       }
-      req->send(200, "application/json", "{\"ok\":true}");
+
+      JsonDocument out(&psramAllocator);
+      out["ok"] = true;
+      out["apName"] = netCfg.apName;
+      out["apPass"] = (netCfg.apPass.length() >= 8) ? netCfg.apPass : "";
+      out["apIp"] = "192.168.4.1";
+      out["apTimeout"] = netCfg.apTimeout;
+      AsyncResponseStream *res = req->beginResponseStream("application/json");
+      res->addHeader("Cache-Control", "no-store");
+      serializeJson(out, *res);
+      req->send(res);
+
       portalForgetWifi = forget;
-      portalStartAt = millis() + 450;
+      portalStartAt = millis() + 650;
       portalPending = true;
     },
     nullptr, handleSmallJsonBody);
@@ -6357,6 +6368,11 @@ void setupWebServer() {
       if (!isConfigAccessAuthorized(req)) {
         freeSmallJsonBody(req);
         req->send(401, "application/json", "{\"ok\":false,\"error\":\"Login required\",\"sessionExpired\":true}");
+        return;
+      }
+      if (!isAdminVerifyAuthorized(req, true)) {
+        freeSmallJsonBody(req);
+        req->send(403, "application/json", "{\"ok\":false,\"error\":\"Admin verification required\",\"needAdminVerify\":true}");
         return;
       }
       JsonDocument doc(&psramAllocator);
@@ -6381,14 +6397,12 @@ void setupWebServer() {
       strncpy(savedSsidCache, ssid.c_str(), sizeof(savedSsidCache) - 1);
       savedSsidCache[sizeof(savedSsidCache) - 1] = '\0';
 
-      strncpy(pendingWifiSsid, ssid.c_str(), sizeof(pendingWifiSsid) - 1);
-      pendingWifiSsid[sizeof(pendingWifiSsid) - 1] = '\0';
-      strncpy(pendingWifiPass, pass.c_str(), sizeof(pendingWifiPass) - 1);
-      pendingWifiPass[sizeof(pendingWifiPass) - 1] = '\0';
-      pendingWifiConnect = true;
-      wifiConnectAt = millis() + 500;
+      // Auto-restart after saving WiFi credentials so IP, mDNS & servers start fresh
+      oledPostAlert("WIFI UPDATED", ssid.substring(0, 21).c_str(), "Auto-restarting", "for fresh setup...", 0, true);
+      restartPending = true;
+      restartAt = millis() + 700;
 
-      req->send(200, "application/json", "{\"ok\":true}");
+      req->send(200, "application/json", "{\"ok\":true,\"rebooting\":true}");
     },
     nullptr, handleSmallJsonBody);
 
@@ -6399,11 +6413,27 @@ void setupWebServer() {
         req->send(401, "application/json", "{\"ok\":false,\"error\":\"Login required\",\"sessionExpired\":true}");
         return;
       }
+      if (!isAdminVerifyAuthorized(req, true)) {
+        freeSmallJsonBody(req);
+        req->send(403, "application/json", "{\"ok\":false,\"error\":\"Admin verification required\",\"needAdminVerify\":true}");
+        return;
+      }
       freeSmallJsonBody(req);
       clearSavedWifiCredentials();
+
+      JsonDocument out(&psramAllocator);
+      out["ok"] = true;
+      out["apName"] = netCfg.apName;
+      out["apPass"] = (netCfg.apPass.length() >= 8) ? netCfg.apPass : "";
+      out["apIp"] = "192.168.4.1";
+      out["apTimeout"] = netCfg.apTimeout;
+      AsyncResponseStream *res = req->beginResponseStream("application/json");
+      res->addHeader("Cache-Control", "no-store");
+      serializeJson(out, *res);
+      req->send(res);
+
       pendingWifiForget = true;
-      wifiForgetAt = millis() + 500;
-      req->send(200, "application/json", "{\"ok\":true}");
+      wifiForgetAt = millis() + 650;
     },
     nullptr, handleSmallJsonBody);
 

@@ -2443,6 +2443,171 @@
       .viz-grid.is-disabled .viz-preview *::after {
         animation-play-state: paused !important;
       }
+
+      /* === Full-Screen Blurred Non-Scrollable Overlay (Restart 40s & AP LCD) === */
+      html.overlay-lock,
+      html.overlay-lock body,
+      html.overlay-lock .pane-scroll,
+      html.overlay-lock .sidebar,
+      html.overlay-lock .table-scroll {
+        overflow: hidden !important;
+        overscroll-behavior: none !important;
+      }
+
+      html.overlay-lock .app {
+        pointer-events: none !important;
+        user-select: none !important;
+      }
+
+      .sys-overlay {
+        position: fixed;
+        inset: 0;
+        z-index: 200;
+        display: grid;
+        place-items: center;
+        padding: 20px;
+        background: rgba(4, 6, 12, 0.76);
+        backdrop-filter: blur(22px) saturate(155%);
+        -webkit-backdrop-filter: blur(22px) saturate(155%);
+        touch-action: none;
+        overscroll-behavior: none;
+      }
+
+      .sys-overlay[hidden] {
+        display: none !important;
+      }
+
+      .sys-overlay-card {
+        width: min(420px, 100%);
+        padding: 24px 22px;
+        border-radius: 24px;
+        background: rgba(14, 19, 34, 0.94);
+        border: 1px solid var(--glass-border-strong);
+        box-shadow: 0 28px 70px rgba(0, 0, 0, 0.72);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        text-align: center;
+        gap: 14px;
+      }
+
+      /* 40-Second Circular Spinner Ring */
+      .reboot-ring-wrap {
+        position: relative;
+        width: 118px;
+        height: 118px;
+        display: grid;
+        place-items: center;
+      }
+
+      .reboot-ring-svg {
+        width: 100%;
+        height: 100%;
+        transform: rotate(-90deg);
+      }
+
+      .reboot-ring-track {
+        fill: none;
+        stroke: rgba(255, 255, 255, 0.11);
+        stroke-width: 7;
+      }
+
+      .reboot-ring-prog {
+        fill: none;
+        stroke: url(#rebootGrad);
+        stroke-width: 7;
+        stroke-linecap: round;
+        stroke-dasharray: 301.59;
+        stroke-dashoffset: 0;
+        transition: stroke-dashoffset 0.9s linear;
+      }
+
+      .reboot-spin-halo {
+        position: absolute;
+        inset: -6px;
+        border-radius: 50%;
+        border: 2px solid transparent;
+        border-top-color: rgba(125, 211, 252, 0.85);
+        border-right-color: rgba(167, 139, 250, 0.45);
+        animation: spinIcon 1.15s linear infinite;
+      }
+
+      .reboot-count {
+        position: absolute;
+        font-size: 1.55rem;
+        font-weight: 800;
+        font-variant-numeric: tabular-nums;
+        color: #ffffff;
+      }
+
+      .sys-overlay-title {
+        font-size: 1.05rem;
+        font-weight: 700;
+        color: #ffffff;
+      }
+
+      .sys-overlay-sub {
+        font-size: 0.82rem;
+        line-height: 1.45;
+        color: var(--text-secondary);
+      }
+
+      /* OLED / LCD-Style AP Setup Display */
+      .oled-lcd-box {
+        width: 100%;
+        border-radius: 14px;
+        border: 2px solid rgba(125, 211, 252, 0.55);
+        background: #040914;
+        box-shadow:
+          inset 0 0 24px rgba(56, 189, 248, 0.14),
+          0 10px 28px rgba(0, 0, 0, 0.55);
+        overflow: hidden;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        text-align: left;
+      }
+
+      .oled-lcd-hdr {
+        padding: 7px 12px;
+        background: #e2f1ff;
+        color: #050b16;
+        font-size: 0.78rem;
+        font-weight: 800;
+        letter-spacing: 0.08em;
+        text-align: center;
+      }
+
+      .oled-lcd-body {
+        padding: 13px 14px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        color: #e0f2fe;
+        font-size: 0.86rem;
+      }
+
+      .oled-lcd-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+      }
+
+      .oled-lcd-key {
+        color: #7dd3fc;
+        font-weight: 700;
+      }
+
+      .oled-lcd-val {
+        color: #ffffff;
+        font-weight: 700;
+        word-break: break-all;
+      }
+
+      .oled-lcd-ip {
+        color: #86efac;
+        text-decoration: underline;
+        font-weight: 800;
+      }
     </style>
   </head>
   <body style="background: #070910; color: #f8fafc">
@@ -4409,11 +4574,14 @@
                       </svg>
                       <span class="cfg-card-title">Configuration Backup</span>
                     </div>
-                    <span class="tag-pill info">db/settings.json</span>
+                    <span class="tag-pill info"
+                      >Full Config + SD DB + Users</span
+                    >
                   </div>
                   <p class="cfg-card-desc">
-                    Export all current MPlayer configuration settings into a
-                    portable JSON file.
+                    Export or restore a single consolidated JSON containing all
+                    settings, encrypted users, SD folders, playlists, and user
+                    access control.
                   </p>
 
                   <div class="field-row">
@@ -5248,6 +5416,117 @@
           <div class="meter-track" style="height: 6px">
             <div id="authForgetBar" class="meter-fill warn"></div>
           </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Full-Screen Blurred Non-Scrollable Restart Spinner & AP LCD Overlay -->
+    <div id="sysOverlay" class="sys-overlay" hidden>
+      <div class="sys-overlay-card" role="alertdialog" aria-modal="true">
+        <!-- Mode A: 40-Second Restart Spinner -->
+        <div
+          id="sysOverlayReboot"
+          style="
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 14px;
+            width: 100%;
+          "
+        >
+          <div class="reboot-ring-wrap">
+            <div class="reboot-spin-halo"></div>
+            <svg class="reboot-ring-svg" viewBox="0 0 110 110">
+              <defs>
+                <linearGradient
+                  id="rebootGrad"
+                  x1="0%"
+                  y1="0%"
+                  x2="100%"
+                  y2="100%"
+                >
+                  <stop offset="0%" stop-color="#38bdf8"></stop>
+                  <stop offset="100%" stop-color="#a78bfa"></stop>
+                </linearGradient>
+              </defs>
+              <circle class="reboot-ring-track" cx="55" cy="55" r="48"></circle>
+              <circle
+                id="rebootRingProg"
+                class="reboot-ring-prog"
+                cx="55"
+                cy="55"
+                r="48"
+              ></circle>
+            </svg>
+            <span id="rebootCountdown" class="reboot-count">40s</span>
+          </div>
+          <div id="rebootTitle" class="sys-overlay-title">
+            Restarting MPlayer
+          </div>
+          <p id="rebootSub" class="sys-overlay-sub">
+            Please wait while ESP32 reboots and reconnects...
+          </p>
+          <button
+            id="btnRebootReload"
+            class="glass-btn primary"
+            type="button"
+            hidden
+          >
+            Reload Page Now
+          </button>
+        </div>
+
+        <!-- Mode B: OLED/LCD-Style AP Setup Display (Forget WiFi / Scan Networks) -->
+        <div
+          id="sysOverlayAp"
+          style="
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 14px;
+            width: 100%;
+          "
+          hidden
+        >
+          <div class="oled-lcd-box">
+            <div class="oled-lcd-hdr">!! AP SETUP MODE !!</div>
+            <div class="oled-lcd-body">
+              <div class="oled-lcd-row">
+                <span class="oled-lcd-key">SSID:</span>
+                <span id="lcdApSsid" class="oled-lcd-val">Mplayer</span>
+              </div>
+              <div class="oled-lcd-row">
+                <span class="oled-lcd-key">PASS:</span>
+                <span id="lcdApPass" class="oled-lcd-val">(OPEN)</span>
+              </div>
+              <div class="oled-lcd-row">
+                <span class="oled-lcd-key">OPEN:</span>
+                <a
+                  id="lcdApIpLink"
+                  class="oled-lcd-ip"
+                  href="http://192.168.4.1"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  >192.168.4.1</a
+                >
+              </div>
+              <div class="oled-lcd-row">
+                <span class="oled-lcd-key">TIMEOUT:</span>
+                <span id="lcdApTimeout" class="oled-lcd-val">180s</span>
+              </div>
+            </div>
+          </div>
+          <div id="lcdApTitle" class="sys-overlay-title">
+            Connect to Hotspot to Setup WiFi
+          </div>
+          <p id="lcdApSub" class="sys-overlay-sub">
+            1. Connect your PC/phone to the WiFi SSID above.<br />
+            2. Open <strong>http://192.168.4.1</strong> and save your WiFi.<br />
+            3. ESP32 will automatically restart for a fresh setup.
+          </p>
+          <button id="btnApReload" class="glass-btn" type="button">
+            Reload After Setup
+          </button>
         </div>
       </div>
     </div>
@@ -7111,25 +7390,145 @@
         }
       }
 
-      // === Network Actions ===
+      // === 40s Blurred Non-Scrollable Restart Spinner & AP LCD Overlay ===
+      let sysOverlayTimer = 0;
+
+      function lockScreenScroll(locked) {
+        document.documentElement.classList.toggle("overlay-lock", locked);
+        if (locked) {
+          clearInterval(perfTimer);
+          perfTimer = 0;
+        }
+      }
+
+      function showRestartOverlay(opts = {}) {
+        const totalSec = opts.seconds || 40;
+        const overlay = $("sysOverlay");
+        const rebootBox = $("sysOverlayReboot");
+        const apBox = $("sysOverlayAp");
+        const countEl = $("rebootCountdown");
+        const ringEl = $("rebootRingProg");
+        const titleEl = $("rebootTitle");
+        const subEl = $("rebootSub");
+        const reloadBtn = $("btnRebootReload");
+        const circumference = 2 * Math.PI * 48; // 301.59
+
+        clearInterval(sysOverlayTimer);
+        apBox.hidden = true;
+        rebootBox.hidden = false;
+        reloadBtn.hidden = true;
+        titleEl.textContent = opts.title || "Restarting MPlayer";
+        subEl.textContent =
+          opts.subtitle ||
+          "Rebooting ESP32 and reinitializing WiFi, mDNS & servers...";
+
+        let remaining = totalSec;
+        countEl.textContent = `${remaining}s`;
+        ringEl.style.strokeDashoffset = "0";
+
+        lockScreenScroll(true);
+        overlay.hidden = false;
+
+        reloadBtn.onclick = () => location.reload();
+
+        sysOverlayTimer = setInterval(async () => {
+          remaining--;
+          if (remaining > 0) {
+            countEl.textContent = `${remaining}s`;
+            const elapsedFrac = (totalSec - remaining) / totalSec;
+            ringEl.style.strokeDashoffset = String(circumference * elapsedFrac);
+            if (remaining <= 10) {
+              subEl.textContent = "Almost ready — reconnecting to MPlayer...";
+            }
+            return;
+          }
+
+          clearInterval(sysOverlayTimer);
+          sysOverlayTimer = 0;
+          countEl.textContent = "0s";
+          ringEl.style.strokeDashoffset = String(circumference);
+          subEl.textContent = "Checking connection and reloading...";
+
+          try {
+            const r = await fetch(`/ping?t=${Date.now()}`, {
+              cache: "no-store",
+            });
+            if (r.ok) {
+              location.reload();
+              return;
+            }
+          } catch {}
+
+          subEl.textContent =
+            "Device restarted. If IP address changed, open the new IP or mDNS address.";
+          reloadBtn.hidden = false;
+        }, 1000);
+      }
+
+      function showApLcdOverlay(apInfo = {}, heading = "AP Setup Mode Active") {
+        clearInterval(sysOverlayTimer);
+        const overlay = $("sysOverlay");
+        const rebootBox = $("sysOverlayReboot");
+        const apBox = $("sysOverlayAp");
+
+        const ssid =
+          apInfo.apName ||
+          telemetry.apSsid ||
+          draftConfig.network.apSsid ||
+          "Mplayer";
+        const pass =
+          apInfo.apPass && apInfo.apPass.length >= 8 ? apInfo.apPass : "(OPEN)";
+        const ip = apInfo.apIp || "192.168.4.1";
+        const timeout = apInfo.apTimeout || 180;
+
+        $("lcdApSsid").textContent = ssid;
+        $("lcdApPass").textContent = pass;
+        $("lcdApIpLink").textContent = ip;
+        $("lcdApIpLink").href = `http://${ip}`;
+        $("lcdApTimeout").textContent = `${timeout}s`;
+        $("lcdApTitle").textContent = heading;
+
+        rebootBox.hidden = true;
+        apBox.hidden = false;
+        lockScreenScroll(true);
+        overlay.hidden = false;
+
+        $("btnApReload").onclick = () => location.reload();
+      }
+
+      // === Network Actions (Admin Verified + AP LCD + Auto-Restart) ===
       $("btnScanWifi").onclick = async () => {
+        const apSsid =
+          draftConfig.network.apSsid || telemetry.apSsid || "Mplayer";
         const ok = await uiConfirm(
           "Start WiFi Setup Portal?",
-          `MPlayer will temporarily disconnect from WiFi and start the "${draftConfig.network.apSsid || "Mplayer"}" setup hotspot to scan networks.`,
+          `MPlayer will disconnect from WiFi, open hotspot "${apSsid}" (192.168.4.1) to scan networks, and auto-restart after setup.`,
           true,
         );
         if (!ok) return;
 
+        const vTok = await MPlayerAuth.requireAdminVerify(
+          "scan networks & launch AP setup portal",
+        );
+        if (!vTok) return log("Scan Networks cancelled.", "neutral");
+
         const btn = $("btnScanWifi");
         btn.disabled = true;
-        log("Starting WiFiManager portal / network scan...");
+        log("Starting WiFiManager AP portal...");
         try {
-          await apiJson("POST", "/api/wifi/portal", {
-            start: true,
-            apName: draftConfig.network.apSsid || "Mplayer",
-            apPass: draftConfig.network.apPassword || "",
-          });
-          log("WiFiManager portal started.", "ok");
+          const res = await apiJson(
+            "POST",
+            "/api/wifi/portal",
+            {
+              start: true,
+              apName: apSsid,
+              apPass: draftConfig.network.apPassword || "",
+            },
+            5000,
+            { "X-Admin-Verify-Token": vTok },
+          );
+          log("WiFiManager AP portal started.", "ok");
+          showApLcdOverlay(res, "Scan & Setup WiFi via Hotspot");
         } catch (err) {
           log(
             espOnline
@@ -7145,31 +7544,31 @@
       $("btnConnectWifi").onclick = async () => {
         const ssid = $("wifiSsid").value.trim();
         const password = $("wifiPass").value;
-        if (!ssid) return log("Enter or select a WiFi SSID first.", "err");
+        if (!ssid) return log("Enter a WiFi SSID first.", "err");
 
         const ok = await uiConfirm(
           "Connect to WiFi Network?",
-          `Switch MPlayer to "${ssid}"? Your current browser connection will drop while it reconnects.`,
+          `Save "${ssid}" and auto-restart MPlayer for a fresh connection?`,
         );
         if (!ok) return;
 
+        const vTok = await MPlayerAuth.requireAdminVerify(
+          `connect WiFi to "${ssid}"`,
+        );
+        if (!vTok) return log("WiFi connect cancelled.", "neutral");
+
         enterBusy();
-        log(`Connecting to "${ssid}"...`);
+        log(`Saving WiFi "${ssid}" & restarting...`);
         try {
-          try {
-            await apiJson("POST", "/api/wifi/connect", { ssid, password });
-          } catch {
-            // Allow staging locally when offline
-          }
-          if (!draftConfig.network.savedNetworks.some((n) => n.ssid === ssid)) {
-            draftConfig.network.savedNetworks.unshift({ ssid });
-            markDirty("network.savedNetworks");
-          }
+          await apiJson("POST", "/api/wifi/connect", { ssid, password }, 5000, {
+            "X-Admin-Verify-Token": vTok,
+          });
           $("wifiPass").value = "";
-          telemetry.ssid = ssid;
-          telemetry.connected = true;
-          renderTelemetry();
-          log(`WiFi connection request sent for "${ssid}".`, "ok");
+          showRestartOverlay({
+            title: "Connecting WiFi & Restarting",
+            subtitle: `Saved "${ssid}". ESP32 is restarting for a fresh network setup...`,
+            seconds: 40,
+          });
         } catch (err) {
           log(`WiFi connect error: ${err.message}`, "err");
         } finally {
@@ -7181,37 +7580,35 @@
         if (!ssid) return;
         const ok = await uiConfirm(
           "Forget WiFi Network",
-          `Remove saved credentials for "${ssid}"?`,
+          `Erase saved WiFi "${ssid}", launch AP Setup Mode, and auto-restart after setup?`,
           true,
-          "FORGET", // Remove this 4th argument if you only want a simple Confirm/Cancel dialog
+          "FORGET",
         );
         if (!ok) return;
 
+        const vTok = await MPlayerAuth.requireAdminVerify(
+          `forget WiFi "${ssid}"`,
+        );
+        if (!vTok) return log("Forget WiFi cancelled.", "neutral");
+
         enterBusy();
+        log(`Forgetting WiFi "${ssid}"...`);
         try {
-          try {
-            await apiJson("POST", "/api/wifi/forget", { ssid });
-          } catch {}
-          draftConfig.network.savedNetworks =
-            draftConfig.network.savedNetworks.filter((n) => n.ssid !== ssid);
-          markDirty("network.savedNetworks");
-          if (telemetry.ssid === ssid) {
-            telemetry.connected = false;
-            telemetry.ssid = "Not Connected";
-          }
-          renderTelemetry();
-          log(`Forgot WiFi "${ssid}". Click Save All to persist.`, "dirty");
+          const res = await apiJson(
+            "POST",
+            "/api/wifi/forget",
+            { ssid },
+            5000,
+            { "X-Admin-Verify-Token": vTok },
+          );
+          log(`Forgot WiFi "${ssid}". AP Setup Mode active.`, "ok");
+          showApLcdOverlay(res, `WiFi "${ssid}" Forgotten — Setup New WiFi`);
+        } catch (err) {
+          log(`Forget WiFi failed: ${err.message}`, "err");
         } finally {
           exitBusy();
         }
       }
-
-      $("btnForgetCurrentWifi").onclick = () => {
-        if (!telemetry.connected || telemetry.ssid === "Not Connected") {
-          return log("No active WiFi network to forget.", "err");
-        }
-        forgetWifiSsid(telemetry.ssid);
-      };
 
       $("btnForgetCurrentWifi").onclick = () => {
         if (!telemetry.connected || telemetry.ssid === "Not Connected") {
@@ -7626,67 +8023,205 @@
         };
       });
 
-      // === Backup & Recovery Actions ===
+      // Helper: upload a JSON object to SD card with admin verify token
+      async function uploadSdJsonWithToken(relPath, obj, vTok) {
+        const res = await fetch(
+          `/api/upload?path=${encodeURIComponent(relPath)}`,
+          {
+            method: "POST",
+            headers: {
+              ...pinHdr(),
+              "Content-Type": "application/json",
+              "X-Admin-Verify-Token": vTok,
+            },
+            body: JSON.stringify(obj, null, 2),
+            cache: "no-store",
+          },
+        );
+        if (!res.ok) {
+          let errMsg = `HTTP ${res.status}`;
+          try {
+            const j = await res.json();
+            if (j?.error) errMsg = j.error;
+          } catch {}
+          throw new Error(`Failed writing ${relPath}: ${errMsg}`);
+        }
+      }
+
+      async function mkdirSdWithToken(relPath, vTok) {
+        const res = await fetch(
+          `/api/mkdir?path=${encodeURIComponent(relPath)}`,
+          {
+            method: "POST",
+            headers: {
+              ...pinHdr(),
+              "X-Admin-Verify-Token": vTok,
+            },
+            cache: "no-store",
+          },
+        );
+        if (!res.ok) {
+          throw new Error(
+            `Failed creating folder ${relPath} (HTTP ${res.status})`,
+          );
+        }
+      }
+
+      async function readSdJsonSafe(relPath, fallback) {
+        try {
+          const res = await fetch(`${relPath}?t=${Date.now()}`, {
+            cache: "no-store",
+          });
+          if (!res.ok) return fallback;
+          return await res.json();
+        } catch {
+          return fallback;
+        }
+      }
+
+      // === Consolidated Export JSON (Config + Encrypted Users + Folders + Playlists + Access Control) ===
       $("btnExportJson").onclick = async () => {
         if (isBusy()) return;
         if (!validateDraftBeforeSave()) return;
 
-        const vTok = await MPlayerAuth.requireAdminVerify("export JSON backup");
+        const vTok = await MPlayerAuth.requireAdminVerify(
+          "export full system & SD backup",
+        );
         if (!vTok) return log("Export cancelled.", "neutral");
 
-        let exportObj = syncFlatMirrors(clone(draftConfig));
-        if (espOnline) {
-          try {
+        enterBusy();
+        log("Collecting configuration, encrypted users & SD card JSONs...");
+        try {
+          let exportObj = syncFlatMirrors(clone(draftConfig));
+
+          if (espOnline) {
+            // 1. Fetch Flash /config.json WITH encrypted passHash for all users
             const fullCfg = await apiJson(
               "GET",
               `/api/config/export?t=${Date.now()}`,
               null,
-              5000,
+              6000,
               { "X-Admin-Verify-Token": vTok },
             );
-            if (fullCfg && fullCfg.admin?.users) {
+            if (fullCfg && fullCfg.admin?.users?.length) {
               exportObj = normalizeConfig(fullCfg);
+            } else if (exportObj.admin?.users?.length) {
+              // Fresh device fallback: ensure default admin has encrypted hash
+              exportObj.admin.users.forEach((u) => {
+                if (!u.passHash && u.username.toLowerCase() === "esp") {
+                  u.passHash = hubHashS256("esp", "456456");
+                }
+              });
             }
-          } catch (err) {
-            return log(`Export failed: ${err.message}`, "err");
-          }
-        }
-        exportObj._backup = {
-          app: "MPlayer",
-          version: 2,
-          exportedAt: new Date().toISOString(),
-        };
 
-        const now = new Date();
-        const pad = (n) => String(n).padStart(2, "0");
-        const stamp =
-          `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}` +
-          `-${pad(now.getHours())}${pad(now.getMinutes())}`;
-        const blob = new Blob([JSON.stringify(exportObj, null, 2)], {
-          type: "application/json;charset=utf-8",
-        });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = `mplayer-backup-${stamp}.json`;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 5000);
-        log(`Exported backup: mplayer-backup-${stamp}.json`, "ok");
+            // 2. Collect SD Card JSONs (index, folder songs, playlists, access control, settings)
+            if (telemetry.sdMounted) {
+              const sdIndex = await readSdJsonSafe("db/index.json", {
+                schema: 2,
+                nextId: 1,
+                updated: Math.floor(Date.now() / 1000),
+                folders: [],
+                playlists: [],
+              });
+              const sdAccess = await readSdJsonSafe("db/access.json", {
+                schema: 1,
+                updated: Math.floor(Date.now() / 1000),
+                users: {},
+              });
+              const sdSettings = await readSdJsonSafe("db/settings.json", null);
+
+              const sdSongs = {};
+              const folders = Array.isArray(sdIndex.folders)
+                ? sdIndex.folders
+                : [];
+              for (let i = 0; i < folders.length; i++) {
+                const fid = folders[i]?.id;
+                if (!fid) continue;
+                log(
+                  `Exporting folder DB (${i + 1}/${folders.length}): ${fid}...`,
+                );
+                sdSongs[fid] = await readSdJsonSafe(`db/songs/${fid}.json`, {});
+              }
+
+              const sdPlaylists = {};
+              const playlists = Array.isArray(sdIndex.playlists)
+                ? sdIndex.playlists
+                : [];
+              for (let i = 0; i < playlists.length; i++) {
+                const pid = playlists[i]?.id;
+                if (!pid) continue;
+                log(
+                  `Exporting playlist (${i + 1}/${playlists.length}): ${pid}...`,
+                );
+                sdPlaylists[pid] = await readSdJsonSafe(
+                  `db/playlists/${pid}.json`,
+                  [],
+                );
+              }
+
+              exportObj.sdBackup = {
+                index: sdIndex,
+                songs: sdSongs,
+                playlists: sdPlaylists,
+                access: sdAccess,
+                ...(sdSettings ? { settings: sdSettings } : {}),
+              };
+            }
+          }
+
+          exportObj._backup = {
+            app: "MPlayer",
+            version: 3,
+            includesSdDb: Boolean(exportObj.sdBackup),
+            exportedAt: new Date().toISOString(),
+          };
+
+          const now = new Date();
+          const pad = (n) => String(n).padStart(2, "0");
+          const stamp =
+            `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}` +
+            `-${pad(now.getHours())}${pad(now.getMinutes())}`;
+          const fileName = `mplayer-full-backup-${stamp}.json`;
+
+          const blob = new Blob([JSON.stringify(exportObj, null, 2)], {
+            type: "application/json;charset=utf-8",
+          });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = fileName;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 5000);
+
+          const fCnt = exportObj.sdBackup?.index?.folders?.length || 0;
+          const pCnt = exportObj.sdBackup?.index?.playlists?.length || 0;
+          const uCnt = exportObj.admin?.users?.length || 0;
+          log(
+            `Exported ${fileName} (${uCnt} users, ${fCnt} folders, ${pCnt} playlists + access).`,
+            "ok",
+          );
+        } catch (err) {
+          log(`Export failed: ${err.message}`, "err");
+        } finally {
+          exitBusy();
+        }
       };
 
       const importInput = $("importJsonInput");
       const dropzone = $("importDropzone");
 
+      // === Consolidated Import JSON (Restores Config, Encrypted Users, Folders, Playlists & Access) ===
       async function handleImportFile(file) {
         if (!file || isBusy()) return;
+        let vTok = "";
         try {
           if (!file.name.toLowerCase().endsWith(".json")) {
             throw new Error("Please select a valid .json backup file");
           }
-          if (file.size === 0 || file.size > 524288) {
-            throw new Error("File is empty or exceeds 512 KB limit");
+          if (file.size === 0 || file.size > 10 * 1024 * 1024) {
+            throw new Error("File is empty or exceeds 10 MB limit");
           }
 
           const text = (await file.text()).replace(/^\uFEFF/, "").trim();
@@ -7702,58 +8237,169 @@
             typeof parsed.deviceName === "string" ||
             typeof parsed.mdns === "string";
           if (!hasKnownSection || Array.isArray(parsed.folders)) {
-            throw new Error("This file is not an MPlayer configuration backup");
+            throw new Error("This file is not an MPlayer backup");
           }
 
-          const cleanParsed = clone(parsed);
-          delete cleanParsed._backup;
-          const normalized = normalizeConfig(cleanParsed);
+          const sdBackup =
+            parsed.sdBackup && typeof parsed.sdBackup === "object"
+              ? clone(parsed.sdBackup)
+              : null;
+
+          const cleanConfigOnly = clone(parsed);
+          delete cleanConfigOnly._backup;
+          delete cleanConfigOnly.sdBackup;
+          const normalized = normalizeConfig(cleanConfigOnly);
+
+          const fCount = Array.isArray(sdBackup?.index?.folders)
+            ? sdBackup.index.folders.length
+            : 0;
+          const pCount = Array.isArray(sdBackup?.index?.playlists)
+            ? sdBackup.index.playlists.length
+            : 0;
+          const acCount = sdBackup?.access?.users
+            ? Object.keys(sdBackup.access.users).length
+            : 0;
 
           const summary =
-            `Device: ${normalized.deviceName} | mDNS: ${normalized.network.mdns} | ` +
-            `IP: ${normalized.network.ipMode.toUpperCase()} | ` +
-            `Users: ${normalized.admin.users.length}. Restore and apply now?`;
+            `Device: ${normalized.deviceName} | Users: ${normalized.admin.users.length} (with encrypted passwords)` +
+            (sdBackup
+              ? ` | SD Folders: ${fCount} | Playlists: ${pCount} | Access Rules: ${acCount}`
+              : " | Config only") +
+            ". Restore and apply now?";
 
-          const ok = await uiConfirm("Restore Configuration Backup", summary);
+          const ok = await uiConfirm("Restore Backup", summary);
           if (!ok) return;
 
-          const vTok =
-            await MPlayerAuth.requireAdminVerify("import JSON backup");
+          vTok = await MPlayerAuth.requireAdminVerify("import JSON backup");
           if (!vTok) return log("Import cancelled.", "neutral");
 
           draftConfig = normalized;
           if (!validateDraftBeforeSave()) return;
 
           enterBusy();
-          log(`Restoring backup from "${file.name}"...`);
-          try {
-            const saved = await saveConfigToTarget(draftConfig, {
-              "X-Admin-Verify-Token": vTok,
-              "X-Import-Backup": "1",
-            });
-            if (saved) {
-              savedConfig = clone(syncFlatMirrors(draftConfig));
-              telemetry.mdns = savedConfig.network.mdns;
-              dirtyKeys.clear();
-              renderConfigUI(true);
-              MPlayerAuth.syncUiFromServer();
-              tickClock();
-              log(`Backup "${file.name}" restored and saved!`, "ok");
-            } else {
-              markDirty("import.json");
-              renderConfigUI(true);
-              tickClock();
-              log(
-                `Loaded "${file.name}" into draft (ESP32 offline). Click Save All when connected.`,
-                "dirty",
-              );
-            }
-          } finally {
-            exitBusy();
+          log(`Restoring settings & users from "${file.name}"...`);
+
+          // 1. Restore Flash /config.json (settings, roles, encrypted passHash, policies)
+          const saved = await saveConfigToTarget(draftConfig, {
+            "X-Admin-Verify-Token": vTok,
+            "X-Import-Backup": "1",
+          });
+
+          if (!saved) {
+            markDirty("import.json");
+            renderConfigUI(true);
+            tickClock();
+            return log(
+              `Loaded "${file.name}" into draft (ESP32 offline).`,
+              "dirty",
+            );
           }
+
+          savedConfig = clone(syncFlatMirrors(draftConfig));
+          telemetry.mdns = savedConfig.network.mdns;
+          dirtyKeys.clear();
+          renderConfigUI(true);
+          MPlayerAuth.syncUiFromServer();
+          tickClock();
+
+          // 2. Restore SD Card Folders, Playlists & User Access Control (works even with NO MP3s)
+          let sdNote = "";
+          if (sdBackup) {
+            if (!telemetry.sdMounted) {
+              sdNote = " (SD card not mounted — SD DB skipped)";
+            } else {
+              const folders = Array.isArray(sdBackup.index?.folders)
+                ? sdBackup.index.folders
+                : [];
+              const playlists = Array.isArray(sdBackup.index?.playlists)
+                ? sdBackup.index.playlists
+                : [];
+              const songsMap =
+                sdBackup.songs && typeof sdBackup.songs === "object"
+                  ? sdBackup.songs
+                  : {};
+              const plMap =
+                sdBackup.playlists && typeof sdBackup.playlists === "object"
+                  ? sdBackup.playlists
+                  : {};
+
+              // Recreate physical /songs/<folder> directories + /db/songs/<folder>.json
+              for (let i = 0; i < folders.length; i++) {
+                const f = folders[i];
+                if (!f?.id) continue;
+                log(
+                  `Restoring folder ${i + 1}/${folders.length}: ${f.name || f.id}...`,
+                );
+                await mkdirSdWithToken(`songs/${f.id}`, vTok);
+                await uploadSdJsonWithToken(
+                  `db/songs/${f.id}.json`,
+                  songsMap[f.id] || {},
+                  vTok,
+                );
+              }
+
+              // Restore /db/playlists/<playlist>.json
+              for (let i = 0; i < playlists.length; i++) {
+                const p = playlists[i];
+                if (!p?.id) continue;
+                log(
+                  `Restoring playlist ${i + 1}/${playlists.length}: ${p.name || p.id}...`,
+                );
+                await uploadSdJsonWithToken(
+                  `db/playlists/${p.id}.json`,
+                  Array.isArray(plMap[p.id]) ? plMap[p.id] : [],
+                  vTok,
+                );
+              }
+
+              // Restore /db/access.json (User Access Control)
+              log("Restoring user access control (db/access.json)...");
+              const accessPayload =
+                sdBackup.access && typeof sdBackup.access === "object"
+                  ? sdBackup.access
+                  : {
+                      schema: 1,
+                      updated: Math.floor(Date.now() / 1000),
+                      users: {},
+                    };
+              await uploadSdJsonWithToken(
+                "db/access.json",
+                accessPayload,
+                vTok,
+              );
+
+              // Restore /db/settings.json if included
+              if (sdBackup.settings && typeof sdBackup.settings === "object") {
+                await uploadSdJsonWithToken(
+                  "db/settings.json",
+                  sdBackup.settings,
+                  vTok,
+                );
+              }
+
+              // Write /db/index.json last so sdCard.html & player.html see everything cleanly
+              log("Finalizing library index (db/index.json)...");
+              await uploadSdJsonWithToken(
+                "db/index.json",
+                sdBackup.index,
+                vTok,
+              );
+
+              sdNote = ` + ${folders.length} folder(s), ${playlists.length} playlist(s) & access rules`;
+            }
+          }
+
+          log(`Backup "${file.name}" restored${sdNote}!`, "ok");
         } catch (err) {
           log(`Import failed: ${err.message}`, "err");
         } finally {
+          if (vTok && vTok !== "offline_ok") {
+            fetch("/api/auth/verify-end", {
+              method: "POST",
+              headers: { "X-Admin-Verify-Token": vTok },
+            }).catch(() => {});
+          }
+          exitBusy();
           importInput.value = "";
         }
       }
@@ -7790,7 +8436,12 @@
         log("Sending restart command...");
         try {
           await apiJson("POST", "/api/system/restart", { restart: true });
-          log("Device is restarting... Reconnecting shortly.", "ok");
+          showRestartOverlay({
+            title: "Restarting MPlayer",
+            subtitle:
+              "ESP32 is rebooting. Page will reload automatically when ready.",
+            seconds: 40,
+          });
         } catch {
           log(
             "Restart command requires a live ESP32 connection (/api/system/restart).",

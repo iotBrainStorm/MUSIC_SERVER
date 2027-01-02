@@ -3886,9 +3886,7 @@
                         <circle cx="12" cy="12" r="10"></circle>
                         <polyline points="12 6 12 12 16 14"></polyline>
                       </svg>
-                      <span class="cfg-card-title"
-                        >Time &amp; NTP Synchronization</span
-                      >
+                      <span class="cfg-card-title">NTP Configuration</span>
                     </div>
                     <div class="field-row">
                       <span id="adminLiveClock" class="tag-pill info"
@@ -3907,7 +3905,7 @@
                   <div class="field-grid cols-3">
                     <div class="field">
                       <label class="field-label" for="ntpServer"
-                        >Primary NTP Server</label
+                        >NTP Server</label
                       >
                       <input
                         id="ntpServer"
@@ -3932,8 +3930,8 @@
                         >Time Format</label
                       >
                       <select id="timeFormat" class="glass-select">
-                        <option value="24h">24-Hour (19:30)</option>
-                        <option value="12h">12-Hour (7:30 PM)</option>
+                        <option value="24h">24-Hour</option>
+                        <option value="12h">12-Hour</option>
                       </select>
                     </div>
                     <div class="field span-2">
@@ -4191,9 +4189,7 @@
                         ></rect>
                         <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
                       </svg>
-                      <span class="cfg-card-title"
-                        >Verification &amp; Login Policy</span
-                      >
+                      <span class="cfg-card-title">User Login Policy</span>
                     </div>
                     <span id="policyStatePill" class="tag-pill neutral"
                       >Open</span
@@ -4229,7 +4225,7 @@
                   <div class="field-grid">
                     <div class="field">
                       <label class="field-label" for="polUserVerificationPlayer"
-                        >User Verification (Player)</label
+                        >Player User</label
                       >
                       <select
                         id="polUserVerificationPlayer"
@@ -4242,7 +4238,7 @@
 
                     <div class="field">
                       <label class="field-label" for="polUserVerificationConfig"
-                        >User Verification (Config)</label
+                        >Config User</label
                       >
                       <select
                         id="polUserVerificationConfig"
@@ -4255,7 +4251,7 @@
 
                     <div class="field">
                       <label class="field-label" for="polTimeoutPlayer"
-                        >Session Timeout (Player)</label
+                        >Player Session</label
                       >
                       <select id="polTimeoutPlayer" class="glass-select">
                         <option value="15">15 Minutes</option>
@@ -4269,7 +4265,7 @@
 
                     <div class="field">
                       <label class="field-label" for="polTimeoutConfig"
-                        >Session Timeout (Config)</label
+                        >Config Session</label
                       >
                       <select id="polTimeoutConfig" class="glass-select">
                         <option value="15">15 Minutes</option>
@@ -4295,7 +4291,7 @@
 
                     <div class="field">
                       <label class="field-label" for="polLockoutMin"
-                        >Lockout Duration (Minutes)</label
+                        >Lockout Duration Min.</label
                       >
                       <input
                         id="polLockoutMin"
@@ -4579,9 +4575,8 @@
                     >
                   </div>
                   <p class="cfg-card-desc">
-                    Export or restore a single consolidated JSON containing all
-                    settings, encrypted users, SD folders, playlists, and user
-                    access control.
+                    Export all settings, users, SD folders, playlists, and
+                    access controls as one JSON
                   </p>
 
                   <div class="field-row">
@@ -4634,7 +4629,7 @@
                     </svg>
                     <strong style="font-size: 0.84rem">Import JSON</strong>
                     <span style="font-size: 0.74rem; color: var(--text-muted)"
-                      >Click to browse or drag &amp; drop a backup .json
+                      >Click to browse or drag &amp; drop a backup JSON
                       file</span
                     >
                   </div>
@@ -4845,9 +4840,7 @@
 
                   <div class="toggle-row">
                     <div class="toggle-info">
-                      <span class="toggle-title"
-                        >Remember Last State Volume</span
-                      >
+                      <span class="toggle-title">Remember Volume Level</span>
                       <span class="toggle-sub"
                         >Restore previous volume level automatically on
                         startup</span
@@ -7712,7 +7705,7 @@
 
       $("btnFormatSd").onclick = async () => {
         const ok = await uiConfirm(
-          "Clean SD Card (/songs & /db)",
+          "Clean SD Card",
           "This deletes all files inside /songs and /db while keeping your FAT32 partition intact.",
           true,
           "FORMAT",
